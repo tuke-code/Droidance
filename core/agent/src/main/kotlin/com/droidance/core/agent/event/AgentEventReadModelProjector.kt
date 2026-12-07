@@ -904,7 +904,8 @@ object AgentEventReadModelProjector {
                 terminalStatus = completion?.second?.status,
                 startedAt = event.occurredAt,
                 completedAt = completion?.first?.occurredAt,
-                activationKind = activationKind
+                activationKind = activationKind,
+                terminalDiagnosticCode = completion?.second?.diagnosticCode
             )
         }
 
