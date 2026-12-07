@@ -25,10 +25,34 @@ object VisionFrameScaler {
         val scale: Float,
         val physicalWidth: Int,
         val physicalHeight: Int,
-        val byteCount: Int
+        val byteCount: Int,
+        val jpegBytes: ByteArray? = null
     ) {
         val modelSize: Pair<Int, Int> get() = width to height
         val physicalSize: Pair<Int, Int> get() = physicalWidth to physicalHeight
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is ScaledFrame) return false
+            return base64Jpeg == other.base64Jpeg &&
+                width == other.width &&
+                height == other.height &&
+                scale == other.scale &&
+                physicalWidth == other.physicalWidth &&
+                physicalHeight == other.physicalHeight &&
+                byteCount == other.byteCount
+        }
+
+        override fun hashCode(): Int {
+            var result = base64Jpeg.hashCode()
+            result = 31 * result + width
+            result = 31 * result + height
+            result = 31 * result + scale.hashCode()
+            result = 31 * result + physicalWidth
+            result = 31 * result + physicalHeight
+            result = 31 * result + byteCount
+            return result
+        }
     }
 
     fun scale(bytes: ByteArray, config: Config): ScaledFrame? {
@@ -60,7 +84,8 @@ object VisionFrameScaler {
                 scale = scale,
                 physicalWidth = physicalWidth,
                 physicalHeight = physicalHeight,
-                byteCount = jpeg.size
+                byteCount = jpeg.size,
+                jpegBytes = jpeg
             )
         } catch (_: Exception) {
             null

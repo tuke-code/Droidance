@@ -94,7 +94,8 @@ class SidecarScreenCapture @Inject constructor(
             producedAtMs = producedAtMs,
             foregroundComponent = foregroundComponent,
             pixelReference = pixelReference ?: rawPixelReference(bytes),
-            displayId = displayId
+            displayId = displayId,
+            capturedAtElapsedMs = runCatching { android.os.SystemClock.elapsedRealtime() }.getOrNull()
         ).also { cachedFrame = it }
     }
 

@@ -56,6 +56,22 @@ internal interface AgentEventDao {
     @Query("SELECT * FROM agent_events WHERE thread_id = :threadId ORDER BY sequence")
     suspend fun eventsForThread(threadId: String): List<AgentEventEntity>
 
+    @Query("SELECT MAX(sequence) FROM agent_events WHERE thread_id = :threadId")
+    suspend fun maxSequenceForThread(threadId: String): Long?
+
+    @Query("SELECT * FROM agent_events WHERE thread_id = :threadId AND sequence > :afterSequence ORDER BY sequence")
+    suspend fun eventsForThreadAfter(threadId: String, afterSequence: Long): List<AgentEventEntity>
+
+    @Query(
+        """
+        SELECT * FROM agent_events
+        WHERE thread_id = :threadId
+          AND event_kind IN ('USER_MESSAGE', 'USER_STEER', 'ASSISTANT_MESSAGE', 'SYSTEM_NOTICE')
+        ORDER BY sequence
+        """
+    )
+    suspend fun messageEventsForThread(threadId: String): List<AgentEventEntity>
+
     @Query("DELETE FROM agent_events WHERE thread_id = :threadId")
     suspend fun deleteEventsForThread(threadId: String): Int
 
