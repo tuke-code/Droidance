@@ -1066,12 +1066,17 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 tool.parameters.forEach { (name, parameter) -> put(name, parameter.toJsonSchema()) }
             }) }
         })
+        val elevateReasoning = when {
+            focusedReview -> completionReviewContext.deliveredRounds == 0
+            focusedRecovery || finalizationRepair -> observationReplanContext.deliveredRounds == 0
+            else -> false
+        }
         val streamCapture = operatorStreamCollector.collect(
             diagnosticScope = checkNotNull(roundSession.pending).scope.let {
                 com.droidance.core.model.llm.ModelDiagnosticScope(it.threadId, it.turnId, it.roundId)
             },
             requestPlan = streamRequestPlan,
-            reasoningEffort = reasoningControl.effortFor(focusedRound = isolatedHistory),
+            reasoningEffort = reasoningControl.effortFor(focusedRound = elevateReasoning),
             messages = messagesForLLM,
             tools = toolsForRound,
             systemPrompt = systemPrompt,
@@ -1092,6 +1097,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             progress = streamProgress
         )
         reviewRequestCompleted = true
+        if (focusedReview) completionReviewContext.recordDeliveredRound()
+        if (focusedRecovery || finalizationRepair) observationReplanContext.recordDeliveredRound()
         fullContent = streamCapture.content
         fullReasoning = streamCapture.reasoning
         toolCallsMap.putAll(streamCapture.toolCalls)

@@ -640,15 +640,16 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     @Override
     public String getForegroundComponent(int targetDisplayId) {
         if (!acceptsDisplay(targetDisplayId)) return null;
-        String dump = shellStdout("dumpsys window displays");
-        String component = DisplayForegroundParser.parse(dump, targetDisplayId);
-        if (component != null) return component;
-        // A vendor dump format must not cost the frame: the task inventory names the same window.
-        try { return SidecarDisplayContent.topComponent(SidecarDisplayContent.rootTasks(targetDisplayId)); }
-        catch (Exception unavailable) {
-            Log.w("FramePipeline", "Foreground query unavailable: " + safeMessage(unavailable));
-            return null;
+        // Querying ActivityTaskManager over Binder avoids a ~150-250ms shell dumpsys per frame;
+        // fall back to dumpsys only when the task inventory is empty or unavailable on this build.
+        try {
+            String component = SidecarDisplayContent.topComponent(SidecarDisplayContent.rootTasks(targetDisplayId));
+            if (component != null) return component;
+        } catch (Exception unavailable) {
+            Log.w("FramePipeline", "Direct foreground query unavailable: " + safeMessage(unavailable));
         }
+        String dump = shellStdout("dumpsys window displays");
+        return DisplayForegroundParser.parse(dump, targetDisplayId);
     }
 
     @Override

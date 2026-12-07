@@ -461,11 +461,11 @@ object ScreenActionBatchPlanner {
             if (region != null) {
                 listOf("startX", "endX").firstOrNull { checkNotNull(action.int(it)) !in region.left..region.right }?.let {
                     invalid("$it=${action.int(it)} is outside region left..right ${region.left}..${region.right}; " +
-                        "drag endpoints must stay inside region")
+                        "drag endpoints must stay inside region, or omit region for a single drag")
                 }
                 listOf("startY", "endY").firstOrNull { checkNotNull(action.int(it)) !in region.top..region.bottom }?.let {
                     invalid("$it=${action.int(it)} is outside region top..bottom ${region.top}..${region.bottom}; " +
-                        "drag endpoints must stay inside region")
+                        "drag endpoints must stay inside region, or omit region for a single drag")
                 }
             }
             val operation = when (type) {
