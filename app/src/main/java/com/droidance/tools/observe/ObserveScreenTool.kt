@@ -339,7 +339,7 @@ class ObserveScreenTool @Inject constructor(
 
         if (perceptionMode == MODE_PURE_VLM) {
             val activeWindow = resolveActiveWindow(
-                localActionVerifier.currentForegroundComponentForContext(executionContext)
+                frame.foregroundComponent ?: localActionVerifier.currentForegroundComponentForContext(executionContext)
             )
             val screenSize = frame.physicalSize
             val modelFrame = frame.modelFrame(config)?.also(::logFrameScale)

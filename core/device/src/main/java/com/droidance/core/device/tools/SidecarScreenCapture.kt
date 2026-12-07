@@ -76,7 +76,9 @@ class SidecarScreenCapture @Inject constructor(
             return null
         }
         if (executionContext.isVirtualSpace) {
-            val blackFrame = virtualSpaceRuntimePolicy.checkBlackFrame(bytes)
+            val blackFrame = snapshot.pixelReference?.colors?.let {
+                virtualSpaceRuntimePolicy.checkBlackFrameColors(it)
+            } ?: virtualSpaceRuntimePolicy.checkBlackFrame(bytes)
             if (blackFrame.isBlack) {
                 lastFailureReason = virtualSpaceRuntimePolicy.emptyFrameFailure()
                 return null

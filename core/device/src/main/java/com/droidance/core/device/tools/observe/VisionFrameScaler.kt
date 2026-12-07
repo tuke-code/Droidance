@@ -57,19 +57,25 @@ object VisionFrameScaler {
 
     fun scale(bytes: ByteArray, config: Config): ScaledFrame? {
         return try {
-            val original = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-            val physicalWidth = original.width
-            val physicalHeight = original.height
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val physicalWidth = bounds.outWidth
+            val physicalHeight = bounds.outHeight
+            if (physicalWidth <= 0 || physicalHeight <= 0) return null
             val scale = computeScale(physicalWidth, physicalHeight, config)
             val (targetWidth, targetHeight) = targetSize(physicalWidth, physicalHeight, scale)
-            val scaled = if (targetWidth == physicalWidth && targetHeight == physicalHeight) {
-                original
+            val decodeOptions = BitmapFactory.Options().apply {
+                inSampleSize = computeInSampleSize(physicalWidth, physicalHeight, targetWidth, targetHeight)
+            }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions) ?: return null
+            val scaled = if (decoded.width == targetWidth && decoded.height == targetHeight) {
+                decoded
             } else {
-                Bitmap.createScaledBitmap(original, targetWidth, targetHeight, true).also {
-                    original.recycle()
+                Bitmap.createScaledBitmap(decoded, targetWidth, targetHeight, true).also {
+                    decoded.recycle()
                 }
             }
-            val output = ByteArrayOutputStream()
+            val output = ByteArrayOutputStream(65536)
             scaled.compress(
                 Bitmap.CompressFormat.JPEG,
                 config.jpegQuality.coerceIn(1, 100),
@@ -90,6 +96,17 @@ object VisionFrameScaler {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** Largest power-of-two subsampling factor that never undershoots the target dimensions. */
+    fun computeInSampleSize(physicalWidth: Int, physicalHeight: Int, targetWidth: Int, targetHeight: Int): Int {
+        if (physicalWidth <= 0 || physicalHeight <= 0 || targetWidth <= 0 || targetHeight <= 0) return 1
+        var sampleSize = 1
+        while (physicalWidth / (sampleSize * 2) >= targetWidth &&
+            physicalHeight / (sampleSize * 2) >= targetHeight) {
+            sampleSize *= 2
+        }
+        return sampleSize
     }
 
     fun computeScale(width: Int, height: Int, config: Config): Float {
