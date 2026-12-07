@@ -127,6 +127,11 @@ internal interface AgentEventDao {
               SELECT 1 FROM agent_events AS terminal
               WHERE terminal.turn_terminal_key = started.turn_id
           )
+          AND NOT EXISTS (
+              SELECT 1 FROM agent_events AS tombstoned
+              WHERE tombstoned.thread_id = started.thread_id
+                AND tombstoned.event_kind = 'THREAD_TOMBSTONED'
+          )
         ORDER BY started.sequence
         """
     )

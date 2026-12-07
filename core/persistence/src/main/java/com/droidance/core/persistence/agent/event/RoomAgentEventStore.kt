@@ -836,11 +836,8 @@ class RoomAgentEventStore(
 
     override suspend fun unfinishedTurnScopesForRecovery(): List<TurnEventScope> =
         database.withTransaction {
-            dao.unfinishedTurnStarts().map { start ->
-                val turnId = start.turnId ?: throw AgentEventConflictException(
-                    "Unfinished Turn start ${start.eventId} has no turnId"
-                )
-                requireOpenTurn(start.threadId, turnId)
+            dao.unfinishedTurnStarts().mapNotNull { start ->
+                val turnId = start.turnId ?: return@mapNotNull null
                 TurnEventScope(start.threadId, turnId)
             }
         }
