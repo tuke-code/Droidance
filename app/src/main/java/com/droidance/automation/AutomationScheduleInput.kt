@@ -11,6 +11,12 @@ internal class AutomationStartTimeException(val code: String, val repair: String
 
 /** Shared protocol for model drafts and the Agent tool; relative offsets use a host-owned clock. */
 object AutomationScheduleInput {
+    private fun absoluteInput(value: JsonElement?, code: String): String? = when (value) {
+        null, JsonNull -> null
+        is JsonPrimitive -> value.content
+        else -> throw AutomationStartTimeException(code, "Use an ISO-8601 date and time with an explicit UTC offset.")
+    }
+
     private fun parseIsoOffsetMillis(raw: String, code: String): Long {
         val millis = try {
             OffsetDateTime.parse(raw).toInstant().toEpochMilli()
@@ -31,7 +37,7 @@ object AutomationScheduleInput {
             if (it is JsonNull) default else requireNotNull(it.jsonPrimitive.longOrNull) { "INVALID_$key" }
         } ?: default
         val cadence = AutomationCadence.valueOf(requireNotNull(text("cadence")).uppercase())
-        val runAtInput = text("run_at")
+        val runAtInput = absoluteInput(value["run_at"], "INVALID_RUN_AT")
         val delayInput = value["delay_minutes"]?.takeUnless { it is JsonNull }
         val usesStartTime = cadence == AutomationCadence.ONCE || cadence == AutomationCadence.INTERVAL
         val startTimeRepair = "Provide exactly one of run_at or delay_minutes."
@@ -55,7 +61,8 @@ object AutomationScheduleInput {
         } catch (_: ArithmeticException) {
             throw AutomationStartTimeException("INVALID_DELAY", "Provide a delay within the supported date range.")
         }
-        val endAt = text("end_at")?.let { parseIsoOffsetMillis(it, "INVALID_END_AT") } ?: 0L
+        val endAt = absoluteInput(value["end_at"], "INVALID_END_AT")
+            ?.let { parseIsoOffsetMillis(it, "INVALID_END_AT") } ?: 0L
         return AutomationSchedule(
             cadence = cadence,
             hour = if (cadence in setOf(AutomationCadence.DAILY, AutomationCadence.WEEKLY))
