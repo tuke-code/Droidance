@@ -8,6 +8,11 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ## [Unreleased]
 
+- Improve task recovery after runtime interruptions and restore Root connections.
+- Show runtime disconnections more clearly in conversations and skills.
+- Improve screen action accuracy, recovery, and scheduled task time handling.
+- Speed up screen observation, device actions, and conversation updates.
+
 ## [0.4.1] - 2026-12-02
 
 ### Fixed
