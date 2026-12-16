@@ -15,12 +15,16 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.annotation.MainThread
 import com.droidance.R
+import kotlinx.coroutines.*
+import kotlinx.serialization.json.*
 
 /** One explicit, foreground utterance. Late callbacks never reach a subsequent input. */
 @MainThread
 class VoiceInput(private val context: Context) : AutoCloseable {
     private val timer = Handler(Looper.getMainLooper())
     private var active: SpeechRecognizer? = null
+    private var recording: DictationRecording? = null
+    private var job: Job? = null
     private var closed = false
 
     fun start(onPartial: (String) -> Unit, onResult: (String) -> Unit, onError: (Int) -> Unit,
@@ -29,6 +33,31 @@ class VoiceInput(private val context: Context) : AutoCloseable {
         cancel()
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             return onError(R.string.voice_permission_missing)
+        val endpoint = runCatching { VoiceSettings.read(context).input }
+            .getOrElse { return onError(R.string.voice_failed) }
+        if (endpoint != null) {
+            val capture = DictationRecording()
+            recording = capture
+            job = CoroutineScope(Dispatchers.Main).launch {
+                val words = try {
+                    val request = capture.record(endpoint, onLevel)
+                    val response = CloudSpeech.send(request, 128 * 1024L)
+                    val value = Json.parseToJsonElement(response.decodeToString()).jsonObject["text"]?.jsonPrimitive
+                    check(value != null && value.isString)
+                    value.content.trim()
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: Exception) {
+                    if (recording === capture) onError(R.string.voice_failed)
+                    return@launch
+                }
+                if (recording === capture) {
+                    recording = null
+                    if (words.isBlank()) onError(R.string.voice_no_match) else onResult(words)
+                }
+            }
+            return
+        }
         val recognizer = runCatching {
             if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context)
             else null
@@ -76,9 +105,15 @@ class VoiceInput(private val context: Context) : AutoCloseable {
         } catch (_: RuntimeException) { failed(R.string.voice_unavailable) }
     }
 
-    fun finish() { runCatching { active?.stopListening() } }
+    fun finish() {
+        recording?.finished = true
+        runCatching { active?.stopListening() }
+    }
 
     fun cancel() {
+        recording = null
+        job?.cancel()
+        job = null
         timer.removeCallbacksAndMessages(null)
         val old = active ?: return
         active = null

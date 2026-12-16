@@ -1,0 +1,14 @@
+<resources>
+    <string name="live_start">开启%1$s实时交互？</string>
+    <string name="live_disclosure">%1$s（%2$s）将持续接收麦克风声音和所选屏幕的画面，最长 15 分钟。回复会出声播放。请隐藏敏感信息，逐步确认操作。</string>
+    <string name="live_failed">实时交互已结束，请检查网络、语音设置和设备连接</string>
+    <string name="live_connecting">正在连接…</string>
+    <string name="live_active">实时 · %1$s</string>
+    <string name="live_stop">结束实时交互</string>
+    <string name="live_accept">允许</string>
+    <string name="live_reject">跳过</string>
+    <string name="live_tap">点击</string>
+    <string name="live_back">返回</string>
+    <string name="live_swipe">滑动</string>
+    <string name="live_text">输入“%1$s”</string>
+</resources>

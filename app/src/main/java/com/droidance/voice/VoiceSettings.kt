@@ -1,0 +1,108 @@
+// SPDX-FileCopyrightText: 2026 YBBLab
+// SPDX-License-Identifier: Apache-2.0
+
+package com.droidance.voice
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import java.net.URI
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class SpeechEndpoint(val url: String, val key: String, val model: String, val voice: String = "") {
+    override fun toString() = "SpeechEndpoint(redacted)"
+}
+
+@Serializable
+data class LiveEndpoint(
+    val provider: String,
+    val url: String,
+    val key: String,
+    val model: String,
+    val voice: String
+) {
+    override fun toString() = "LiveEndpoint($provider)"
+}
+
+private fun validEndpoint(url: String, scheme: String, key: String, model: String): Boolean =
+    key.isNotBlank() && key.all { it.code in 33..126 } && model.isNotBlank() && runCatching {
+        val uri = URI(url)
+        uri.scheme == scheme && !uri.host.isNullOrBlank() && uri.userInfo == null &&
+            uri.fragment == null && uri.query == null && uri.port in -1..65535 && uri.port != 0
+    }.getOrDefault(false)
+
+@Serializable
+data class VoiceSettings(
+    val input: SpeechEndpoint? = null,
+    val output: SpeechEndpoint? = null,
+    val live: LiveEndpoint? = null
+) {
+    internal fun valid() =
+        listOfNotNull(input, output).all { validEndpoint(it.url, "https", it.key, it.model) } &&
+            (output == null || output.voice.isNotBlank()) &&
+            (live == null || validEndpoint(live.url, "wss", live.key, live.model) &&
+                live.voice.isNotBlank())
+
+    companion object {
+        private const val ALIAS = "droidance.voice"
+        private fun file(context: Context) = AtomicFile(context.noBackupFilesDir.resolve("voice.enc"))
+        private fun cipher() = Cipher.getInstance("AES/GCM/NoPadding")
+        private fun key(): SecretKey? = KeyStore.getInstance("AndroidKeyStore").run {
+            load(null)
+            getKey(ALIAS, null) as SecretKey?
+        }
+
+        @Synchronized
+        fun load(context: Context): VoiceSettings = runCatching { read(context) }.getOrDefault(VoiceSettings())
+
+        @Synchronized
+        internal fun read(context: Context): VoiceSettings {
+            val file = file(context)
+            if (!file.baseFile.exists()) return VoiceSettings()
+            val bytes = file.readFully()
+            val cipher = cipher()
+            cipher.init(Cipher.DECRYPT_MODE, checkNotNull(key()), GCMParameterSpec(128, bytes, 0, 12))
+            val data = cipher.doFinal(bytes, 12, bytes.size - 12)
+            return Json.decodeFromString<VoiceSettings>(data.decodeToString()).also { require(it.valid()) }
+        }
+
+        @Synchronized
+        internal fun save(context: Context, settings: VoiceSettings) {
+            require(settings.valid())
+            val file = file(context)
+            if (settings == VoiceSettings()) {
+                file.delete()
+                check(!file.baseFile.exists())
+                return
+            }
+            val key = key() ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
+                init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+                generateKey()
+            }
+            val cipher = cipher()
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val ciphertext = cipher.doFinal(Json.encodeToString(settings).encodeToByteArray())
+            check(cipher.iv.size == 12)
+            val out = file.startWrite()
+            try {
+                out.write(cipher.iv)
+                out.write(ciphertext)
+                file.finishWrite(out)
+            } catch (failure: Throwable) {
+                file.failWrite(out)
+                throw failure
+            }
+        }
+    }
+}

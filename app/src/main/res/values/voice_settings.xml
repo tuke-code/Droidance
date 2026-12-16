@@ -1,0 +1,27 @@
+<resources>
+    <string name="speech_models_title">Voice models</string>
+    <string name="speech_models_transcribe">Dictation</string>
+    <string name="speech_models_speak">Read aloud</string>
+    <string name="speech_models_live">Live</string>
+    <string name="speech_models_system">System service</string>
+    <string name="speech_models_custom">OpenAI-compatible API</string>
+    <string name="speech_models_none">Not configured</string>
+    <string name="speech_models_voice">Voice ID</string>
+    <string name="speech_models_key">API key</string>
+    <string name="speech_models_url">Full endpoint URL (%1$s)</string>
+    <string name="speech_models_id">Model ID</string>
+    <string name="speech_models_live_hint">Start Live from the message bar for each session.</string>
+    <string name="speech_models_input_hint">Recordings go to this service. Your chat model receives the transcript.</string>
+    <string name="speech_models_output_hint">This service receives reply text when read aloud is on.</string>
+    <string name="speech_models_error">Could not save voice settings.</string>
+    <string name="speech_models_read_error">Could not read voice settings. Save to replace them.</string>
+    <string name="speech_models_invalid">Fill in all fields and use a secure URL without credentials or query parameters.</string>
+    <string-array name="speech_models_providers">
+        <item>Qwen</item>
+        <item>OpenAI</item>
+        <item>Gemini 4</item>
+        <item>Gemini 3.8</item>
+        <item>Doubao</item>
+    </string-array>
+    <string name="speech_models_workspace">Replace {WorkspaceId} with your Beijing workspace ID or enter your regional endpoint.</string>
+</resources>

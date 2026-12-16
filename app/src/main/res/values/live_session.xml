@@ -1,0 +1,14 @@
+<resources>
+    <string name="live_start">Start Live · %1$s?</string>
+    <string name="live_disclosure">%1$s at %2$s will receive the microphone and images of the selected display for up to 15 minutes. Audio replies play aloud. Hide sensitive information. Review each action before allowing it.</string>
+    <string name="live_failed">Live ended. Check the connection, voice settings and device access.</string>
+    <string name="live_connecting">Connecting…</string>
+    <string name="live_active">Live · %1$s</string>
+    <string name="live_stop">End Live</string>
+    <string name="live_accept">Allow</string>
+    <string name="live_reject">Skip</string>
+    <string name="live_tap">Tap</string>
+    <string name="live_back">Back</string>
+    <string name="live_swipe">Swipe</string>
+    <string name="live_text">Type “%1$s”</string>
+</resources>

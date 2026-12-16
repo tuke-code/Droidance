@@ -17,6 +17,7 @@
 
     <!-- 前台服务 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- 存储（Markdown 文件读写） -->
@@ -129,6 +130,7 @@
             android:process=":program_worker" android:isolatedProcess="true" android:exported="false" />
 
 
+        <service android:name=".voice.LiveService" android:foregroundServiceType="microphone" android:exported="false" />
         <activity android:name=".voice.LiveVoiceActivity"
             android:exported="false"
             android:excludeFromRecents="true"

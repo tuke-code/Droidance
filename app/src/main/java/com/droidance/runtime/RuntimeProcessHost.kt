@@ -28,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 internal interface RuntimeOwnerEntryPoint {
+    fun liveGate(): com.droidance.core.device.air.AdbLifecycleGate
     fun automations(): com.droidance.automation.AutomationManager
     fun automationStore(): com.droidance.automation.AutomationStore
     fun database(): com.droidance.core.persistence.agent.event.AgentEventDatabase
@@ -181,6 +182,7 @@ object RuntimeProcessHost {
             @Volatile var error: String? = null
         }
         private val tasks = ConcurrentHashMap<String, Task>()
+        private val live = LiveDisplay(entry, scope)
         @Volatile private var presentation: IBinder? = null
 
         init {
@@ -206,6 +208,8 @@ object RuntimeProcessHost {
             val descriptor = arguments.getParcelable<ParcelFileDescriptor>("payload")
             val values = if (descriptor != null) RuntimeWire.read(descriptor) else arguments
             val result = when (operation) {
+                "liveStart" -> { requireIdle(); check(tasks.values.none { it.finishedAt == 0L }); live.begin(values) }
+                "liveFrame", "liveAct", "liveEnd" -> live.command(operation, values)
                 "prepareDisplay" -> {
                     val ready = entry.readiness().ensureReadyResult(values.getBoolean("probe"))
                     Bundle().apply {
@@ -298,6 +302,7 @@ object RuntimeProcessHost {
 
         /** A backup or restore waits for no Turn: it refuses while one runs so the user is never left waiting. */
         private fun requireIdle() {
+            check(!live.busy)
             if (runtime.state.value in setOf(AgentState.THINKING, AgentState.EXECUTING_TOOL, AgentState.WAITING_PERMISSION)) {
                 throw IllegalStateException("BACKUP_BUSY")
             }
@@ -416,6 +421,7 @@ object RuntimeProcessHost {
 
         @Synchronized
         private fun submit(operation: String, values: Bundle, control: IBinder?): Bundle {
+            check(!live.busy)
             val id = requireNotNull(values.getString("id"))
             if (tasks.containsKey(id)) return Bundle().apply { putString("id", id) }
             val now = android.os.SystemClock.elapsedRealtime()

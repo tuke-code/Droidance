@@ -1,0 +1,27 @@
+<resources>
+    <string name="speech_models_title">语音模型</string>
+    <string name="speech_models_transcribe">听写</string>
+    <string name="speech_models_speak">朗读</string>
+    <string name="speech_models_live">实时</string>
+    <string name="speech_models_system">系统服务</string>
+    <string name="speech_models_custom">兼容 OpenAI 的接口</string>
+    <string name="speech_models_none">未配置</string>
+    <string name="speech_models_voice">音色标识</string>
+    <string name="speech_models_key">接口密钥</string>
+    <string name="speech_models_url">完整接口地址（%1$s）</string>
+    <string name="speech_models_id">模型标识</string>
+    <string name="speech_models_live_hint">每次使用时，在消息输入栏开启实时会话。</string>
+    <string name="speech_models_input_hint">录音将发送至此服务，对话模型接收转写文本。</string>
+    <string name="speech_models_output_hint">开启朗读后，回复文本将发送至此服务。</string>
+    <string name="speech_models_error">无法保存语音设置。</string>
+    <string name="speech_models_read_error">无法读取语音设置，保存后将替换原有配置。</string>
+    <string name="speech_models_invalid">请填写全部字段，使用不含凭据和查询参数的安全地址。</string>
+    <string-array name="speech_models_providers">
+        <item>Qwen</item>
+        <item>OpenAI</item>
+        <item>Gemini 4</item>
+        <item>Gemini 3.8</item>
+        <item>豆包</item>
+    </string-array>
+    <string name="speech_models_workspace">请把 {WorkspaceId} 替换为北京地域的业务空间标识，或填写对应地域的完整地址。</string>
+</resources>

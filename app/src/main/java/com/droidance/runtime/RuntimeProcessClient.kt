@@ -159,6 +159,8 @@ class RuntimeProcessClient @Inject constructor(
             finally { descriptor.close() }
     }
 
+    internal fun stopSpeech() = speaker.stop()
+
     private val speaker by lazy { com.droidance.voice.ReplySpeaker(context) }
 
     suspend fun conversation(conversationId: String, request: TurnRequest,

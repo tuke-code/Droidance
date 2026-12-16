@@ -24,6 +24,8 @@
     <string name="voice_apply">按新要求继续</string>
     <string name="voice_stale">任务已结束或正在等待确认</string>
     <string name="voice_locked">主屏控制已结束，请重新发起任务</string>
-    <string name="voice_recognition_notice">语音由系统识别服务处理，可能发送给服务提供方。</string>
+    <string name="voice_recognition_notice">语音由所选服务处理。使用自定义服务时，请在 30 秒内点按确定发送录音。</string>
+    <string name="voice_transcribing">正在识别…</string>
+    <string name="voice_synthesis_failed">语音播放失败，请重试。</string>
     <string name="voice_task">主屏 · %1$s</string>
 </resources>

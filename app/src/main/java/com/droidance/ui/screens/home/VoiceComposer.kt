@@ -48,6 +48,11 @@ internal fun MainScreenConfirmation(onDismiss: () -> Unit, onAllow: () -> Unit) 
 internal fun VoiceDictation(onDismiss: () -> Unit, onResult: (String) -> Unit) {
     val context = LocalContext.current
     val input = remember { VoiceInput(context) }
+    var processing by remember { mutableStateOf(false) }
+    fun dismiss() {
+        input.cancel()
+        onDismiss()
+    }
     var partial by remember { mutableStateOf("") }
     var bars by remember { mutableStateOf(List(16) { 0f }) }
     val result by rememberUpdatedState(onResult)
@@ -71,7 +76,7 @@ internal fun VoiceDictation(onDismiss: () -> Unit, onResult: (String) -> Unit) {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); input.close() }
     }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss,
+    androidx.compose.ui.window.Dialog(onDismissRequest = ::dismiss,
         properties = androidx.compose.ui.window.DialogProperties(
             securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
         Surface(color = Color(0xff131416), contentColor = Color.White, shape = RoundedCornerShape(25.dp)) {
@@ -79,7 +84,7 @@ internal fun VoiceDictation(onDismiss: () -> Unit, onResult: (String) -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(R.string.voice_listen), style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(if (processing) R.string.voice_transcribing else R.string.voice_listen), style = MaterialTheme.typography.labelLarge)
                     androidx.compose.foundation.Canvas(Modifier.size(80.dp, 24.dp)) {
                         bars.forEachIndexed { i, level ->
                             val x = (i + 0.5f) * size.width / bars.size
@@ -94,8 +99,8 @@ internal fun VoiceDictation(onDismiss: () -> Unit, onResult: (String) -> Unit) {
                 Text(stringResource(R.string.voice_recognition_notice),
                     style = MaterialTheme.typography.bodySmall, color = Color.LightGray)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    TextButton(onClick = onDismiss) { Text(stringResource(R.string.voice_cancel), color = Color.White) }
-                    Button(onClick = input::finish, colors = ButtonDefaults.buttonColors(
+                    TextButton(onClick = ::dismiss) { Text(stringResource(R.string.voice_cancel), color = Color.White) }
+                    Button(enabled = !processing, onClick = { processing = true; input.finish() }, colors = ButtonDefaults.buttonColors(
                         containerColor = Color.White, contentColor = Color.Black)) { Text(stringResource(android.R.string.ok)) }
                 }
             }

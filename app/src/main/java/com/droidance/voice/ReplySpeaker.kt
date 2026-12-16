@@ -10,18 +10,35 @@ import android.speech.tts.TextToSpeech
 import android.widget.Toast
 import androidx.annotation.MainThread
 import com.droidance.R
+import kotlinx.coroutines.*
 
 /** Only explicit, public reply text is queued. Never read tool output or diagnostics. */
 @MainThread
 class ReplySpeaker(private val context: Context) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
     private var engine: TextToSpeech? = null
+    private var playback: Job? = null
     private var pending: String? = null
     private var ready = false
     private var closed = false
 
     fun speak(text: String) {
         if (closed || text.isBlank()) return
+        stop()
+        val output = runCatching { VoiceSettings.read(context).output }
+            .getOrElse { return playbackFailed() }
+        if (output != null) {
+            playback = CoroutineScope(Dispatchers.Main).launch {
+                try {
+                    CloudSpeech.speak(output, text)
+                } catch (failure: CancellationException) {
+                    throw failure
+                } catch (_: Exception) {
+                    if (isActive) playbackFailed()
+                }
+            }
+            return
+        }
         pending = text
         if (ready) return readPending()
         if (engine != null) return
@@ -63,7 +80,12 @@ class ReplySpeaker(private val context: Context) : AutoCloseable {
         Toast.makeText(context, R.string.voice_speaker_missing, Toast.LENGTH_SHORT).show()
     }
 
+    private fun playbackFailed() =
+        Toast.makeText(context, R.string.voice_synthesis_failed, Toast.LENGTH_SHORT).show()
+
     fun stop() {
+        playback?.cancel()
+        playback = null
         pending = null
         runCatching { engine?.stop() }
     }

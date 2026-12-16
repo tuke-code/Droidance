@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -46,6 +47,8 @@ fun SettingsScreen(
     onNavigateToAbout: () -> Unit = {},
     viewModel: SettingsOverviewViewModel = hiltViewModel()
 ) {
+    var voiceSettings by remember { mutableStateOf(false) }
+    if (voiceSettings) VoiceSettingsDialog { voiceSettings = false }
     val overview by viewModel.overview.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
@@ -92,6 +95,12 @@ fun SettingsScreen(
                         value = overview.model.ifBlank { stringResource(R.string.settings_model_unconfigured) },
                         icon = DroidanceIcons.Bot,
                         onClick = onNavigateToProviders
+                    )
+                    SettingsHomeDivider()
+                    SettingsNavItem(
+                        title = stringResource(R.string.speech_models_title),
+                        icon = ImageVector.vectorResource(R.drawable.ic_live_mic),
+                        onClick = { voiceSettings = true }
                     )
                     SettingsHomeDivider()
                     SettingsNavItem(

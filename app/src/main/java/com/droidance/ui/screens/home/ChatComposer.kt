@@ -341,9 +341,12 @@ internal fun ChatInputBar(
     var main by remember { mutableStateOf(false) }
     var speech by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
+    val liveRunning = com.droidance.voice.LiveService.running.value
+    var liveDialog by remember { mutableStateOf(false) }
+    if (liveDialog) LiveEntry(main, isEnabled && !isProcessing && !liveRunning) { liveDialog = false }
     var dictating by remember { mutableStateOf(false) }
     val mic: @Composable () -> Unit = {
-        IconButton(onClick = { dictating = true }, enabled = isEnabled) {
+        IconButton(onClick = { dictating = true }, enabled = isEnabled && !liveRunning) {
             Icon(painterResource(R.drawable.ic_live_mic), stringResource(R.string.voice_input), Modifier.size(21.dp))
         }
     }
@@ -352,7 +355,7 @@ internal fun ChatInputBar(
         dictating = false
     }
     fun submitMessage(confirmed: Boolean = false) {
-        if (!isEnabled ||
+        if (liveRunning || !isEnabled ||
             (inputText.isBlank() && pendingImageUris.isEmpty() && selectedSkills.isEmpty())
         ) return
         if (main && !confirmed) { confirming = true; return }
@@ -515,7 +518,7 @@ internal fun ChatInputBar(
                             ),
                             label = "sendButtonScale"
                         )
-                        val canSubmit = isEnabled &&
+                        val canSubmit = isEnabled && !liveRunning &&
                             (inputText.isNotBlank() || pendingImageUris.isNotEmpty() || selectedSkills.isNotEmpty())
                         val sendContainerColor by animateColorAsState(
                             if (canSubmit) MaterialTheme.colorScheme.primary
@@ -681,6 +684,11 @@ internal fun ChatInputBar(
                         IconButton(onClick = { speech = !speech }, enabled = isEnabled) {
                             Icon(painterResource(if (speech) R.drawable.ic_live_sound else R.drawable.ic_live_mute),
                                 stringResource(if (speech) R.string.voice_read_off else R.string.voice_read_on), Modifier.size(20.dp))
+                        }
+                        TextButton(onClick = { liveDialog = true }, enabled = isEnabled && !isProcessing && !liveRunning,
+                            modifier = Modifier.width(48.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues()) {
+                            Text(stringResource(R.string.speech_models_live), style = MaterialTheme.typography.labelMedium)
                         }
                         mic()
                         sendButton()
