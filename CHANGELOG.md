@@ -10,7 +10,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Added
 
-- Pair a vision model such as DeepSeek with Soniox streaming transcription and a separate voice. Live sessions now adapt to screen changes, support interruptions, and show captions and session statistics in the floating controls.
+- Pair a vision model such as DeepSeek with Qwen ASR, Doubao ASR or Soniox streaming transcription and a separate voice. Live sessions now adapt to screen changes, support interruptions, and show captions and session statistics in the floating controls.
 - Set dictation and read-aloud services independently of your chat model. Start a Live audio and screen session with Qwen, OpenAI, Gemini or Doubao with automatic routine steps and individual approval for actions the model flags as high-risk or uncertain.
 - Choose main-screen control for a single task with explicit confirmation. Use the floating controls to pause, redirect or stop. Virtual space remains the default.
 - Dictate a message or a correction using the system speech service and optionally listen to replies.

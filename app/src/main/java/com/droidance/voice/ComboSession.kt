@@ -28,7 +28,7 @@ internal class ComboSession(
             caption(reply)
             speaker.speak(reply)
         }
-        val input = StreamSpeech(settings.asr,
+        val input = StreamSpeech(settings.provider, settings.asr,
             onPartial = { text ->
                 if (text.isNotBlank()) {
                     execution.frames.speaking()

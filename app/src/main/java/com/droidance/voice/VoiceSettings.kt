@@ -41,12 +41,29 @@ private fun validEndpoint(url: String, scheme: String, key: String, model: Strin
     }.getOrDefault(false)
 
 @Serializable
+enum class AsrProvider(val preset: SpeechEndpoint) {
+    SONIOX(SpeechEndpoint("wss://stt-rt.soniox.com/transcribe-websocket", "", "stt-rt-v6")),
+    QWEN(SpeechEndpoint("wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime", "", "qwen3-asr-flash-realtime")),
+    DOUBAO(SpeechEndpoint("wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async", "", "volc.seedasr.sauc.duration"))
+}
+
+@Serializable
 data class ComboSettings(
     val chat: SpeechEndpoint = SpeechEndpoint("https://api.deepseek.com/chat/completions", "", "deepseek-flash"),
-    val asr: SpeechEndpoint = SpeechEndpoint("wss://stt-rt.soniox.com/transcribe-websocket", "", "stt-rt-v6")
+    val asr: SpeechEndpoint = AsrProvider.SONIOX.preset,
+    val provider: AsrProvider = AsrProvider.SONIOX,
+    private val saved: Map<AsrProvider, SpeechEndpoint> = emptyMap()
 ) {
+    fun select(next: AsrProvider): ComboSettings {
+        if (provider == next) return this
+        val others = saved - next
+        return copy(provider = next, asr = saved[next] ?: next.preset,
+            saved = if (validEndpoint(asr.url, "wss", asr.key, asr.model)) others + (provider to asr) else others)
+    }
+
     fun valid() = validEndpoint(chat.url, "https", chat.key, chat.model) &&
-        validEndpoint(asr.url, "wss", asr.key, asr.model)
+        validEndpoint(asr.url, "wss", asr.key, asr.model) &&
+        (provider != AsrProvider.DOUBAO || asr.model.all { it.code in 33..126 })
 }
 
 @Serializable
@@ -60,7 +77,7 @@ data class VoiceSettings(
     internal fun route(combined: Boolean): String {
         if (!combined) return Json.encodeToString(checkNotNull(live).copy(key = ""))
         val endpoints = listOfNotNull(checkNotNull(combo).chat, combo.asr, output)
-        return Json.encodeToString(endpoints.map { it.copy(key = "") })
+        return combo.provider.name + Json.encodeToString(endpoints.map { it.copy(key = "") })
     }
 
     internal fun valid() =

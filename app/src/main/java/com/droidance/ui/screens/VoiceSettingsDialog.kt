@@ -20,6 +20,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.droidance.R
 import com.droidance.ui.icons.DroidanceIcons
+import com.droidance.voice.AsrProvider
 import com.droidance.voice.ComboSettings
 import com.droidance.voice.LiveEndpoint
 import com.droidance.voice.SpeechEndpoint
@@ -184,12 +185,29 @@ private fun ComboEditor(value: ComboSettings?, change: (ComboSettings?) -> Unit)
     }
     if (value == null) return
     Hint(R.string.combo_help)
-    @Composable fun endpoint(label: Int, scheme: String, item: SpeechEndpoint, update: (SpeechEndpoint) -> Unit) {
-        Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+    @Composable fun endpoint(scheme: String, item: SpeechEndpoint, modelLabel: Int, update: (SpeechEndpoint) -> Unit) {
         Field(item.url, stringResource(R.string.speech_models_url, scheme)) { update(item.copy(url = it, key = "")) }
-        Field(item.model, stringResource(R.string.speech_models_id)) { update(item.copy(model = it)) }
+        Field(item.model, stringResource(modelLabel)) { update(item.copy(model = it)) }
         Field(item.key, stringResource(R.string.speech_models_key), secret = true) { update(item.copy(key = it)) }
     }
-    endpoint(R.string.combo_chat, "HTTPS", value.chat) { change(value.copy(chat = it)) }
-    endpoint(R.string.combo_asr, "WSS", value.asr) { change(value.copy(asr = it)) }
+    Text(stringResource(R.string.combo_chat), style = MaterialTheme.typography.titleSmall)
+    endpoint("HTTPS", value.chat, R.string.speech_models_id) { change(value.copy(chat = it)) }
+    Text(stringResource(R.string.combo_asr), style = MaterialTheme.typography.titleSmall)
+    val labels = AsrProvider.entries.map {
+        stringResource(when (it) {
+            AsrProvider.SONIOX -> R.string.asr_soniox
+            AsrProvider.QWEN -> R.string.asr_qwen
+            AsrProvider.DOUBAO -> R.string.asr_doubao
+        })
+    }
+    ProviderMenu(labels[value.provider.ordinal], labels) { change(value.select(AsrProvider.entries[it])) }
+    key(value.provider) {
+        when (value.provider) {
+            AsrProvider.QWEN -> Hint(R.string.speech_models_workspace)
+            AsrProvider.DOUBAO -> Hint(R.string.asr_resource_hint)
+            AsrProvider.SONIOX -> Unit
+        }
+        val modelLabel = if (value.provider == AsrProvider.DOUBAO) R.string.asr_resource else R.string.speech_models_id
+        endpoint("WSS", value.asr, modelLabel) { change(value.copy(asr = it)) }
+    }
 }
