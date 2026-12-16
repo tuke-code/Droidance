@@ -18,7 +18,6 @@ enum class RuntimeMode(val displayName: String, val eventIdentifier: String) {
 
 @Serializable
 enum class ExecutionSpace {
-    // Historical event identifier only; new execution is virtual-space only.
     MAIN_SCREEN,
     VIRTUAL_SPACE
 }
@@ -45,7 +44,7 @@ enum class DeviceRequirement(val diagnostic: String) {
 }
 
 enum class ExecutionSpaceUnavailableCause(val diagnostic: String) {
-    STANDARD_SIDECAR("Standard virtual-space sidecar is unavailable"),
+    STANDARD_SIDECAR("Standard display sidecar is unavailable"),
     NO_RUNTIME_MODE("No runtime mode is available")
 }
 

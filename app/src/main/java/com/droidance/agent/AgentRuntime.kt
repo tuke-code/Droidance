@@ -744,6 +744,15 @@ class AgentRuntime @Inject constructor(
         return true
     }
 
+    @Synchronized
+    fun mainControl(turnId: String, resume: Boolean): Boolean {
+        if (activeDurableTurn?.scope?.turnId != turnId || _currentTaskExecutionSpace.value != ExecutionSpace.MAIN_SCREEN ||
+            _userInteractionRequest.value?.state == UserInteractionState.PENDING) return false
+        if (resume) return resumeManualTakeover()
+        if (!_isPaused.value) pauseForManualControl(appContext.getString(R.string.manual_takeover_user_paused_action))
+        return _isPaused.value
+    }
+
     fun beginManualTakeoverFromOverlay(): Boolean {
         if (!processClient.isOwner) return processClient.command("takeControl", android.os.Bundle().apply {  }).getBoolean("result")
         // 同 display 接管（§5.4）：只暂停 Agent，把当前虚拟 display 的画面与输入权临时交给用户。
@@ -781,7 +790,7 @@ class AgentRuntime @Inject constructor(
             if (active != null) agentTurnLedger.resumeFromUser(active, interactionId)
             manualResumeRequiresObservation = true
         }
-        if (manualResumeRequiresObservation) {
+        if (manualResumeRequiresObservation && _currentTaskExecutionSpace.value == ExecutionSpace.VIRTUAL_SPACE) {
             withContext(Dispatchers.IO) {
                 check(virtualSpaceManager.endViewerInput()) { "VIRTUAL_VIEWER_IME_RELEASE_FAILED" }
             }
@@ -804,6 +813,7 @@ class AgentRuntime @Inject constructor(
 
     private fun takeManualResumeInstruction(): String? {
         if (pendingUserSteer.compareAndSet(true, false)) {
+            manualResumeRequiresObservation = false
             return ruleConfigManager.readMarkdownSection("utility_prompts.md", "user_steer")
         }
         if (!manualResumeRequiresObservation) return null
@@ -1069,6 +1079,7 @@ class AgentRuntime @Inject constructor(
         val preliminaryMobileUse = forceAndroidActivation || appTakeoverStore.hasEnabledWatches()
         lastCancellationOrigin = null
         try {
+            if (request.executionSpace == ExecutionSpace.MAIN_SCREEN) _currentTaskExecutionSpace.value = ExecutionSpace.MAIN_SCREEN
             _agentLoopState.value = AgentLoopState.PHASE_B
             _currentTaskTitle.value = ""
             if (preliminaryMobileUse) {

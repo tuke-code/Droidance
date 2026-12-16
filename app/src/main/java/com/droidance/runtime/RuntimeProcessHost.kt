@@ -47,6 +47,7 @@ internal interface RuntimeOwnerEntryPoint {
     fun foreground(): AppForegroundState
     fun surfaces(): RuntimeSurfaceController
     fun virtualSpace(): VirtualSpaceManager
+    fun sidecarBridge(): VirtualSpaceSidecarBridge
     fun preparation(): com.droidance.daemon.DeviceExecutionGuard
     fun blobs(): com.droidance.core.agent.blob.BlobStore
     fun memoryDatabase(): com.droidance.core.persistence.memory.MemoryCandidateDatabase
@@ -261,12 +262,15 @@ object RuntimeProcessHost {
                 "backupRestore" -> backupRestore(values)
                 "file" -> managedFile(values)
                 "events" -> runBlocking { events.exchange(values.getString("operation")!!, values) }
-                "conversation", "automation", "takeover" -> submit(operation, values)
+                "conversation", "automation", "takeover" -> submit(operation, values, arguments.getBinder("mainControl"))
                 "poll" -> poll(values)
                 "foreground" -> { entry.foreground().update(values.getBoolean("visible")); Bundle() }
                 "viewer" -> { entry.surfaces().setViewerExpanded(values.getBoolean("expanded")); Bundle() }
                 "stop" -> { runtime.stopCurrentMobileUse(values.getString("origin") ?: "user"); Bundle() }
                 "cancel" -> { runtime.cancelCurrentTask(values.getString("taskId"), values.getString("origin") ?: "user"); Bundle() }
+                "mainControl" -> Bundle().apply {
+                    putBoolean("result", runtime.mainControl(values.getString("turnId")!!, values.getBoolean("resume")))
+                }
                 "pause" -> { runtime.togglePause(); Bundle() }
                 "resume" -> Bundle().apply { putBoolean("result", runtime.resumeManualTakeover()) }
                 "respondToHighRiskConfirmation" -> {
@@ -410,7 +414,8 @@ object RuntimeProcessHost {
             }
         }
 
-        private fun submit(operation: String, values: Bundle): Bundle {
+        @Synchronized
+        private fun submit(operation: String, values: Bundle, control: IBinder?): Bundle {
             val id = requireNotNull(values.getString("id"))
             if (tasks.containsKey(id)) return Bundle().apply { putString("id", id) }
             val now = android.os.SystemClock.elapsedRealtime()
@@ -423,18 +428,38 @@ object RuntimeProcessHost {
             if (operation == "conversation") check(runBlocking { entry.events().eventsForTurn("turn:$id").isEmpty() }) {
                 "This Turn already owns durable execution facts; inspect its existing result"
             }
+            val request = if (operation == "conversation") Json.decodeFromString<TurnRequest>(values.getString("request")!!) else null
+            val main = request?.executionSpace == com.droidance.core.agent.device.ExecutionSpace.MAIN_SCREEN
+            if (main) {
+                require(request?.requestId == id && request.source == MessageSource.DIRECT)
+                check(tasks.values.none { it.finishedAt == 0L } && entry.tasks().activeTasks.value.values.all { it.isEmpty() })
+                entry.sidecarBridge().authorizeMain(id, IMainScreenControl.Stub.asInterface(requireNotNull(control)))
+            }
             val task = Task()
             if (tasks.putIfAbsent(id, task) != null) return Bundle().apply { putString("id", id) }
             if (operation == "conversation") {
-                entry.tasks().submit(values.getString("conversationId")!!,
-                    Json.decodeFromString<TurnRequest>(values.getString("request")!!),
-                    onStream = task::append,
-                    onCompleted = { task.started = true; task.result = Json.encodeToString(it) },
-                    onFailure = { task.error = if (it is CancellationException) "Task canceled" else "Resident task failed: ${it.javaClass.simpleName}" },
-                    onFinished = {
-                        if (task.result == null && task.error == null) task.error = "Task canceled"
-                        task.finishedAt = android.os.SystemClock.elapsedRealtime()
-                    })
+                try {
+                    val job = entry.tasks().submit(values.getString("conversationId")!!, checkNotNull(request),
+                        onStream = task::append,
+                        onCompleted = { task.started = true; task.result = Json.encodeToString(it) },
+                        onFailure = { task.error = if (it is CancellationException) "Task canceled" else "Resident task failed: ${it.javaClass.simpleName}" },
+                        onFinished = {
+                            if (main) entry.sidecarBridge().releaseMain(id)
+                            if (task.result == null && task.error == null) task.error = "Task canceled"
+                            task.finishedAt = android.os.SystemClock.elapsedRealtime()
+                        })
+                    if (main && control != null) {
+                        val death = IBinder.DeathRecipient { job.cancel() }
+                        try {
+                            control.linkToDeath(death, 0)
+                            job.invokeOnCompletion { runCatching { control.unlinkToDeath(death, 0) } }
+                        } catch (_: android.os.RemoteException) { job.cancel() }
+                    }
+                } catch (failure: Throwable) {
+                    if (main) entry.sidecarBridge().releaseMain(id)
+                    tasks.remove(id, task)
+                    throw failure
+                }
                 scope.launch {
                     entry.tasks().activeTasks.collect { queued ->
                         if (queued.values.flatten().any { it.turnId == "turn:$id" && it.started }) {

@@ -159,14 +159,36 @@ class RuntimeProcessClient @Inject constructor(
             finally { descriptor.close() }
     }
 
+    private val speaker by lazy { com.droidance.voice.ReplySpeaker(context) }
+
     suspend fun conversation(conversationId: String, request: TurnRequest,
         stream: suspend (AssistantStreamChunk) -> Unit, started: () -> Unit): AgentRuntime.RuntimeTurnOutcome {
-        val result = runTask("conversation", Bundle().apply {
-            putString("conversationId", conversationId)
-            putString("request", Json.encodeToString(request))
-            putString("id", request.requestId)
-        }, stream, started)
-        return Json.decodeFromString(result)
+        val island = if (request.executionSpace == ExecutionSpace.MAIN_SCREEN) withContext(Dispatchers.Main.immediate) {
+            require(request.source == MessageSource.DIRECT)
+            com.droidance.voice.MainControlIsland(context, this@RuntimeProcessClient, conversationId, request.requestId, request.speakReply)
+        } else null
+        try {
+            withContext(Dispatchers.Main.immediate) {
+                speaker.stop()
+                island?.show()
+                island?.awaitVisible()
+            }
+            val result = runTask("conversation", Bundle().apply {
+                putString("conversationId", conversationId)
+                putString("request", Json.encodeToString(request))
+                putString("id", request.requestId)
+            }, stream, started, island?.control)
+            val outcome = Json.decodeFromString<AgentRuntime.RuntimeTurnOutcome>(result)
+            withContext(Dispatchers.Main.immediate) {
+                if ((island?.speech ?: request.speakReply) && !outcome.modelRequestFailed &&
+                    outcome.status !in setOf("cancelled", "error") &&
+                    !context.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked)
+                    speaker.speak(outcome.response)
+            }
+            return outcome
+        } finally {
+            withContext(NonCancellable + Dispatchers.Main.immediate) { island?.close() }
+        }
     }
 
     suspend fun automation(text: String, conversationId: String,
@@ -175,7 +197,7 @@ class RuntimeProcessClient @Inject constructor(
         val id = java.util.UUID.randomUUID().toString()
         val result = runTask("automation", Bundle().apply {
             putString("id", id); putString("text", text); putString("conversationId", conversationId)
-        }, stream) { started(com.droidance.core.agent.event.TurnEventScope(conversationId, "turn:$id")) }
+        }, stream, { started(com.droidance.core.agent.event.TurnEventScope(conversationId, "turn:$id")) })
         return Json.decodeFromString(result)
     }
 
@@ -192,10 +214,17 @@ class RuntimeProcessClient @Inject constructor(
     }
 
     private suspend fun runTask(operation: String, arguments: Bundle,
-        stream: suspend (AssistantStreamChunk) -> Unit, started: () -> Unit): String = withContext(Dispatchers.IO) {
+        stream: suspend (AssistantStreamChunk) -> Unit, started: () -> Unit, control: IMainScreenControl? = null): String = withContext(Dispatchers.IO) {
         val id = arguments.getString("id")!!
         command("configuration", RuntimeConfigurationSync.snapshot(context))
-        command(operation, arguments)
+        if (control == null) command(operation, arguments)
+        else RuntimeWire.write(cacheDir, arguments).use { descriptor ->
+            transfer(operation, Bundle().apply {
+                putParcelable("payload", descriptor)
+                putBinder("mainControl", control.asBinder())
+            })
+        }
+        if (control != null) com.droidance.voice.MainControlIsland.started.emit(Unit)
         var offset = 0
         var notified = false
         while (true) {

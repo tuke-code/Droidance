@@ -84,7 +84,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     private static final int INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH = 2;
     private static final int PREVIEW_MAX_WIDTH = 720;
     private static final int PREVIEW_JPEG_QUALITY = 72;
-    public static final int SIDECAR_PROTOCOL_VERSION = 76;
+    public static final int SIDECAR_PROTOCOL_VERSION = 77;
     private static final long MAIN_DIRECT_CAPTURE_TIMEOUT_MS = 1_500L;
     private static final long SHELL_EXEC_TIMEOUT_MS = 8_000L;
     private static final long LIFECYCLE_FRAME_TIMEOUT_MS = 1_500L;
@@ -96,6 +96,16 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     private ImageReader reader;
     private HandlerThread frameThread;
     private int displayId = -1;
+    private java.util.function.BooleanSupplier mainLease;
+
+    // Local to the paired runtime. The published virtual-display Binder never accepts display 0.
+    VirtualSpaceSidecarService mainEndpoint(java.util.function.BooleanSupplier lease) throws Exception {
+        if (Process.myUid() != 2000 || mainLease != null) throw new SecurityException();
+        VirtualSpaceSidecarService endpoint = new VirtualSpaceSidecarService(resolveContext(), packageIdentity);
+        endpoint.mainLease = lease;
+        endpoint.displayId = Display.DEFAULT_DISPLAY;
+        return endpoint;
+    }
     private int width = 0;
     private int height = 0;
     private int densityDpi = 0;
@@ -260,6 +270,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
 
     @Override
     public synchronized int getDisplayId() {
+        if (mainLease != null) return mainLease.getAsBoolean() ? Display.DEFAULT_DISPLAY : -1;
         Display current = display == null ? null : display.getDisplay();
         return current != null && current.isValid() && current.getDisplayId() == displayId
                 ? displayId : -1;
@@ -2019,6 +2030,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     }
 
     private boolean acceptsDisplay(int targetDisplayId) {
+        if (mainLease != null) return targetDisplayId == Display.DEFAULT_DISPLAY && mainLease.getAsBoolean();
         boolean ok = displayId > 0 && targetDisplayId == displayId;
         if (!ok) {
             fail("displayId mismatch: " + targetDisplayId + " != " + displayId);
@@ -2032,6 +2044,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
      */
     private boolean acceptsInteractiveDisplay(int targetDisplayId) {
         if (!acceptsDisplay(targetDisplayId)) return false;
+        if (mainLease != null) return true;
         if (keepDisplayInteractive("injection")) return true;
         fail("display_not_interactive: displayId=" + displayId
                 + " power group is asleep, the system discards injected input (" + displayWakeEvidence + ")");

@@ -33,10 +33,10 @@ class SidecarInputController @Inject constructor(
     private val inputActionLifecycle: InputActionLifecycle,
     private val diagnostics: DiagnosticsCollector
 ) {
-    val activeDisplayId: Int? get() = executionContextStore.current()?.displayId?.takeIf { it > 0 }
+    val activeDisplayId: Int? get() = executionContextStore.current()?.displayId
     private fun binding(): SidecarSessionBinding {
         val execution = executionContextStore.requireCurrent()
-        require(execution.mode == RuntimeMode.STANDARD && execution.isVirtualSpace && execution.displayId > 0)
+        require(execution.validDisplay)
         return SidecarSessionBinding(execution.mode, execution.displayId, execution.backendSessionId)
     }
     suspend fun tap(x: Int, y: Int) = exactTap(Humanizer.jitterXY(x, sigma = 3), Humanizer.jitterXY(y, sigma = 3))

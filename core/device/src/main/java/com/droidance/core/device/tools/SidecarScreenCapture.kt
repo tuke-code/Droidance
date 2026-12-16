@@ -14,7 +14,7 @@ import kotlinx.coroutines.runInterruptible
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Captures only a frozen Standard virtual display; display zero is never an observation source. */
+/** Captures only the exact frozen display. Main-screen sessions require a live control lease. */
 @Singleton
 class SidecarScreenCapture @Inject constructor(
     private val sidecarBridge: VirtualSpaceSidecarBridge,
@@ -35,8 +35,8 @@ class SidecarScreenCapture @Inject constructor(
         return captureBoundFrame(execution, forceFresh)
     }
     suspend fun captureBoundFrame(executionContext: ExecutionContext, forceFresh: Boolean = false): DeviceScreenFrame? {
-        if (!executionContext.isVirtualSpace || executionContext.mode != RuntimeMode.STANDARD || executionContext.displayId <= 0) {
-            lastFailureReason = "[VIRTUAL_SPACE_UNAVAILABLE] Only Standard virtual-display capture is supported"
+        if (!executionContext.validDisplay) {
+            lastFailureReason = "[DISPLAY_UNAVAILABLE] Frozen display mismatch"
             return null
         }
         val displayId = executionContext.displayId

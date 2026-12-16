@@ -783,8 +783,17 @@ class VirtualSpaceSidecarBridge @Inject constructor(
     }
 
     /** Executes input only when the exact binder and display frozen for the attempt still match. */
+    private fun clearTarget(binding: SidecarSessionBinding, x: Int, y: Int): Boolean {
+        if (binding.displayId != 0) return true
+        val lease = mainLease?.takeIf { it.binding == binding } ?: return false
+        return runCatching { lease.control.clearTarget(lease.request, x, y) }.getOrDefault(false)
+    }
+
     fun injectNative(binding: SidecarSessionBinding, nativeArgs: String): CommandResult {
         val parts = nativeArgs.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (binding.displayId == 0 && !clearTarget(binding, parts.getOrNull(1)?.toIntOrNull()
+                ?: return invalid("Missing X"), parts.getOrNull(2)?.toIntOrNull() ?: return invalid("Missing Y")))
+            return invalid("Main controls moved. Observe the screen again.")
         return when (parts.firstOrNull()) {
             "tap" -> if (parts.size >= 3) {
                 callBound("tap", binding) {
@@ -850,7 +859,8 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         downTimeMs: Long,
         eventTimeMs: Long
     ): CommandResult = callBound("touch", binding) { service ->
-        service.touch(binding.displayId, action, x, y, downTimeMs, eventTimeMs)
+        (action != android.view.MotionEvent.ACTION_DOWN || clearTarget(binding, x, y)) &&
+            service.touch(binding.displayId, action, x, y, downTimeMs, eventTimeMs)
     }
 
     fun injectKey(displayId: Int, keycode: Int, mode: RuntimeMode? = null): CommandResult =
@@ -912,7 +922,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
     ): CommandResult {
         val resolvedMode = displayModes[displayId] ?: mode
         if (resolvedMode != mode) return invalid("text display mode changed")
-        val service = serviceOrNull(mode)
+        val service = executionService(displayId, mode, expectedBackendSessionId)
             ?: return invalid("sidecar binder unavailable for text", channelUnavailable = true)
         if (!matchesExpectedSession(displayId, mode, service, expectedBackendSessionId)) {
             return invalid("text backend session changed", channelUnavailable = true)
@@ -1017,7 +1027,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         displayId: Int, mode: RuntimeMode, expectedBackendSessionId: String, timeoutMs: Long
     ): InputFocusReadiness {
         val started = android.os.SystemClock.elapsedRealtime()
-        val service = serviceOrNull(mode)
+        val service = executionService(displayId, mode, expectedBackendSessionId)
             ?: return InputFocusReadiness(null, "INPUT_BACKEND_UNAVAILABLE")
         if ((displayModes[displayId] ?: mode) != mode ||
             !matchesExpectedSession(displayId, mode, service, expectedBackendSessionId))
@@ -1065,13 +1075,49 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         return backendSessionId(displayId, mode, service)
     }
 
+    private data class MainLease(val request: String, val binding: SidecarSessionBinding,
+        val endpoint: VirtualSpaceSidecarService, val control: IMainScreenControl)
+    @Volatile private var mainLease: MainLease? = null
+
+    @Synchronized
+    fun authorizeMain(request: String, control: IMainScreenControl) {
+        check(RuntimeProcessRole.isOwner && mainLease == null && control.active(request))
+        val resident = serviceOrNull(RuntimeMode.STANDARD) as? VirtualSpaceSidecarService
+            ?: error("Main screen requires the local runtime owner")
+        val endpoint = resident.mainEndpoint { authorized(request, control) }
+        mainLease = MainLease(request, SidecarSessionBinding(RuntimeMode.STANDARD, 0,
+            "main:" + endpoint.runtimeIdentity), endpoint, control)
+    }
+
+    private fun authorized(request: String, control: IMainScreenControl): Boolean {
+        val lease = mainLease ?: return false
+        return lease.request == request && lease.control === control &&
+            runCatching { control.active(request) }.getOrDefault(false) && mainLease === lease
+    }
+
+    @Synchronized
+    fun releaseMain(request: String) {
+        if (mainLease?.request == request) mainLease = null
+    }
+
+    fun mainBinding(): SidecarSessionBinding? = mainLease?.binding?.takeIf(::isBoundSessionAlive)
+
+    private fun executionService(displayId: Int, mode: RuntimeMode, expected: String): IVirtualSpaceSidecar? =
+        if (displayId == 0) mainLease?.takeIf { it.binding.matches(mode, displayId, expected) }?.endpoint
+        else serviceOrNull(mode)
+
     private fun matchesExpectedSession(
         displayId: Int,
         mode: RuntimeMode,
         service: IVirtualSpaceSidecar,
         expectedSessionId: String?
     ): Boolean {
-        if (mode != RuntimeMode.STANDARD || displayId <= 0) return false
+        if (displayId == 0) {
+            val lease = mainLease ?: return false
+            return service === lease.endpoint && expectedSessionId == lease.binding.backendSessionId &&
+                mode == RuntimeMode.STANDARD && authorized(lease.request, lease.control)
+        }
+        if (mode != RuntimeMode.STANDARD || displayId < 0) return false
         if (expectedSessionId == null) return true
         return SidecarSessionBinding(mode, displayId, expectedSessionId).matches(
             mode,
@@ -1103,9 +1149,9 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         }.getOrNull()
 
     fun isBoundSessionAlive(binding: SidecarSessionBinding): Boolean =
-        binding.runtimeMode == RuntimeMode.STANDARD && binding.displayId > 0 && callBoundValue(binding, markSidecarSuspectOnFailure = true) { service ->
+        binding.runtimeMode == RuntimeMode.STANDARD && callBoundValue(binding, markSidecarSuspectOnFailure = true) { service ->
             service.getStatus()
-            binding.displayId == 0 || service.displayId == binding.displayId
+            service.displayId == binding.displayId
         }.getOrDefault(false)
 
 
@@ -1272,9 +1318,6 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         frameFailure?.takeIf { it.first == binding }?.second.orEmpty()
 
     fun captureFrame(binding: SidecarSessionBinding, forceFresh: Boolean, sampleSide: Int): FrameSnapshot? {
-        if (binding.displayId == 0) return capturePng(binding)?.let {
-            FrameSnapshot(it, System.currentTimeMillis())
-        }
         // Consume and close inside the timed worker. A late Binder reply after cancellation
         // must not leave a descriptor stranded in an abandoned Future result.
         val result = callBoundValue(binding, markSidecarSuspectOnFailure = false) { service ->
@@ -1580,9 +1623,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         if (binding.displayId != 0 && recordedMode != null && recordedMode != binding.runtimeMode) {
             return Result.failure(IllegalStateException("bound display mode changed"))
         }
-        val service = serviceOrNull(
-            binding.runtimeMode,
-        )
+        val service = executionService(binding.displayId, binding.runtimeMode, binding.backendSessionId)
             ?: return Result.failure(IllegalStateException("bound sidecar binder unavailable"))
         if (!matchesExpectedSession(binding.displayId, binding.runtimeMode, service, binding.backendSessionId)) {
             return Result.failure(IllegalStateException("bound sidecar session changed"))
@@ -1592,6 +1633,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
             markSidecarSuspectOnTimeout = markSidecarSuspectOnFailure,
             suspectService = service
         ) {
+            if (binding.displayId == 0) check(service.displayId == 0) { "Main control detached" }
             action(service)
         }
     }

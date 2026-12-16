@@ -395,6 +395,7 @@ object ExecutionRouteMatrix {
         runtimeMode: RuntimeMode,
         executionSpace: ExecutionSpace
     ): ExecutionBackendKind? = when (runtimeMode to executionSpace) {
+        RuntimeMode.STANDARD to ExecutionSpace.MAIN_SCREEN,
         RuntimeMode.STANDARD to ExecutionSpace.VIRTUAL_SPACE -> ExecutionBackendKind.AIR_SIDECAR
         else -> null
     }
@@ -437,7 +438,7 @@ object ExecutionRouteMatrix {
         executionSpace: ExecutionSpace,
         displayId: Int
     ): String? = when (executionSpace) {
-        ExecutionSpace.MAIN_SCREEN -> AttemptDiagnosticCode.UNSUPPORTED_IN_EXECUTION_SPACE
+        ExecutionSpace.MAIN_SCREEN -> AttemptDiagnosticCode.DISPLAY_MISMATCH.takeIf { displayId != 0 }
         ExecutionSpace.VIRTUAL_SPACE -> AttemptDiagnosticCode.DISPLAY_MISMATCH.takeIf { displayId <= 0 }
     }
 }

@@ -460,13 +460,13 @@ internal fun HomeScreen(
                     canSteerQueued = canSteerQueued,
                     onDeleteQueuedMessage = viewModel::deleteQueuedMessage,
                     onSteerQueuedMessage = viewModel::steerQueuedMessage,
-                    onSendMessage = { text, mode, selected ->
+                    onSendMessage = { text, mode, selected, main, speech ->
                         scrollController.followLatest()
-                        viewModel.sendMessage(text, submissionMode = mode, requestedSkills = selected)
+                        viewModel.sendMessage(text, submissionMode = mode, requestedSkills = selected, mainScreen = main, speakReply = speech)
                     },
-                    onSendImages = { text, uris, mode, selected ->
+                    onSendImages = { text, uris, mode, selected, main, speech ->
                         scrollController.followLatest()
-                        viewModel.sendMessageWithImages(text, uris, mode, selected)
+                        viewModel.sendMessageWithImages(text, uris, mode, selected, main, speech)
                     }
                 )
             }

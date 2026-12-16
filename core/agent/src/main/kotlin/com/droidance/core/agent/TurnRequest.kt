@@ -37,7 +37,8 @@ data class TurnRequest(
     val conversationId: String? = null,
     val modelPlan: ModelStreamPlan? = null,
     val executionSpace: ExecutionSpace? = null,
-    val requestedSkills: List<RequestedSkill> = emptyList()
+    val requestedSkills: List<RequestedSkill> = emptyList(),
+    val speakReply: Boolean = false
 ) {
     val userText: String get() = rawText
 
@@ -49,7 +50,8 @@ data class TurnRequest(
             conversationId: String? = null,
             modelPlan: ModelStreamPlan? = null,
             executionSpace: ExecutionSpace? = null,
-            requestedSkills: List<RequestedSkill> = emptyList()
+            requestedSkills: List<RequestedSkill> = emptyList(),
+            speakReply: Boolean = false
         ): TurnRequest =
             TurnRequest(
                 requestId = UUID.randomUUID().toString(),
@@ -62,7 +64,8 @@ data class TurnRequest(
                 conversationId = conversationId,
                 modelPlan = modelPlan,
                 executionSpace = executionSpace,
-                requestedSkills = requestedSkills.distinct().toList()
+                requestedSkills = requestedSkills.distinct().toList(),
+                speakReply = speakReply
             )
     }
 }

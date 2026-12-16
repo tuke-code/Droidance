@@ -210,7 +210,7 @@ class AgentStatusOverlay @Inject constructor(
      * The external indicator is hidden while the viewer provides its own controls.
      */
     private fun shouldShowExternalTaskOverlay(): Boolean =
-        RuntimeOverlayVisibility.shouldShow(
+        agentRuntime.currentTaskExecutionSpace.value != ExecutionSpace.MAIN_SCREEN && RuntimeOverlayVisibility.shouldShow(
             active = isRuntimeActive(),
             mobileUse = agentRuntime.isMobileUseTaskActive.value || virtualSpaceManager.isActive(),
             hostForeground = foregroundState.isInForeground,

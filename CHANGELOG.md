@@ -8,6 +8,11 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ## [Unreleased]
 
+### Added
+
+- Choose main-screen control for a single task with explicit confirmation. Use the floating controls to pause, redirect or stop. Virtual space remains the default.
+- Dictate a message or a correction using the system speech service and optionally listen to replies.
+
 ### Changed
 
 - Interrupt pending steps when you redirect a running task. Monitor virtual screen changes locally during actions and loading, and shorten routine screen requests.

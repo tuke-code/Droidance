@@ -257,7 +257,7 @@ class ToolExecutor @Inject constructor(
 
     suspend fun clearExecutionContext() = withContext(NonCancellable) {
         observationSession.release()
-        executionContextStore.current()?.executionId?.let { executionId ->
+        executionContextStore.current()?.takeIf { it.isVirtualSpace }?.executionId?.let { executionId ->
             withContext(Dispatchers.IO) { virtualSpaceManager.endExecutionKeyboard(executionId) }
         }
         executionContextStore.current()?.executionId?.let(executionContextStore::finish)

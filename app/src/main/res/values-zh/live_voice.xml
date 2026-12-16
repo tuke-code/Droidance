@@ -1,0 +1,29 @@
+<resources>
+    <string name="voice_permission_missing">使用语音输入需要麦克风权限</string>
+    <string name="voice_unavailable">未找到可用的语音识别服务</string>
+    <string name="voice_no_match">没有听清，请重试</string>
+    <string name="voice_failed">语音输入失败，请重试</string>
+    <string name="voice_speaker_missing">当前语言没有可用的朗读引擎</string>
+    <string name="voice_input">语音输入</string>
+    <string name="voice_listen">正在听…</string>
+    <string name="voice_read_on">开启回复朗读</string>
+    <string name="voice_read_off">关闭回复朗读</string>
+    <string name="voice_main">主屏</string>
+    <string name="voice_virtual">虚拟屏</string>
+    <string name="voice_main_confirm">允许操作主屏？</string>
+    <string name="voice_main_body">本次任务中，Droidance 可以将主屏画面发送给所选模型，并在手机上执行操作。请先隐藏敏感信息。可随时通过悬浮岛暂停或结束任务。</string>
+    <string name="voice_allow">允许并开始</string>
+    <string name="voice_overlay">请允许显示在其他应用上层，以便随时暂停和结束。返回后请重新确认任务。</string>
+    <string name="voice_settings">前往设置</string>
+    <string name="voice_busy">请先结束当前任务再操作主屏</string>
+    <string name="voice_continue">继续</string>
+    <string name="voice_cancel">取消</string>
+    <string name="voice_pause">暂停</string>
+    <string name="voice_paused">已暂停</string>
+    <string name="voice_stop">结束任务</string>
+    <string name="voice_apply">按新要求继续</string>
+    <string name="voice_stale">任务已结束或正在等待确认</string>
+    <string name="voice_locked">主屏控制已结束，请重新发起任务</string>
+    <string name="voice_recognition_notice">语音由系统识别服务处理，可能发送给服务提供方。</string>
+    <string name="voice_task">主屏 · %1$s</string>
+</resources>

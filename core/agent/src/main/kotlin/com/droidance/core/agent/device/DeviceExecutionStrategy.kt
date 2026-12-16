@@ -24,12 +24,12 @@ object DeviceExecutionStrategyResolver {
         capabilities: DeviceCapabilities
     ): DeviceExecutionStrategy {
         val mode = DeviceModeResolver.selectMode(requestedMode, resolution)
-        val unavailable = if (requestedSpace != ExecutionSpace.VIRTUAL_SPACE || mode == null) {
+        val unavailable = if (mode == null) {
             ExecutionSpaceUnavailableCause.NO_RUNTIME_MODE
         } else if (!capabilities.virtualSpaceBridgeAvailable) ExecutionSpaceUnavailableCause.STANDARD_SIDECAR else null
         return DeviceExecutionStrategy(
             DeviceModeSelection(requestedMode, mode, if (mode == null) "Standard execution is unavailable" else null),
-            ExecutionSpaceSelection(requestedSpace, ExecutionSpace.VIRTUAL_SPACE, unavailable)
+            ExecutionSpaceSelection(requestedSpace, requestedSpace, unavailable)
         )
     }
 }

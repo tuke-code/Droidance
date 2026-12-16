@@ -490,11 +490,16 @@ class HomeViewModel @Inject constructor(
 
     fun sendMessageWithImages(text: String, imageUris: List<Uri>,
         submissionMode: ConversationSubmissionMode = ConversationSubmissionMode.QUEUE,
-        requestedSkills: List<com.droidance.core.agent.RequestedSkill> = emptyList()): Boolean {
+        requestedSkills: List<com.droidance.core.agent.RequestedSkill> = emptyList(),
+        mainScreen: Boolean = false, speakReply: Boolean = false): Boolean {
         if (rejectQuarantinedThreadWrite()) return false
+        if (mainScreen && conversationTasks.activeTasks.value.values.any { it.isNotEmpty() }) {
+            android.widget.Toast.makeText(context, R.string.voice_busy, android.widget.Toast.LENGTH_SHORT).show()
+            return false
+        }
         val options = captureComposerOptions() ?: return false
         val request = TurnRequest.create(source = MessageSource.DIRECT, rawText = text.trim(),
-            images = emptyList(), modelPlan = options.modelPlan, executionSpace = options.space,
+            images = emptyList(), modelPlan = options.modelPlan, executionSpace = if (mainScreen) ExecutionSpace.MAIN_SCREEN else options.space, speakReply = speakReply,
             requestedSkills = requestedSkills)
         submitMessage(request, imageUris.map { it.toString() }, submissionMode) {
             val base64List = withContext(Dispatchers.IO) { imageUris.mapNotNull { uri ->
@@ -516,16 +521,21 @@ class HomeViewModel @Inject constructor(
         imageBase64List: List<String> = emptyList(),
         imageUris: List<String> = emptyList(),
         submissionMode: ConversationSubmissionMode = ConversationSubmissionMode.QUEUE,
-        requestedSkills: List<com.droidance.core.agent.RequestedSkill> = emptyList()
+        requestedSkills: List<com.droidance.core.agent.RequestedSkill> = emptyList(),
+        mainScreen: Boolean = false, speakReply: Boolean = false
     ): Boolean {
         if (rejectQuarantinedThreadWrite()) return false
+        if (mainScreen && conversationTasks.activeTasks.value.values.any { it.isNotEmpty() }) {
+            android.widget.Toast.makeText(context, R.string.voice_busy, android.widget.Toast.LENGTH_SHORT).show()
+            return false
+        }
         val options = captureComposerOptions() ?: return false
         val request = TurnRequest.create(
             source = MessageSource.DIRECT,
             rawText = text,
             images = imageBase64List.ifEmpty { imageBase64?.let(::listOf).orEmpty() },
             modelPlan = options.modelPlan,
-            executionSpace = options.space,
+            executionSpace = if (mainScreen) ExecutionSpace.MAIN_SCREEN else options.space, speakReply = speakReply,
             requestedSkills = requestedSkills
         )
         submitMessage(request, imageUris, submissionMode)
@@ -607,7 +617,7 @@ class HomeViewModel @Inject constructor(
             onCompleted = { outcome ->
                 val latest = _messages.value.lastOrNull { !it.isUser && it.turnId == turnId && it.isCurrentSegment }
                     ?: currentAssistantMessage
-                if (outcome.retryableModelRequest && latestSubmittedTurnId == turnId) {
+                if (request.executionSpace != ExecutionSpace.MAIN_SCREEN && outcome.retryableModelRequest && latestSubmittedTurnId == turnId) {
                     retryableModelRequest.value = request
                 }
                 currentAssistantMessage = latest.copy(

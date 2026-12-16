@@ -20,6 +20,10 @@ data class ExecutionContext(
     val isVirtualSpace: Boolean
         get() = space == ExecutionSpace.VIRTUAL_SPACE
 
+    val validDisplay: Boolean get() = mode == RuntimeMode.STANDARD &&
+        strategy.spaceSelection.effectiveSpace == space && strategy.spaceSelection.requestedSpace == space &&
+        (if (isVirtualSpace) displayId > 0 else displayId == 0 && backendSessionId.startsWith("main:")) && backendSessionId.isNotBlank()
+
     companion object {
         fun fromStrategy(
             executionId: String,
@@ -63,7 +67,7 @@ class ExecutionContextStore @Inject constructor() {
 
     @Synchronized
     fun start(context: ExecutionContext) {
-        require(context.mode == RuntimeMode.STANDARD && context.isVirtualSpace && context.displayId > 0) { "Only Standard virtual-space execution is supported" }
+        require(context.validDisplay) { "Frozen execution display mismatch" }
         check(currentContext == null) { "Execution context is already active" }
         observedForegroundPackage = null
         currentContext = context

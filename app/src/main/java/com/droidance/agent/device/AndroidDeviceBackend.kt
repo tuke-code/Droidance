@@ -32,7 +32,7 @@ class AndroidDeviceBackend @Inject constructor(
     private val nativeImeTextInput: NativeImeTextInput
 ) : DeviceBackend {
     override val activeDisplayId: Int?
-        get() = executionContextStore.current()?.displayId?.takeUnless { it == 0 }
+        get() = executionContextStore.current()?.displayId
 
     override suspend fun captureScreen(forceFresh: Boolean): DeviceScreenFrame? =
         sidecarCapture.captureBoundFrame(executionContextStore.requireCurrent(), forceFresh)
@@ -109,12 +109,19 @@ class AndroidDeviceBackend @Inject constructor(
         method: com.droidance.core.agent.tools.TextInputMethod,
         focusPoint: Pair<Int, Int>?
     ): DeviceInputResult = if (method == com.droidance.core.agent.tools.TextInputMethod.IME) {
-        nativeImeTextInput.type(executionContextStore.requireCurrent(), text, clearExisting, expectedFocusTarget, checkNotNull(focusPoint))
+        if (!executionContextStore.requireCurrent().isVirtualSpace)
+            DeviceInputResult(false, "Use shortcut or paste_key on the main screen", diagnosticCode = "NATIVE_KEYBOARD_UNAVAILABLE")
+        else nativeImeTextInput.type(executionContextStore.requireCurrent(), text, clearExisting, expectedFocusTarget, checkNotNull(focusPoint))
     } else sidecarInput.inputText(text, clearExisting, expectedFocusTarget, method)
 
     override suspend fun openPackage(packageName: String, launchMode: AppLaunchMode, intentFlags: Int): DeviceAppLaunchOutcome {
         val binding = frozenSidecarBinding(executionContextStore.requireCurrent())
             ?: return launchUnavailable("BACKEND_SESSION_MISMATCH")
+        if (binding.displayId == 0) {
+            val result = sidecarBridge.launchPackage(binding, packageName, intentFlags = intentFlags)
+            return DeviceAppLaunchOutcome(result.ok, false, "main_sidecar", result.detail,
+                if (result.ok) null else "APP_LAUNCH_FAILED")
+        }
         if (virtualSpaceManager.activeBinding() != binding) return launchUnavailable("BACKEND_SESSION_MISMATCH")
         val result = virtualSpaceManager.launchApp(packageName, launchMode, intentFlags)
         return DeviceAppLaunchOutcome(result.commandSent, result.frameReady, "bound_sidecar", result.detail,
@@ -151,7 +158,7 @@ class AndroidDeviceBackend @Inject constructor(
             result.stdoutBytes, result.stderrBytes, result.executionUid)
     }
     private fun frozenSidecarBinding(context: ExecutionContext): SidecarSessionBinding? {
-        if (context.mode != RuntimeMode.STANDARD || !context.isVirtualSpace || context.displayId <= 0) return null
+        if (!context.validDisplay) return null
         return SidecarSessionBinding(context.mode, context.displayId, context.backendSessionId)
             .takeIf(sidecarBridge::isBoundSessionAlive)
     }

@@ -16,7 +16,7 @@ import com.droidance.core.device.air.AirModePairingManager
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Only Standard virtual-space sessions can be prepared or restored for new execution. */
+/** The main endpoint requires a live direct request. It cannot be restored from stored evidence. */
 @Singleton
 class AndroidExecutionAttemptBackendProbe @Inject constructor(
     private val capabilityRegistry: RuntimeCapabilityRegistry,
@@ -33,6 +33,7 @@ class AndroidExecutionAttemptBackendProbe @Inject constructor(
      * the channel unavailable, which ends the task.
      */
     override suspend fun prepare(route: ExecutionAttemptRoute): ExecutionBackendObservation {
+        if (route.executionSpace == ExecutionSpace.MAIN_SCREEN) return inspect(route)
         virtualSpaceManager.releaseOutgrownDisplay()
         val deadline = android.os.SystemClock.elapsedRealtime() +
             ruleConfigManager.harnessPolicy().runtimeThresholds.taskEntryCapabilityWaitMs
@@ -52,6 +53,12 @@ class AndroidExecutionAttemptBackendProbe @Inject constructor(
         }
     }
     override suspend fun inspect(route: ExecutionAttemptRoute): ExecutionBackendObservation {
+        if (route.executionSpace == ExecutionSpace.MAIN_SCREEN) {
+            val binding = virtualSpaceSidecarBridge.mainBinding()
+            return ExecutionBackendObservation(route.expectedBackend, 0, binding?.backendSessionId.orEmpty(),
+                binding != null, if (binding == null) emptySet() else DeviceCapability.entries.toSet() -
+                    setOf(DeviceCapability.HUMANIZED_GESTURE, DeviceCapability.RUN_SHELL))
+        }
         if (!supported(route)) return unavailable(route)
         val binding = virtualSpaceManager.activeBinding()?.takeIf {
             it.runtimeMode == RuntimeMode.STANDARD && it.displayId > 0 &&

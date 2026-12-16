@@ -165,8 +165,8 @@ internal fun ChatInputBar(
     onSteerQueuedMessage: (String) -> Unit = {},
     onDraftChanged: (Boolean) -> Unit = {},
     onError: (String) -> Unit = {},
-    onSendMessage: (String, ConversationSubmissionMode, List<com.droidance.core.agent.RequestedSkill>) -> Boolean,
-    onSendImages: (String, List<Uri>, ConversationSubmissionMode, List<com.droidance.core.agent.RequestedSkill>) -> Boolean = { _, _, _, _ -> false }
+    onSendMessage: (String, ConversationSubmissionMode, List<com.droidance.core.agent.RequestedSkill>, Boolean, Boolean) -> Boolean,
+    onSendImages: (String, List<Uri>, ConversationSubmissionMode, List<com.droidance.core.agent.RequestedSkill>, Boolean, Boolean) -> Boolean = { _, _, _, _, _, _ -> false }
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -333,16 +333,36 @@ internal fun ChatInputBar(
         pendingCameraUri = null
     }
     val haptics = rememberAppHaptics()
-    fun submitMessage() {
+    LaunchedEffect(view) {
+        com.droidance.voice.MainControlIsland.started.collect {
+            if (view.hasWindowFocus()) (view.context as? Activity)?.moveTaskToBack(true)
+        }
+    }
+    var main by remember { mutableStateOf(false) }
+    var speech by remember { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf(false) }
+    var dictating by remember { mutableStateOf(false) }
+    val mic: @Composable () -> Unit = {
+        IconButton(onClick = { dictating = true }, enabled = isEnabled) {
+            Icon(painterResource(R.drawable.ic_live_mic), stringResource(R.string.voice_input), Modifier.size(21.dp))
+        }
+    }
+    if (dictating) VoiceDictation(onDismiss = { dictating = false }) { words ->
+        editorState.edit { replace(selection.min, selection.max, words) }
+        dictating = false
+    }
+    fun submitMessage(confirmed: Boolean = false) {
         if (!isEnabled ||
             (inputText.isBlank() && pendingImageUris.isEmpty() && selectedSkills.isEmpty())
         ) return
+        if (main && !confirmed) { confirming = true; return }
         val text = skillSubmissionText(inputText, selectedSkills, draftLabel)
         val requestedSkills = selectedSkills.map { it.requestedSkill() }
         val uris = pendingImageUris
-        val accepted = if (uris.isNotEmpty()) onSendImages(text, uris, ConversationSubmissionMode.QUEUE, requestedSkills)
-            else onSendMessage(text, ConversationSubmissionMode.QUEUE, requestedSkills)
+        val accepted = if (uris.isNotEmpty()) onSendImages(text, uris, ConversationSubmissionMode.QUEUE, requestedSkills, main, speech)
+            else onSendMessage(text, ConversationSubmissionMode.QUEUE, requestedSkills, main, speech)
         if (!accepted) return
+        main = false
         haptics.confirm()
         keyboardActivationRequested = false
         if (!isProcessing) {
@@ -626,7 +646,7 @@ internal fun ChatInputBar(
                             }
                         )
 
-                        if (compact) sendButton()
+                        if (compact) mic()
                     }
 
                     if (!compact) Row(
@@ -653,7 +673,16 @@ internal fun ChatInputBar(
                             onModelSelected = onModelSelected,
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.width(4.dp))
+                        TextButton(onClick = { main = !main }, enabled = isEnabled && !isProcessing,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
+                            Text(stringResource(if (main) R.string.voice_main else R.string.voice_virtual),
+                                style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                        IconButton(onClick = { speech = !speech }, enabled = isEnabled) {
+                            Icon(painterResource(if (speech) R.drawable.ic_live_sound else R.drawable.ic_live_mute),
+                                stringResource(if (speech) R.string.voice_read_off else R.string.voice_read_on), Modifier.size(20.dp))
+                        }
+                        mic()
                         sendButton()
                     }
                 }
@@ -676,6 +705,10 @@ internal fun ChatInputBar(
                 )
             }
         }
+    }
+    if (confirming) MainScreenConfirmation(onDismiss = { confirming = false }) {
+        confirming = false
+        submitMessage(confirmed = true)
     }
     skillPreview?.let { reference -> ComposerSkillDetails(reference) { skillPreview = null } }
 

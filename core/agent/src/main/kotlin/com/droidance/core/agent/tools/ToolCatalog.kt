@@ -88,7 +88,7 @@ object ToolCatalog {
         if (profile == OperatorToolProfile.LOCAL_KNOWLEDGE) return localKnowledgeToolNames
         if (profile == OperatorToolProfile.BACKGROUND_KNOWLEDGE) return backgroundKnowledgeToolNames
         requireNotNull(executionSpace) { "Android tools require an execution space" }
-        if ((mode != null && mode != RuntimeMode.STANDARD) || executionSpace != ExecutionSpace.VIRTUAL_SPACE) {
+        if (mode != null && mode != RuntimeMode.STANDARD) {
             return localKnowledgeToolNames
         }
         // Keep the backend-agnostic device contract visible during bootstrap. A missing
@@ -96,7 +96,7 @@ object ToolCatalog {
         // hiding the tools makes the model hallucinate names that the Harness then rejects
         // as UNKNOWN_TOOL. The frozen execution preflight still prevents any unbound call
         // from reaching a device handler.
-        val modeTools = operatorToolNames
+        val modeTools = if (executionSpace == ExecutionSpace.MAIN_SCREEN) operatorToolNames - DeviceToolNames.SHELL else operatorToolNames
         val profileTools = when (profile) {
             OperatorToolProfile.DEFAULT -> modeTools
             OperatorToolProfile.LOCAL_KNOWLEDGE -> localKnowledgeToolNames

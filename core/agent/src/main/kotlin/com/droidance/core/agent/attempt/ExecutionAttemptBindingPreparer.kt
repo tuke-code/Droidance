@@ -20,14 +20,14 @@ data class ExecutionAttemptRoute(
     val executionSpace: ExecutionSpace
 ) {
     init {
-        require(runtimeMode == RuntimeMode.STANDARD && executionSpace == ExecutionSpace.VIRTUAL_SPACE) {
-            "Only Standard virtual-space routes can be prepared"
+        require(runtimeMode == RuntimeMode.STANDARD) {
+            "Only Standard display routes can be prepared"
         }
     }
 
     val expectedBackend: ExecutionBackendKind
         get() = requireNotNull(ExecutionRouteMatrix.expectedBackend(runtimeMode, executionSpace)) {
-            "Only Standard virtual-space routes are supported"
+            "Only Standard display routes are supported"
         }
 }
 
@@ -114,7 +114,7 @@ sealed interface ExecutionAttemptBindingVerification {
 /**
  * Creates a frozen binding before model-plan persistence and verifies that exact binding before
  * a committed device call. It never resolves a second route and therefore cannot fall back
- * to a different shell session or display. Only Standard virtual-space routes can be prepared.
+ * to a different shell session or display. Only Standard display routes can be prepared.
  */
 class ExecutionAttemptBindingPreparer @Inject constructor(
     private val backendProbe: ExecutionAttemptBackendProbe
