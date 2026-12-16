@@ -48,6 +48,7 @@ class PostActionFrameCapture(
         changedFromDecision: suspend () -> Double? = { null },
         previewLeadMs: Long = 0,
         awaitPreview: suspend (Long) -> Boolean = { false },
+        deferNewViewProbe: (T, Long) -> Boolean = { _, _ -> false },
         captureFrame: suspend () -> T): Pair<VisualFrameSampler.Result, T> {
         require(waitBeforeFrameMs in 0..5000)
         coroutineContext.ensureActive()
@@ -147,7 +148,12 @@ class PostActionFrameCapture(
         val decisionChange = if (policy.lateChangeProbeMs > 0 && (stable || localized)) changedFromDecision() else null
         val probeLateChange = decisionChange != null && (decisionChange >= policy.newViewChangedFraction ||
             decisionChange < policy.quietViewChangedFraction)
-        if (probeLateChange) {
+        // Only a verified, stable new view can overlap the optional late-content
+        // check with inference. A quiet non-response still needs synchronous recovery.
+        val deferred = probeLateChange && effective.stable && stable && waitBeforeFrameMs == 0L &&
+            checkNotNull(decisionChange) >= policy.newViewChangedFraction &&
+            deferNewViewProbe(frame, verifiedAt + policy.lateChangeProbeMs)
+        if (probeLateChange && !deferred) {
             // The decision comparison also observes the screen after verification.
             waitMillis(remainingWaitMs(policy.lateChangeProbeMs, verifiedAt, elapsedMillis()))
             coroutineContext.ensureActive()
@@ -185,7 +191,8 @@ class PostActionFrameCapture(
                 "final_frame_captures" to captures,
                 "final_frame_confirmed" to if ((effective.stable && stable) || localized) 1L else 0L,
                 "settle_extension_captures" to extensionCaptures,
-                "late_change_probes" to if (probeLateChange) 1L else 0L,
+                "late_change_deferred" to if (deferred) 1L else 0L,
+                "late_change_probes" to if (probeLateChange && !deferred) 1L else 0L,
                 "late_change_recaptures" to lateChanges,
                 "settle_extension_ms" to extensionMs,
                 "final_frame_unavailable_checks" to unavailable,

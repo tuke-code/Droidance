@@ -32,6 +32,8 @@ import com.droidance.core.model.llm.models.ToolDefinition
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -41,6 +43,18 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.coroutines.coroutineContext
+
+/** A single provider call may overlap late rendering, but nothing escapes before validation. */
+internal suspend fun <T : Any> checkedDecision(checkFrame: (suspend () -> Boolean)?, request: suspend () -> T): T? {
+    if (checkFrame == null) return request()
+    return coroutineScope {
+        val candidate = async { request() }
+        if (checkFrame()) candidate.await() else {
+            candidate.cancel()
+            null
+        }
+    }
+}
 
 internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose): ModelRoundOutcome {
     val roundSetupStartedNs = System.nanoTime()
@@ -295,8 +309,14 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val orderedCaptures = imageEvents.filter { it.eventKind == AgentEventKind.DETAIL_ATTACHMENT_ADDED }
         .map { Json.decodeFromString<DetailAttachmentAddedEventPayload>(it.payloadJson) }
         .filter { it.contentRef in captureRefs }
-    val captureHistory = RetainedReviewSources.captureHistory(orderedCaptures,
-        thresholds.contextCaptureHistoryMaxImages, thresholds.contextCaptureHistoryMaxBytes)
+    // The newest batch is always delivered in full. Only fill unused history slots
+    // with older pages, which remain addressable through their evidence references.
+    val currentCaptures = latestResults.flatMap { it.batchScreenshots }.map { it.attachment }
+    val currentRefs = currentCaptures.mapTo(hashSetOf()) { it.contentRef }
+    val captureHistory = RetainedReviewSources.captureHistory(
+        orderedCaptures.filterNot { it.contentRef in currentRefs },
+        (thresholds.contextCaptureHistoryMaxImages - currentRefs.size).coerceAtLeast(0),
+        thresholds.contextCaptureHistoryMaxBytes)
     val captureBudgetContext = "<capture_batch_budget>" + com.droidance.core.agent.tools.ScreenBatchCaptureBudget.nextResponseFacts(
         ruleConfigManager.harnessPolicy().screenActionBatch, recentCaptureBytes) + "</capture_batch_budget>" +
         "\n<capture_history>" + captureHistory.facts() + "</capture_history>"
@@ -315,9 +335,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     } + latestResults.mapNotNull {
         it.historicalAttachment?.sourceContentRef?.takeIf { _ -> it.isVerifiedSuccess }
     } + reviewSourceRefs.values.distinct().take(reviewImageBatchLimit)
-    val captureImages = (captureHistory.images + latestResults.flatMap { result ->
-        result.batchScreenshots.map { it.attachment }
-    }).distinctBy { it.contentRef }
+    val captureImages = (captureHistory.images + currentCaptures).distinctBy { it.contentRef }
     // Automatic history uses the retained model representation. An explicit original
     // read replaces that representation, so one source is never attached twice.
     val captureImageRefs = captureImages.filter {
@@ -1067,7 +1085,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             focusedRecovery || finalizationRepair -> observationReplanContext.deliveredRounds == 0
             else -> false
         }
-        val streamCapture = UserSteerSignal.run(host.userSteerPending) {
+        suspend fun collectResponse() =
             operatorStreamCollector.collect(
                 diagnosticScope = checkNotNull(roundSession.pending).scope.let {
                     com.droidance.core.model.llm.ModelDiagnosticScope(it.threadId, it.turnId, it.roundId)
@@ -1093,7 +1111,25 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 onContent = {},
                 progress = streamProgress
             )
+        val lateCheck = pendingObservation?.takeIf { canAttachScreenshot }?.let(toolExecutor::inferenceCheck)
+        val streamCapture = UserSteerSignal.run(host.userSteerPending) {
+            checkedDecision(lateCheck, ::collectResponse)
         }
+        if (lateCheck != null) requestMetrics = requestMetrics + ("late_frame_check" to
+            if (streamCapture == null) "discarded" else "confirmed")
+        if (streamCapture == null) {
+            settlePendingDurableRound("STALE_OBSERVATION")
+            requestHistory.reset()
+            modelRecoveryBudget.reset()
+            groundedTextObservation = null
+            latestScreenStateForReflector = null
+            toolExecutor.invalidateModelFrameBinding()
+            currentObservationLease = null
+            freshObservationRequired = true
+            forceFreshObservationCapture = true
+            return ModelRoundOutcome.RestartRound
+        }
+
         reviewRequestCompleted = true
         if (focusedReview) completionReviewContext.recordDeliveredRound()
         if (focusedRecovery || finalizationRepair) observationReplanContext.recordDeliveredRound()

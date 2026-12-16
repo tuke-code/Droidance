@@ -36,7 +36,9 @@ data class ObservationRecoveryPolicy(
     /** At most this fraction of signature samples may differ for a later frame to show the same state again. */
     val revisitSameFraction: Double = 0.0005,
     /** Appearances of one state, counting its first, before its return is reported. */
-    val revisitMinAppearances: Int = 3
+    val revisitMinAppearances: Int = 3,
+    val dragHistorySize: Int = 4,
+    val unchangedDragLimit: Int = 2
 ) {
     fun validate() {
         require(attempts > 0 && historyLimit > 0 && scopeHistoryLimit > 0)
@@ -44,6 +46,7 @@ data class ObservationRecoveryPolicy(
         require(maxCurrentFrameCrops > 0)
         require(maxFingerprintDistance in 0..64 && coordinateTolerance > 0 && maxOscillationCycles > 0)
         require(revisitSameFraction >= 0.0 && revisitSameFraction < effectChangeFraction && revisitMinAppearances >= 2)
+        require(unchangedDragLimit in 2..dragHistorySize && dragHistorySize <= 16)
         require(actions.isNotEmpty() && refreshAfterDiagnostics.isNotEmpty())
         require(observationScopedActions.all { it in actions })
     }
@@ -79,7 +82,26 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         var latestObservationId: String,
         var appearances: Int = 1
     )
+    private data class Drag(
+        val x: Int, val y: Int, val dx: Int, val dy: Int,
+        val delivered: Long, val changed: Long, val before: ScreenChangeSignature?
+    ) {
+        val vertical get() = kotlin.math.abs(dy) >= kotlin.math.abs(dx)
+        val distance get() = if (vertical) dy else dx
+        val lane get() = if (vertical) x else y
+        val origin get() = if (vertical) y else x
+        fun covers(other: Drag, tolerance: Int): Boolean {
+            if (vertical != other.vertical || distance * other.distance <= 0 ||
+                kotlin.math.abs(lane - other.lane) > tolerance ||
+                kotlin.math.abs(distance - other.distance) > tolerance) return false
+            val overlap = minOf(maxOf(origin, origin + distance), maxOf(other.origin, other.origin + other.distance)) -
+                maxOf(minOf(origin, origin + distance), minOf(other.origin, other.origin + other.distance))
+            return overlap * 2 >= maxOf(kotlin.math.abs(distance), kotlin.math.abs(other.distance))
+        }
+    }
+
     private class ScopeHistory {
+        val drags = mutableListOf<Drag>()
         val attempts = linkedMapOf<String, Attempt>()
         var fingerprint: Long? = null
         var frameHash: String? = null
@@ -131,7 +153,10 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         this.sessionIdentity = sessionIdentity
         // Different image geometry cannot settle an action on the previous geometry.
         // Preserve settled attempts so inspecting a crop cannot erase them.
-        if (this.scope != scope) current?.pending = emptyList()
+        if (this.scope != scope) {
+            current?.pending = emptyList()
+            current?.drags?.clear()
+        }
         this.scope = scope
         val history = scopes.remove(scope) ?: ScopeHistory()
         if (scopes.size >= policy.scopeHistoryLimit) scopes.remove(scopes.keys.first())
@@ -144,7 +169,11 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         history.observationId = observationId
         recordVisualState(history, observationId, changeSignature)
         // Unknown images cannot establish stagnation.
-        if (fingerprint == null || frameHash == null) { history.pending = emptyList(); return }
+        if (fingerprint == null || frameHash == null) {
+            history.pending = emptyList()
+            history.drags.clear()
+            return
+        }
 
         val lastTransition = history.stateTransitions.lastOrNull()
         if (lastTransition == null || !isSimilar(lastTransition.fingerprint, fingerprint)) {
@@ -287,9 +316,52 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         }
     }
 
+    private fun drag(action: JsonObject, delivered: Long, changed: Long, before: ScreenChangeSignature?): Drag? {
+        if (action["op"] != JsonPrimitive("drag")) return null
+        fun coordinate(field: String) = (action[field] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..1000 }
+        val x = coordinate("startX") ?: return null
+        val y = coordinate("startY") ?: return null
+        return Drag(x, y, (coordinate("endX") ?: return null) - x, (coordinate("endY") ?: return null) - y,
+            delivered, changed, before)
+    }
+
+    // A changed gesture, even in an otherwise identical view, breaks the stationary run.
+    // Do not transfer a failed drag to a different panel or a later visit.
+    private fun stalledDrag(tool: String, arguments: String): Drag? {
+        val history = current ?: return null
+        if (history.fingerprint == null || history.frameHash == null ||
+            history.drags.size < policy.unchangedDragLimit) return null
+        val frame = history.signature ?: return null
+        val proposed = drag(failureActions(tool, arguments).singleOrNull() ?: return null, 0, 0, null) ?: return null
+        return proposed.takeIf {
+            history.drags.takeLast(policy.unchangedDragLimit).all { prior ->
+                prior.changed == 0L && prior.covers(proposed, policy.coordinateTolerance) &&
+                    prior.before?.changedFraction(frame, policy.effectChannelDelta)?.let { it <= policy.revisitSameFraction } == true
+            }
+        }
+    }
+
+    private fun recordDrags(actions: List<JsonObject>, result: com.droidance.core.agent.event.ToolExecutionResult) {
+        val history = current ?: return
+        if (result.executionStatus == com.droidance.core.agent.event.ToolExecutionStatus.NOT_EXECUTED) return
+        val single = actions.singleOrNull()
+        val delivered = result.metrics["action_1_drag_repeat_delivered"]
+        val changed = result.metrics["action_1_drag_repeat_changed"]
+        val sample = if (single != null && delivered != null && delivered > 0 && changed != null &&
+            (changed == delivered || result.diagnosticCode == "DRAG_REPEAT_NO_CHANGE"))
+            drag(single, delivered, changed, history.signature) else null
+        if (sample == null) {
+            history.drags.clear()
+            return
+        }
+        if (history.drags.size >= policy.dragHistorySize) history.drags.removeAt(0)
+        history.drags.add(sample)
+    }
+
     /** Failed delivery does not depend on image similarity: a video must not renew retries. */
     fun settled(tool: String, arguments: String, result: com.droidance.core.agent.event.ToolExecutionResult) {
         val actions = failureActions(tool, arguments)
+        if (tool == DeviceToolNames.SCREEN_ACT || tool == DeviceToolNames.ANDROID_ACT) recordDrags(actions, result)
         if (result.executionStatus == com.droidance.core.agent.event.ToolExecutionStatus.SUCCEEDED &&
             (UnifiedDeviceToolProtocol.isScreenAction(tool) || tool == DeviceToolNames.ANDROID_ACT) &&
             !UnifiedDeviceToolProtocol.isObservationOnlyAction(tool, arguments)) {
@@ -344,9 +416,19 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         val history = current ?: return JsonObject(emptyMap())
         val oscillating = history.oscillationCycles >= policy.maxOscillationCycles
         val revisited = history.revisited
-        if (!oscillating && revisited == null) return JsonObject(emptyMap())
+        if (!oscillating && revisited == null && history.drags.isEmpty()) return JsonObject(emptyMap())
         return buildJsonObject {
             put("restriction_scope", "none")
+            if (history.drags.isNotEmpty()) put("recent_drags", JsonArray(history.drags.map { drag ->
+                buildJsonObject {
+                    put("x", drag.x)
+                    put("y", drag.y)
+                    put("dx", drag.dx)
+                    put("dy", drag.dy)
+                    put("delivered", drag.delivered)
+                    put("changed", drag.changed)
+                }
+            }))
             if (oscillating) {
                 put("state_oscillation_detected", true)
                 put("oscillation_cycles", history.oscillationCycles)
@@ -366,7 +448,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     }
 
     fun blocked(tool: String, arguments: String): Boolean {
-        if (blockedFailure(tool, arguments) != null) return true
+        if (blockedFailure(tool, arguments) != null || stalledDrag(tool, arguments) != null) return true
         val history = current ?: return false
         if (history.fingerprint == null || history.frameHash == null) return false
         val actionKeys = keys(history, tool, arguments)
@@ -377,6 +459,14 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     }
 
     fun recoveryFacts(tool: String, arguments: String): JsonObject {
+        stalledDrag(tool, arguments)?.let {
+            return buildJsonObject {
+                put("restriction_scope", "method")
+                put("diagnostic_code", "DRAG_REPEAT_NO_CHANGE")
+                put("repeated_visual_attempts", policy.unchangedDragLimit)
+                put("recent_drags", navigationFacts().getValue("recent_drags"))
+            }
+        }
         blockedFailure(tool, arguments)?.let { failed ->
             return buildJsonObject {
                 put("restriction_scope", "method")

@@ -1246,8 +1246,29 @@ class RoomAgentEventStore(
         return eventsForThread(learningThreadId(sessionId))
     }
 
-    override suspend fun eventsForTurn(turnId: String): List<AgentEventEnvelope> =
-        dao.eventsForTurn(turnId).map(AgentEventEntity::toEnvelope)
+    // Events are append-only until whole-thread deletion. Re-read the anchor in the same
+    // query as the tail so a deleted or replaced turn never inherits a cached prefix.
+    @Volatile private var openTurnSnapshot: List<AgentEventEnvelope> = emptyList()
+
+    override suspend fun eventsForTurn(turnId: String): List<AgentEventEnvelope> {
+        val prefix = openTurnSnapshot
+        val anchor = prefix.lastOrNull()?.takeIf { it.turnId == turnId }
+        val events = if (anchor == null) dao.eventsForTurn(turnId).map(AgentEventEntity::toEnvelope)
+        else {
+            val tail = dao.turnTail(turnId, anchor.sequence)
+            when {
+                tail.firstOrNull()?.toEnvelope() != anchor -> dao.eventsForTurn(turnId).map(AgentEventEntity::toEnvelope)
+                tail.size == 1 -> return prefix
+                else -> prefix + tail.drop(1).map(AgentEventEntity::toEnvelope)
+            }
+        }
+        val snapshot = java.util.Collections.unmodifiableList(events)
+        if (snapshot.isNotEmpty() && snapshot.last().eventKind != AgentEventKind.TURN_COMPLETED &&
+            snapshot.sumOf { it.payloadJson.length.toLong() } <= 8L * 1024 * 1024) {
+            openTurnSnapshot = snapshot
+        } else if (anchor != null) openTurnSnapshot = emptyList()
+        return snapshot
+    }
 
     override suspend fun exportSnapshot(): List<AgentEventEnvelope> = database.withTransaction {
         dao.exportSnapshot().map(AgentEventEntity::toEnvelope)

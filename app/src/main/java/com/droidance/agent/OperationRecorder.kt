@@ -266,7 +266,8 @@ class OperationRecorder @Inject constructor(
     ) {
         if (activeSessionId == null) return
         if (toolName !in DeviceToolNames.deviceToolNames) return
-        val safeArguments = sanitizeArguments(toolName, argumentsJson)
+        val containsInput = UnifiedDeviceToolProtocol.containsTextInputAction(toolName, argumentsJson)
+        val safeArguments = sanitizeArguments(argumentsJson, containsInput)
         val input = runCatching { Json.parseToJsonElement(safeArguments).jsonObject }
             .getOrDefault(JsonObject(emptyMap()))
         val operation = UnifiedDeviceToolProtocol.operation(toolName, safeArguments)
@@ -285,7 +286,7 @@ class OperationRecorder @Inject constructor(
                 elementText = input.string("text").orEmpty(),
                 elementDesc = input.string("content_description").orEmpty(),
                 elementId = input.string("resource_id").orEmpty(),
-                inputText = if (operation == "type_text") "{{input_text}}" else "",
+                inputText = if (containsInput) "{{input_text}}" else "",
                 scrollDirection = input.string("direction").orEmpty(),
                 toolName = toolName,
                 argumentsJson = safeArguments,
@@ -503,7 +504,8 @@ class OperationRecorder @Inject constructor(
             elementDesc = arguments.string("content_description").orEmpty(),
             elementId = arguments.string("resource_id").orEmpty(),
             elementBounds = arguments.string("bounds").orEmpty(),
-            inputText = arguments.string("text").orEmpty().ifBlank {
+            inputText = if (UnifiedDeviceToolProtocol.containsTextInputAction(payload.toolName, payload.argumentsJson))
+                "{{input_text}}" else arguments.string("text").orEmpty().ifBlank {
                 arguments.string("parameter_ref")?.let { "{{$it}}" }.orEmpty()
             },
             scrollDirection = arguments.string("direction").orEmpty(),
@@ -524,11 +526,10 @@ class OperationRecorder @Inject constructor(
         }
     }
 
-    private fun sanitizeArguments(toolName: String, argumentsJson: String): String {
+    private fun sanitizeArguments(argumentsJson: String, containsInput: Boolean): String {
         val parsed = runCatching { Json.parseToJsonElement(argumentsJson) }.getOrNull()
             ?: return "{}"
-        val operation = UnifiedDeviceToolProtocol.operation(toolName, argumentsJson)
-        return sanitizeElement(parsed, redactText = operation == "type_text").toString()
+        return sanitizeElement(parsed, redactText = containsInput).toString()
     }
 
     private fun sanitizeElement(element: JsonElement, redactText: Boolean): JsonElement = when (element) {

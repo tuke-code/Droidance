@@ -156,6 +156,8 @@ object StablePrefixBuilder {
         put("deferredValidation", parameter.deferredValidation)
         parameter.minLength?.let { put("minLength", it) }
         parameter.minItems?.let { put("minItems", it) }
+        parameter.minimum?.let { put("minimum", it) }
+        parameter.maximum?.let { put("maximum", it) }
         if (parameter.allowedWhen.isNotEmpty()) put("allowedWhen", buildJsonObject {
             parameter.allowedWhen.toSortedMap().forEach { (selector, values) ->
                 put(selector, JsonArray(values.map(::JsonPrimitive)))

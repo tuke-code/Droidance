@@ -77,5 +77,7 @@ data class ToolParameter(
     /** JSON Schema string length in Unicode code points, not UTF-16 code units. */
     val minLength: Int? = null,
     /** JSON Schema minimum number of array elements. */
-    val minItems: Int? = null
+    val minItems: Int? = null,
+    val minimum: Int? = null,
+    val maximum: Int? = null
 )

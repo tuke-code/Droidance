@@ -22,6 +22,8 @@ fun ToolParameter.toJsonSchema(): JsonObject = buildJsonObject {
     }
     minLength?.let { put("minLength", it) }
     minItems?.let { put("minItems", it) }
+    minimum?.let { put("minimum", it) }
+    maximum?.let { put("maximum", it) }
     if (items != null) {
         put("items", items.toJsonSchema())
     } else if (type == "array") {

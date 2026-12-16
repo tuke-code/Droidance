@@ -143,6 +143,10 @@ object ToolArgumentSchemaValidator {
                     "Tool parameter $name minLength requires string type and a nonnegative bound"
                 }
             }
+            if (parameter.minimum != null || parameter.maximum != null) {
+                require(parameter.type == "integer" &&
+                    (parameter.minimum ?: Int.MIN_VALUE) <= (parameter.maximum ?: Int.MAX_VALUE))
+            }
             parameter.minItems?.let { minimum ->
                 require(parameter.type == "array" && minimum >= 0) {
                     "Tool parameter $name minItems requires array type and a nonnegative bound"
@@ -275,6 +279,14 @@ object ToolArgumentSchemaValidator {
         parameter.minItems?.let { minimum ->
             if ((value as JsonArray).size < minimum) {
                 issues += "field $path expected array length >= $minimum"
+            }
+        }
+        if (parameter.minimum != null || parameter.maximum != null) {
+            val number = (value as JsonPrimitive).content.toLongOrNull()
+            val low = parameter.minimum ?: Int.MIN_VALUE
+            val high = parameter.maximum ?: Int.MAX_VALUE
+            if (number == null || number !in low.toLong()..high.toLong()) {
+                issues += "field $path must be in $low..$high"
             }
         }
         parameter.items?.let { item ->

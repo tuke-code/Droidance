@@ -42,6 +42,8 @@ interface ToolExecutorPort {
     suspend fun awaitPendingScreenshot(timeoutMs: Long = 2000): Boolean
     fun currentPendingObservation(): ObservationEnvelope?
     fun consumePendingObservation(): ObservationEnvelope?
+    /** Optional one-shot validation of late content on the exact bound frame. */
+    fun inferenceCheck(frame: ObservationEnvelope): (suspend () -> Boolean)? = null
     fun bindModelFrame(observation: ObservationEnvelope)
     fun invalidateModelFrameBinding()
     fun invalidatePendingObservation()

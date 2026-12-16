@@ -146,9 +146,21 @@ class VisualFrameSampler(
             // polling interval. Keep a full gap for count-only policies and cached reads.
             val spent = if (minStableMs > 0 && current.id != priorId) elapsedMillis() - captureStarted else 0L
             val intervalLeft = (pollMs - spent).coerceAtLeast(1L)
-            val spanLeft = if (stableCount >= requiredSamples && current.id != priorId)
-                (minStableMs - (lastSimilarAt - runStartedAt)).coerceAtLeast(1L) else intervalLeft
-            waitMillis(minOf(intervalLeft, spanLeft, remaining))
+            // If the next distinct sample could complete a window, schedule it at the
+            // remaining span. A short capture jitter must not cost another full polling gap.
+            var next = minOf(intervalLeft, remaining)
+            if (minStableMs > 0 && current.id != priorId) {
+                if (stableCount >= requiredSamples - 1) {
+                    val left = minStableMs - (capturedAt - runStartedAt)
+                    if (left > 0) next = minOf(next, left)
+                }
+                if (localizedMotionMaxFraction > 0 && motionWindow.size >= motionTransitions - 1 &&
+                    lastMotionUnionFraction > 0 && lastMotionUnionFraction <= localizedMotionMaxFraction) {
+                    val left = minStableMs - (capturedAt - motionStarts.first())
+                    if (left > 0) next = minOf(next, left)
+                }
+            }
+            waitMillis(next)
         }
     }
 

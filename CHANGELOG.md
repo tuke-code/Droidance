@@ -18,6 +18,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Shorten screen waits during drags and page collection. Reuse recent gesture feedback to avoid stalled retries, overlap late screen checks with planning, and discard decisions when the view changes.
 - Interrupt pending steps when you redirect a running task. Monitor virtual screen changes locally during actions and loading, and shorten routine screen requests.
 - Prepare complete tool arguments while the response is still streaming. Discard interrupted actions before execution.
 - Wake virtual display startup checks when a new preview arrives and reduce history processing during long tasks.

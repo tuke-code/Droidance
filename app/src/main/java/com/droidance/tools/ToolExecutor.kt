@@ -149,6 +149,7 @@ class ToolExecutor @Inject constructor(
         return observationSession.currentPendingObservation()
     }
 
+    override fun inferenceCheck(frame: ObservationEnvelope) = observationSession.inferenceCheck(frame)
     override fun bindModelFrame(observation: ObservationEnvelope) = observationSession.bindModelFrame(observation)
     override fun invalidateModelFrameBinding() = observationSession.invalidateModelFrameBinding()
     override fun invalidatePendingObservation() = observationSession.invalidatePendingObservation()
@@ -512,6 +513,9 @@ class ToolExecutor @Inject constructor(
                 }
             } else null
             // The frame this gesture was decided on, to tell whether content under it moved.
+            val decisionBefore = observationSession.decisionObservation?.takeIf {
+                deferredObservation && frameWaitMs == 0L && sequenceMember == null && toolCall.name == DeviceToolNames.SCREEN_ACT
+            }
             val gestureBeforeFrame = if (groupBefore != null && toolCall.name == DeviceToolNames.SCREEN_ACT &&
                 com.droidance.core.agent.tools.GestureEffect.applies(toolCall.arguments)) deviceBackend.lastScreenFrame() else null
             val repeatedStillGesture = gestureBeforeFrame?.let { stalledGestureRepeat(toolCall.arguments, it) }
@@ -552,8 +556,9 @@ class ToolExecutor @Inject constructor(
                                     frame.displayId == deviceBackend.activeDisplayId &&
                                     System.currentTimeMillis() - frame.capturedAtMs in 0..observationSession.postActionReusableFrameTtlMs()
                                 } == true
-                            } ?: observationSession.captureSettledObservation(frameWaitMs,
-                                onCapture = { captureSamples++ }, actionEndedAtElapsedMs = batchProgress.lastActionEndedAtElapsedMs)
+                            } ?: observationSession.captureBoundedObservation("action_capture_policy", frameWaitMs,
+                                onCapture = { captureSamples++ }, actionEndedAtElapsedMs = batchProgress.lastActionEndedAtElapsedMs,
+                                priorFrame = decisionBefore.takeIf { result.executionStatus == ToolExecutionStatus.SUCCEEDED })
                         }.also { captureDuration = SystemClock.elapsedRealtime() - captureStarted }
                     }
                     result = result.copy(metrics = result.metrics + mapOf(
@@ -1596,13 +1601,32 @@ class ToolExecutor @Inject constructor(
                             } ?: touchInput.scroll(payload, observeAfter = false)
                             ScreenBatchOperation.SCREENSHOT -> try {
                                 var collectionReadiness: VisualFrameSampler.Result? = null
-                                val observation = if (scrollGrounding.isCollection) observationSession.captureBoundedObservation(
-                                    "collection_capture_policy", minimumFrameWaitMs, onReadiness = { collectionReadiness = it },
-                                    actionEndedAtElapsedMs = progress?.lastActionEndedAtElapsedMs)
-                                else observationSession.captureSettledObservation(minimumFrameWaitMs,
-                                    actionEndedAtElapsedMs = progress?.lastActionEndedAtElapsedMs)
-                                val frame = reusablePostActionFrame
-                                val prepared = frame?.let { observationSession.prepareVisionFrame(it) }
+                                // Never let a failed capture reuse evidence from an earlier page.
+                                reusablePostActionFrame = null
+                                val (observation, frame, prepared) = if (scrollGrounding.isCollection) {
+                                    prepareCollectionFrame(
+                                        capture = { onFrame ->
+                                            observationSession.captureBoundedObservation(
+                                                "collection_capture_policy", minimumFrameWaitMs,
+                                                onReadiness = { collectionReadiness = it },
+                                                actionEndedAtElapsedMs = progress?.lastActionEndedAtElapsedMs,
+                                                onNativeFrame = onFrame)
+                                        },
+                                        selected = { reusablePostActionFrame },
+                                        prepare = observationSession::prepareVisionFrame,
+                                        onPrepared = { matched ->
+                                            val key = if (matched) "batch_collection_prepared" else "batch_collection_fallback"
+                                            batchMetrics[key] = (batchMetrics[key] ?: 0L) + 1L
+                                        }
+                                    )
+                                } else {
+                                    val captured = observationSession.captureSettledObservation(minimumFrameWaitMs,
+                                        actionEndedAtElapsedMs = progress?.lastActionEndedAtElapsedMs)
+                                    val selected = reusablePostActionFrame
+                                    Triple(captured, selected, selected?.let(observationSession::prepareVisionFrame))
+                                }
+                                coroutineContext.ensureActive()
+                                coroutineContext[com.droidance.core.agent.UserSteerSignal]?.ensureCurrent()
                                 if (executionContextStore.current() != execution ||
                                     displaySnapshotResolver.capture(execution.displayId) != geometry) {
                                     reusablePostActionFrame = null

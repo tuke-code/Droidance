@@ -72,7 +72,7 @@ runtime_thresholds:
   # frames stay retrievable, without an automatic previous-frame attachment on every round.
   context_recent_image_limit: 0
   # Carry explicit screenshot history across model rounds, independently of batch boundaries.
-  # Bounds apply to retained model representations; current-call captures have their own budget.
+  # Current-call pages fill slots first and always arrive in full within the batch budget.
   # Every retained image is re-sent each round, so keep the working set small; facts already
   # read belong in task_memo, and older captures stay retrievable by reference.
   context_capture_history_max_images: 4
@@ -102,7 +102,7 @@ runtime_thresholds:
   pre_action_stable_history_window_ms: 20000
   pre_action_stable_history_min_span_ms: 2000
   pre_action_stable_motion_changes: 2
-  pre_action_surface_sampling_interval_ms: 1000
+  pre_action_surface_sampling_interval_ms: 500
   # After a visit's BACK, a screen that changed less than this from the visit's own target capture is still on the target.
   visit_return_change_fraction: 0.45
   # One virtual-display observation includes backend work and decoding.

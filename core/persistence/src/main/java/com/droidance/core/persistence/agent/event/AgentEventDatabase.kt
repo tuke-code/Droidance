@@ -121,6 +121,9 @@ internal interface AgentEventDao {
     @Query("SELECT * FROM agent_events WHERE turn_id = :turnId ORDER BY sequence")
     suspend fun eventsForTurn(turnId: String): List<AgentEventEntity>
 
+    @Query("SELECT * FROM agent_events WHERE turn_id = :turnId AND sequence >= :anchor ORDER BY sequence")
+    suspend fun turnTail(turnId: String, anchor: Long): List<AgentEventEntity>
+
     @Query("SELECT * FROM agent_events WHERE event_kind = :eventKind ORDER BY sequence")
     suspend fun eventsByKind(eventKind: String): List<AgentEventEntity>
 

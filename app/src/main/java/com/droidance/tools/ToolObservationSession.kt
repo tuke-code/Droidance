@@ -82,8 +82,6 @@ internal class ToolObservationSession(
     @Volatile private var pendingActionTarget: ActionTarget? = null
     @Volatile var lastActionEndedAtElapsedMs: Long? = null
 
-    @Volatile private var quickCaptureSession: Triple<String, String, Int>? = null
-
     val modelObservationSequence: Long? get() = currentModelObservationLease?.sequence
 
     fun setActionTarget(targetId: String?, targetX: Int?, targetY: Int?) {
@@ -96,7 +94,7 @@ internal class ToolObservationSession(
         observationEnvelopeStore.invalidate()
         reusablePostActionFrame = null
         lastActionEndedAtElapsedMs = null
-        quickCaptureSession = null
+        lateProbe = null
         invalidateModelFrameBinding()
     }
 
@@ -105,7 +103,7 @@ internal class ToolObservationSession(
         observationEnvelopeStore.invalidate()
         reusablePostActionFrame = null
         lastActionEndedAtElapsedMs = null
-        quickCaptureSession = null
+        lateProbe = null
         invalidateModelFrameBinding()
         pendingScreenStateText = null
         pendingActionTarget = null
@@ -594,6 +592,7 @@ internal class ToolObservationSession(
     fun invalidatePendingObservation() {
         autoCaptureJob?.cancel()
         reusablePostActionFrame = null
+        lateProbe = null
         observationEnvelopeStore.invalidate()
         // A failed/page-changing action must not let the short SidecarScreenCapture cache or the
         // ObserveScreenTool semantic cache reintroduce the pre-action frame on the forced refresh.
@@ -701,6 +700,31 @@ internal class ToolObservationSession(
         )
     }
 
+    private data class LateProbe(
+        val digest: String, val execution: ExecutionContext, val due: Long, val threshold: Double
+    )
+    @Volatile private var lateProbe: LateProbe? = null
+
+    fun inferenceCheck(frame: ObservationEnvelope): (suspend () -> Boolean)? {
+        val probe = lateProbe ?: return null
+        if (probe.digest != frame.nativeFrameSha256 || decisionObservation !== frame) {
+            lateProbe = null
+            return null
+        }
+        return check@{
+            kotlinx.coroutines.delay((probe.due - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            val execution = executionContextStore.current() ?: return@check false
+            if (execution != probe.execution || decisionObservation !== frame || execution.executionId != frame.executionId ||
+                execution.backendSessionId != frame.backendSessionId || execution.displayId != frame.displayId) return@check false
+            if (frame.foregroundComponent != null &&
+                localActionVerifier.currentForegroundComponentForContext(execution) != frame.foregroundComponent) return@check false
+            val change = changedFractionPpm(execution) ?: return@check false
+            val valid = decisionObservation === frame && change <= probe.threshold * 1_000_000
+            if (valid) lateProbe = null
+            valid
+        }
+    }
+
     suspend fun captureSettledObservation(
         waitBeforeFrameMs: Long = 0,
         onCapture: () -> Unit = {},
@@ -748,15 +772,16 @@ internal class ToolObservationSession(
 
     suspend fun captureBoundedObservation(section: String, waitBeforeFrameMs: Long = 0,
         onCapture: () -> Unit = {}, onReadiness: (VisualFrameSampler.Result) -> Unit = {},
-        actionEndedAtElapsedMs: Long? = lastActionEndedAtElapsedMs): LocalActionEvidence.ObservationLite {
+        actionEndedAtElapsedMs: Long? = lastActionEndedAtElapsedMs,
+        priorFrame: ObservationEnvelope? = null,
+        onNativeFrame: (DeviceScreenFrame) -> Unit = {}): LocalActionEvidence.ObservationLite {
         val policy = capturePolicy(section)
         val sampler = com.droidance.core.device.tools.VisualFrameSampler(
             capture = { deviceBackend.sampleScreen() }, elapsedMillis = { SystemClock.elapsedRealtime() })
-        val session = executionContextStore.current()?.let { Triple(it.executionId, it.backendSessionId, it.displayId) }
-        val previewLead = if (section == "action_capture_policy" && session != null &&
-            session == quickCaptureSession && actionEndedAtElapsedMs != null)
+        // Wake on this action's preview even when the previous capture was slow. A preview
+        // only advances sampling; explicit delays, stillness and final verification still apply.
+        val previewLead = if (executionContextStore.current() != null && actionEndedAtElapsedMs != null)
             (policy.initialWaitMs - policy.intervalMs).coerceAtLeast(0) else 0L
-        quickCaptureSession = null
         val (readiness, latest) = com.droidance.core.device.tools.PostActionFrameCapture(sampler, { SystemClock.elapsedRealtime() })
             .capture(policy, waitBeforeFrameMs, actionEndedAtElapsedMs, previewLeadMs = previewLead,
                 awaitPreview = { timeout ->
@@ -764,9 +789,31 @@ internal class ToolObservationSession(
                     val age = (SystemClock.elapsedRealtime() - checkNotNull(actionEndedAtElapsedMs)).coerceAtLeast(0)
                     deviceBackend.awaitPreviewAfter(System.currentTimeMillis() - age, timeout)
                 }, changedFromDecision = {
-                // How far the live screen moved from the frame the Agent decided on; a large move is a new view.
-                executionContextStore.current()?.let { execution ->
+                // The input lease is invalidated at delivery. Compare the retained grid
+                // directly to the new capture without granting it any input authority.
+                val old = priorFrame?.pixelReference
+                val current = deviceBackend.lastScreenFrame()
+                val grid = current?.pixelReference
+                val size = priorFrame?.physicalFrameSize
+                val newView = if (old != null && grid != null && old.samples == grid.samples && size != null &&
+                    current.displayId == priorFrame.displayId && current.physicalSize == size) {
+                    ObservationPixelComparator.compareOrdered(old, size.first, size.second, grid.colors,
+                        policy.pixelDelta).takeIf { it.available && it.changedFraction >= policy.newViewChangedFraction }
+                        ?.changedFraction
+                } else null
+                newView ?: executionContextStore.current()?.let { execution ->
                     changedFractionPpm(execution)?.let { it / 1_000_000.0 }
+                }
+            }, deferNewViewProbe = { snapshot, due ->
+                val frame = snapshot.nativeFrame
+                val execution = executionContextStore.current()
+                if (priorFrame == null || frame?.pixelReference == null || frame.displayId != priorFrame.displayId ||
+                    snapshot.backendSessionId != priorFrame.backendSessionId ||
+                    execution?.executionId != priorFrame.executionId || snapshot.displayId != execution.displayId ||
+                    snapshot.backendSessionId != execution.backendSessionId) false
+                else {
+                    lateProbe = LateProbe(frame.sha256, execution, due, policy.changedFraction)
+                    true
                 }
             }, verifyFrame = { snapshot ->
                 val native = snapshot.nativeFrame?.takeIf {
@@ -784,11 +831,10 @@ internal class ToolObservationSession(
                         sample.colors, policy.pixelDelta)
                 }
             }) {
-            localActionVerifier.captureDisplaySnapshot(preferLastFrame = false, forceFresh = true).also { onCapture() }
-        }
-        if (section == "action_capture_policy" && readiness.stable && readiness.captures == policy.stableSamples &&
-            readiness.diagnostics["final_frame_captures"] == 1L && readiness.diagnostics["late_change_probes"] == 0L) {
-            quickCaptureSession = session
+            localActionVerifier.captureDisplaySnapshot(preferLastFrame = false, forceFresh = true).also {
+                onCapture()
+                it.nativeFrame?.let(onNativeFrame)
+            }
         }
         onReadiness(readiness)
         coroutineContext[ObservationTiming]?.apply {
