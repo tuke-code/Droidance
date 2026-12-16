@@ -16,7 +16,6 @@ import com.droidance.core.agent.harness.PendingDetailAttachment
 import com.droidance.core.agent.harness.materializeDetailAttachments
 import com.droidance.core.agent.attempt.AttemptDiagnosticCode
 import com.droidance.core.agent.harness.ToolArgumentSchemaDiagnosticCode
-import com.droidance.core.agent.harness.ModelToolCallArgumentsNormalizer
 import com.droidance.core.agent.context.DurableContextProjector
 import com.droidance.core.agent.event.ToolBinding
 import com.droidance.core.agent.event.ToolEffect
@@ -56,12 +55,11 @@ import kotlin.coroutines.coroutineContext
 internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput): TurnResult? {
     val repairPurpose = RepairPurpose.NONE
 
-    val toolCallsMap = modelRound.toolCalls.toMutableMap()
+    val response = modelRound.response
     var fullContent = modelRound.content
     val titleMetadata = ConversationTitleProtocol.extract(fullContent)
     fullContent = titleMetadata.body
     val fullReasoning = modelRound.reasoning
-    val pendingScreenshot = modelRound.pendingScreenshot
     val sourceObservationId = modelRound.sourceObservationId
     val pendingFrameSize = modelRound.pendingFrameSize
     val pendingPhysicalFrameSize = modelRound.pendingPhysicalFrameSize
@@ -75,20 +73,10 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
         !textObservationForRound.isNullOrBlank()
     val presentedToolNames = modelRound.presentedToolNames
     val mutationsRestricted = modelRound.mutationsRestricted
-    val currentEvidenceStartedNs = System.nanoTime()
-    val decisionFrameBytes = pendingScreenshot
-        ?.takeIf { canAttachScreenshot }
-        ?.let(::decodeModelFrame)
-
-    val deadlineMetadata = TaskDeadlineProtocol.extract(toolCallsMap.values.map {
-        ToolCall(id = it.id, name = it.name, arguments = it.arguments)
-    })
-    deadlineMetadata.bound?.let { onTaskDeadline(it) }
+    val decisionFrameBytes = modelRound.decisionFrameBytes
+    response.deadline?.let { onTaskDeadline(it) }
     checkTaskDeadline()
-    val taskNaming = TaskTitleProtocol.extract(deadlineMetadata.calls)
-    val conversationNaming = ConversationTitleProtocol.extractToolCalls(taskNaming.toolCalls)
-    val conversationTitle = if (toolCallsMap.isEmpty()) titleMetadata.title else conversationNaming.title
-    val rawParsedToolCalls = conversationNaming.toolCalls
+    val conversationTitle = if (response.normalized.isEmpty()) titleMetadata.title else response.conversationTitle
     if (hasCurrentScreenContext) {
         evidenceRecorder.recordModelObservation(
             rawText = fullContent.ifBlank { fullReasoning },
@@ -114,24 +102,12 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
         )
     }
 
-    val normalizedToolCalls = rawParsedToolCalls.map { call ->
-        val registered = operatorTooling.registeredTools.firstOrNull {
-            it.contract.name == call.name
+    val normalizedToolCalls = response.normalized.map { normalized ->
+        val call = normalized.toolCall
+        if (normalized.repaired) {
+            debugLogManager.appendEvent("🧩 canonicalized arguments locally for tool=${call.name} call=${call.id}")
         }
-        // Device actions are never structurally repaired; turn-local tools (reads, records,
-        // completion) only carry text whose repaired shape the strict parser still checks.
-        val turnLocal = registered?.contract?.binding == ToolBinding.TURN_LOCAL
-        ModelToolCallArgumentsNormalizer.normalize(
-            toolCall = call,
-            allowStructuralRepair = turnLocal,
-            parameters = registered?.contract?.parameters
-        ).also { normalized ->
-            if (normalized.repaired) {
-                debugLogManager.appendEvent(
-                    "🧩 canonicalized arguments locally for tool=${call.name} call=${call.id}"
-                )
-            }
-        }.toolCall
+        call
     }
     val reasoningMetadata = ReasoningEffortProtocol.extract(normalizedToolCalls)
     val protocolSafeToolCalls = reasoningMetadata.calls
@@ -170,7 +146,7 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
         calls: List<ToolCall>
     ): OperatorRoundCommitter.Commit {
         val handle = durableRound
-        val acceptedTaskTitle = taskNaming.title?.takeIf { taskTitle == null && modelRound.taskTitleRequested }
+        val acceptedTaskTitle = response.taskTitle?.takeIf { taskTitle == null && modelRound.taskTitleRequested }
         val commit = roundSession.commit(
             handle, operatorTooling.registeredTools.associate { it.contract.name to it.presentation },
             presentedToolNames = presentedToolNames, publicBlocks = publicBlocks,
@@ -179,7 +155,7 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                 mapOf("reasoning_control_mode" to if (reasoningControl.fixedEffort == null) "agent" else "fixed") +
                 modelRound.titleRequest.finishMetadata(conversationTitle) +
                 (acceptedTaskTitle?.let { mapOf("task_title" to it) } ?: emptyMap()) +
-                (deadlineMetadata.bound?.let { mapOf("task_deadline" to JsonObject(mapOf(
+                (response.deadline?.let { mapOf("task_deadline" to JsonObject(mapOf(
                     (if (it.durationSeconds != null) "duration_seconds" else "deadline_at") to
                         (it.durationSeconds?.let(::JsonPrimitive) ?: JsonPrimitive(it.deadlineAt))
                 )).toString()) } ?: emptyMap()) +

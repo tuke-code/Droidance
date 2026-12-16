@@ -271,7 +271,8 @@ internal data class TaskAnalysisMetrics(
                             m.number(key)?.takeIf { it >= 0 }?.let { preparationStages.getOrPut(key) { mutableListOf() }.add(it) }
                         }
                         listOf("first_actionable_output_ms", "stream_after_first_output_ms", "first_provider_event_ms", "first_stream_event_ms", "first_reasoning_event_ms",
-                            "reasoning_stream_ms", "first_content_event_ms", "first_tool_event_ms").forEach { key ->
+                            "reasoning_stream_ms", "first_content_event_ms", "first_tool_event_ms",
+                            "tool_prepared_ms", "tool_prepare_lead_ms").forEach { key ->
                             m.number(key)?.takeIf { it >= 0 }?.let { modelStages.getOrPut(key) { mutableListOf() }.add(it) }
                         }
                         m.number("request_duration_ms")?.let(durations::add)

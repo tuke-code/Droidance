@@ -10,6 +10,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Prepare complete tool arguments while the response is still streaming. Discard interrupted actions before execution.
 - Wake virtual display startup checks when a new preview arrives and reduce history processing during long tasks.
 - Reduce repeated screen waits and tool preparation during multi-step tasks. Reuse stable returns between consecutive detail views while checking each new target.
 - Start screen actions without waiting for cursor travel and prepare tap feedback while the screen settles.

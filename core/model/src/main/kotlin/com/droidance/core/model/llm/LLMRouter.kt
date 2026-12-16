@@ -881,6 +881,7 @@ class LLMRouter(
             var finalUsageDeadlineSet = false
             var finishReason: String? = null
             var doneReceived = false
+            var receivedTool = false
             val toolCallIndices = StreamingToolCallIndices()
             streamLoop@ while (true) {
                 coroutineContext.ensureActive()
@@ -897,11 +898,12 @@ class LLMRouter(
                         break
                     }
 
-                    // 先解析 JSON，JSON 格式错误才静默跳过
+                    // A missing middle fragment can silently turn one valid coordinate into another.
+                    if (data.isEmpty()) continue
                     val json = try {
                         Json.parseToJsonElement(data).jsonObject
-                    } catch (_: Exception) {
-                        continue  // 非 JSON 行，跳过
+                    } catch (_: IllegalArgumentException) {
+                        throw ChatCompletionsStreamFormatException()
                     }
 
                     // 检查 stream body 中的错误字段，通过 ProviderHttpException 保留状态码与结构化分类供瞬态重试
@@ -914,41 +916,50 @@ class LLMRouter(
 
                     // 解析 usage（出现在最后一个有效 chunk，需 stream_options.include_usage=true）
                     val usage = json["usage"] as? JsonObject
-                    val choice = (json["choices"] as? JsonArray)?.firstOrNull() as? JsonObject
-                    val reportedFinishReason = (choice?.get("finish_reason") as? JsonPrimitive)?.contentOrNull
+                    val choice = json.chatField<JsonArray>("choices")?.firstOrNull()?.let {
+                        it as? JsonObject ?: throw ChatCompletionsStreamFormatException()
+                    }
+                    val reportedFinishReason = choice?.chatString("finish_reason")?.takeIf { it.isNotBlank() }
+                    val delta = choice?.chatField<JsonObject>("delta")
+                    val toolCalls = delta?.chatField<JsonArray>("tool_calls")
+                    if (usageState.terminalChoiceReceived && (!toolCalls.isNullOrEmpty() ||
+                            reportedFinishReason != null && reportedFinishReason != finishReason)) {
+                        throw ChatCompletionsStreamFormatException()
+                    }
                     if (reportedFinishReason != null) finishReason = reportedFinishReason
                     usageState.observe(usage, reportedFinishReason != null)
                     if (usage != null || json["model"] is JsonPrimitive || reportedFinishReason != null) emit(LLMStreamEvent.ResponseMetadata(
                         (json["model"] as? JsonPrimitive)?.contentOrNull,
                         (usage?.get("prompt_tokens") as? JsonPrimitive)?.intOrNull,
                         (usage?.get("completion_tokens") as? JsonPrimitive)?.intOrNull,
-                        PromptCacheUsageParser.parse(usage).let { observed ->
+                        usageState.observation.let { observed ->
                             observed.hitTokens.takeIf { observed.status in setOf(PromptCacheReportStatus.HIT, PromptCacheReportStatus.MISS) }
                         },
                         finishReason = finishReason,
-                        cacheWriteTokens = PromptCacheUsageParser.parse(usage).cacheWriteTokens
+                        cacheWriteTokens = usageState.observation.cacheWriteTokens
                     ))
 
-                    choice?.let {
-                        val delta = choice["delta"] as? JsonObject
-
-                        val text = (delta?.get("content") as? JsonPrimitive)?.contentOrNull
+                    if (delta != null) {
+                        val text = (delta["content"] as? JsonPrimitive)?.contentOrNull
                         if (text != null) emit(LLMStreamEvent.Content(text))
 
                         // DeepSeek-style gateways use reasoning_content; OpenRouter streams the same text as reasoning.
-                        val reasoningText = (delta?.get("reasoning_content") as? JsonPrimitive)?.contentOrNull
-                            ?: (delta?.get("reasoning") as? JsonPrimitive)?.contentOrNull
+                        val reasoningText = (delta["reasoning_content"] as? JsonPrimitive)?.contentOrNull
+                            ?: (delta["reasoning"] as? JsonPrimitive)?.contentOrNull
                         if (reasoningText != null) emit(LLMStreamEvent.ReasoningChunk(reasoningText))
 
-                        val toolCalls = delta?.get("tool_calls") as? JsonArray
                         if (toolCalls != null) {
                             for (tcJson in toolCalls) {
-                                val tcObj = tcJson as? JsonObject ?: continue
-                                val id = (tcObj["id"] as? JsonPrimitive)?.contentOrNull
-                                val index = toolCallIndices.resolve((tcObj["index"] as? JsonPrimitive)?.intOrNull, id)
-                                val function = tcObj["function"] as? JsonObject
-                                val name = (function?.get("name") as? JsonPrimitive)?.contentOrNull
-                                val arguments = (function?.get("arguments") as? JsonPrimitive)?.contentOrNull ?: ""
+                                val tcObj = tcJson as? JsonObject ?: throw ChatCompletionsStreamFormatException()
+                                val id = tcObj.chatString("id")
+                                val explicit = tcObj.chatField<JsonPrimitive>("index")?.let {
+                                    it.intOrNull ?: throw ChatCompletionsStreamFormatException()
+                                }
+                                val index = toolCallIndices.resolve(explicit, id)
+                                val function = tcObj.chatField<JsonObject>("function")
+                                val name = function?.chatString("name")
+                                val arguments = function?.chatString("arguments").orEmpty()
+                                receivedTool = true
                                 emit(LLMStreamEvent.ToolCallChunk(index = index, id = id, name = name, arguments = arguments))
                             }
                         }
@@ -964,6 +975,11 @@ class LLMRouter(
                         finalUsageDeadlineSet = true
                     }
                 }
+            }
+            // Preserve trailing usage even on truncated calls. A closed JSON object alone
+            // cannot certify that every intended tool or batch member was received.
+            if (receivedTool && (finishReason == "length" || finishReason == "content_filter")) {
+                throw ChatCompletionsStreamFormatException()
             }
             if (!usageState.terminalChoiceReceived && !doneReceived) {
                 throw ChatCompletionsStreamFormatException()
@@ -1641,6 +1657,15 @@ class LLMRouter(
 
 }
 
+private inline fun <reified T : JsonElement> JsonObject.chatField(key: String): T? {
+    val value = this[key] ?: return null
+    if (value === JsonNull) return null
+    return value as? T ?: throw ChatCompletionsStreamFormatException()
+}
+
+private fun JsonObject.chatString(key: String): String? =
+    chatField<JsonPrimitive>(key)?.let { if (it.isString) it.content else throw ChatCompletionsStreamFormatException() }
+
 class ChatCompletionsStreamFormatException : IOException(
-    "Chat Completions stream ended without finish_reason or [DONE]"
+    "Malformed or incomplete Chat Completions stream"
 )

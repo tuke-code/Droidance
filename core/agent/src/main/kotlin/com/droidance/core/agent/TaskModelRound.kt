@@ -1049,7 +1049,9 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     beginDurableRound(repairPurpose)
     if (!isolatedHistory) requestHistory.recordSent(cacheableHistory)
     var reviewRequestCompleted = false
-    val streamProgress = OperatorStreamProgress()
+    val streamProgress = OperatorStreamProgress().apply {
+        registeredTools = operatorTooling.registeredTools
+    }
     try {
         val imageBytes = pendingScreenshot?.takeIf { canAttachScreenshot }?.length ?: 0
         debugLogManager.appendEvent("LLM(operator) call started: hasImage=$canAttachScreenshot, imageBase64Chars=${imageBytes}, msgCount=${messagesForLLM.size}, toolDefs=${toolsForRound.size}")
@@ -1283,10 +1285,11 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     }
     return ModelRoundOutcome.Ready(
         ModelRoundOutput(
-            toolCalls = toolCallsMap,
+            response = streamProgress.prepared ?: prepareToolResponse(
+                toolCallsMap.values.map { it.snapshot() }, operatorTooling.registeredTools),
             content = fullContent,
             reasoning = fullReasoning,
-            pendingScreenshot = pendingScreenshot,
+            decisionFrameBytes = decisionFrameBytes,
             nativeFrameBytes = pendingObservation?.nativeImagePng?.takeIf { canAttachScreenshot },
             sourceObservationId = decisionFrameObservation?.id,
             pendingFrameSize = pendingFrameSize,

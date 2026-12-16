@@ -13,10 +13,10 @@ internal sealed interface ToolRoundOutcome {
 }
 
 internal data class ModelRoundOutput(
-    val toolCalls: Map<Int, ToolCallBuilder>,
+    val response: PreparedToolResponse,
     val content: String,
     val reasoning: String,
-    val pendingScreenshot: String?,
+    val decisionFrameBytes: ByteArray?,
     val nativeFrameBytes: ByteArray?,
     val sourceObservationId: String?,
     val pendingFrameSize: Pair<Int, Int>?,

@@ -5,12 +5,17 @@ package com.droidance.core.agent
 
 import com.droidance.core.agent.*
 
+import com.droidance.core.agent.harness.RegisteredHarnessTool
 import com.droidance.core.model.llm.providerHttpException
 import com.droidance.core.model.llm.ModelClient
 import com.droidance.core.model.llm.ModelStreamPlan
 import com.droidance.core.model.llm.models.ChatMessage
 import com.droidance.core.model.llm.models.ReasoningEffort
 import com.droidance.core.model.llm.models.ToolDefinition
+import com.droidance.core.model.llm.models.ToolCall
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.SerializationException
 import com.droidance.core.model.llm.models.LLMStreamEvent
 import kotlinx.coroutines.ensureActive
 import com.droidance.core.model.llm.withModelRequestTimeout
@@ -115,26 +120,26 @@ class OperatorStreamCollector(
                             }
                             is LLMStreamEvent.Content -> {
                                 if (event.text.isNotEmpty() && streamProgress.firstContentAt == 0L) streamProgress.firstContentAt = streamProgress.lastEventAt
-                                streamProgress.content += event.text
+                                streamProgress.contentBuffer.append(event.text)
                                 if (event.text.isNotEmpty()) onContent(event.text)
                             }
                             is LLMStreamEvent.ToolCallChunk -> {
                                 if ((event.arguments.isNotEmpty() || !event.name.isNullOrBlank()) && streamProgress.firstToolAt == 0L)
                                     streamProgress.firstToolAt = streamProgress.lastEventAt
                                 val builder = streamProgress.toolCalls.getOrPut(event.index) { ToolCallBuilder() }
-                                event.id?.let { builder.id = it }
-                                event.name?.let { builder.name = it }
-                                builder.arguments += event.arguments
+                                builder.append(event)
+                                streamProgress.prepareIfComplete(builder)
                             }
                             is LLMStreamEvent.ReasoningChunk -> {
                                 if (event.text.isNotEmpty() && streamProgress.firstReasoningAt == 0L) streamProgress.firstReasoningAt = streamProgress.lastEventAt
-                                streamProgress.reasoning += event.text
+                                streamProgress.reasoningBuffer.append(event.text)
                             }
                         }
                     }
                 }
             }
         } catch (error: Throwable) {
+            streamProgress.prepared = null
             failure = error
             throw error
         } finally {
@@ -164,6 +169,10 @@ class OperatorStreamCollector(
                 "response_reasoning_tokens" to streamProgress.reasoningTokens?.toString().orEmpty(),
                 "first_content_event_ms" to offset(streamProgress.firstContentAt),
                 "first_tool_event_ms" to offset(streamProgress.firstToolAt),
+                "tool_prepared_ms" to streamProgress.prepared?.let { offset(streamProgress.preparedAt) }.orEmpty(),
+                "tool_prepare_lead_ms" to streamProgress.prepared?.let {
+                    (System.currentTimeMillis() - streamProgress.preparedAt).coerceAtLeast(0).toString()
+                }.orEmpty(),
                 "first_reasoning_event_ms" to offset(streamProgress.firstReasoningAt),
                 "first_metadata_event_ms" to offset(streamProgress.firstMetadataAt),
                 "last_stream_event_ms" to offset(streamProgress.lastEventAt),
@@ -173,8 +182,8 @@ class OperatorStreamCollector(
                 "response_cached_input_tokens" to streamProgress.cachedInputTokens?.toString().orEmpty(),
                 "request_timeout_ms" to timeoutMs.toString(),
                 "requested_output_tokens" to maxOutputTokens.toString(),
-                "response_content_chars" to streamProgress.content.length.toString(),
-                "response_reasoning_chars" to (streamProgress.reasoning.length + streamProgress.reasoningActivityChars).toString(),
+                "response_content_chars" to streamProgress.contentBuffer.length.toString(),
+                "response_reasoning_chars" to (streamProgress.reasoningBuffer.length + streamProgress.reasoningActivityChars).toString(),
                 "response_tool_calls" to streamProgress.toolCalls.size.toString(),
                 "response_http_status" to providerFailure?.statusCode?.toString().orEmpty(),
                 "response_error_category" to providerFailure?.category?.name.orEmpty(),
@@ -195,7 +204,7 @@ class OperatorStreamCollector(
 
 }
 
-data class OperatorStreamProgress(
+class OperatorStreamProgress(
     var reasoningConfiguration: LLMStreamEvent.ReasoningConfiguration? = null,
     var reasoningConfigurationAttempts: Int = 0,
     var requestFacts: Map<String, String> = emptyMap(),
@@ -212,13 +221,46 @@ data class OperatorStreamProgress(
     var firstMetadataAt: Long = 0L,
     var cachedInputTokens: Int? = null,
     var cacheWriteTokens: Int? = null,
-    var content: String = "",
-    var reasoning: String = "",
     val toolCalls: MutableMap<Int, ToolCallBuilder> = mutableMapOf(),
     var returnedModel: String? = null,
     var inputTokens: Int? = null,
     var outputTokens: Int? = null
-)
+) {
+    internal val contentBuffer = StringBuilder()
+    internal val reasoningBuffer = StringBuilder()
+    val content: String get() = contentBuffer.toString()
+    val reasoning: String get() = reasoningBuffer.toString()
+    internal var registeredTools: List<RegisteredHarnessTool>? = null
+    private var attemptedPreparation = false
+    internal var prepared: PreparedToolResponse? = null
+    internal var preparedAt = 0L
+
+    internal fun prepareIfComplete(builder: ToolCallBuilder) {
+        val tools = registeredTools ?: return
+        // Multiple calls must resolve deadlines and titles together in provider order.
+        if (toolCalls.size != 1) {
+            prepared = null
+            return
+        }
+        if (attemptedPreparation || !builder.complete || builder.id.isBlank() || builder.name.isBlank()) return
+        attemptedPreparation = true
+        val call = builder.snapshot()
+        val args = try {
+            Json.parseToJsonElement(call.arguments) as? JsonObject ?: return
+        } catch (_: IllegalArgumentException) {
+            return
+        }
+        // Invalid metadata is handled by the normal round boundary, never as a network failure.
+        prepared = try {
+            prepareToolResponse(listOf(call), tools, args.keys)
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+        if (prepared != null) preparedAt = System.currentTimeMillis()
+    }
+}
 
 data class OperatorStreamCapture(
         val content: String,
@@ -228,8 +270,47 @@ data class OperatorStreamCapture(
     )
 
 
+/** A framing hint only. JSON parsing and the complete round's guards remain authoritative. */
 class ToolCallBuilder {
     var id: String = ""
+        private set
     var name: String = ""
-    var arguments: String = ""
+        private set
+    private val buffer = StringBuilder()
+    val arguments: String get() = buffer.toString()
+    private var depth = 0
+    private var candidate = true
+    private var quoted = false
+    private var escaped = false
+    var complete = false
+        private set
+
+    internal fun snapshot() = ToolCall(id, name, arguments)
+
+    internal fun append(chunk: LLMStreamEvent.ToolCallChunk) {
+        chunk.id?.takeIf { it.isNotBlank() }?.let {
+            if (id.isNotEmpty() && id != it) throw SerializationException("Conflicting streamed call ID")
+            id = it
+        }
+        chunk.name?.takeIf { it.isNotBlank() }?.let {
+            if (name.isNotEmpty() && name != it) throw SerializationException("Conflicting streamed tool name")
+            name = it
+        }
+        for (ch in chunk.arguments) {
+            when {
+                !candidate -> break
+                complete -> if (ch !in " \r\n\t") throw SerializationException("Data after streamed arguments")
+                depth == 0 && ch != '{' && !ch.isWhitespace() -> candidate = false
+                escaped -> escaped = false
+                quoted && ch == '\\' -> escaped = true
+                ch == '"' -> quoted = !quoted
+                !quoted && ch == '{' -> depth++
+                !quoted && ch == '}' && depth > 0 -> {
+                    depth--
+                    complete = depth == 0
+                }
+            }
+        }
+        buffer.append(chunk.arguments)
+    }
 }
