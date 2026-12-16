@@ -84,7 +84,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     private static final int INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH = 2;
     private static final int PREVIEW_MAX_WIDTH = 720;
     private static final int PREVIEW_JPEG_QUALITY = 72;
-    public static final int SIDECAR_PROTOCOL_VERSION = 78;
+    public static final int SIDECAR_PROTOCOL_VERSION = 79;
     private static final long MAIN_DIRECT_CAPTURE_TIMEOUT_MS = 1_500L;
     private static final long SHELL_EXEC_TIMEOUT_MS = 8_000L;
     private static final long LIFECYCLE_FRAME_TIMEOUT_MS = 1_500L;

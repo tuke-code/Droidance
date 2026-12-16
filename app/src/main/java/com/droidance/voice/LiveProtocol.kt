@@ -11,9 +11,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal sealed interface LiveEvent {
+    data object Started : LiveEvent
     data object Ready : LiveEvent
     data object Interrupted : LiveEvent
     data object Failed : LiveEvent
+    data class Caption(val text: String) : LiveEvent
     data class Audio(val base64: String) : LiveEvent
     data class Call(val id: String, val name: String, val arguments: JSONObject) : LiveEvent
 }
@@ -29,6 +31,11 @@ private fun event(type: String) = obj("type" to type, "event_id" to UUID.randomU
 /** One protocol per socket. Deliver inbound frames in WebSocket order. */
 internal class LiveProtocol(val endpoint: LiveEndpoint) {
     private val provider = endpoint.provider
+    val frameIntervalMs = when (provider) {
+        "doubao" -> 510L
+        "openai" -> 320L
+        else -> 1010L
+    }
     val inputRate = if (provider == "openai") 24000 else 16000
     val request: Request = Request.Builder().apply {
         require(endpoint.url.startsWith("wss://"))
@@ -60,6 +67,8 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
                 "model" to "models/${endpoint.model.removePrefix("models/")}",
                 "systemInstruction" to obj("parts" to array(obj("text" to instructions))),
                 "generationConfig" to config,
+                "inputAudioTranscription" to obj(),
+                "outputAudioTranscription" to obj(),
                 "tools" to array(obj("functionDeclarations" to declarations))
             )
             return obj("setup" to setup).toString()
@@ -74,7 +83,9 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
                 session.put("type", "realtime").put("output_modalities", array("audio"))
                 val pcm = obj("type" to "audio/pcm", "rate" to inputRate)
                 obj(
-                    "input" to obj("format" to pcm, "turn_detection" to obj(
+                    "input" to obj("format" to pcm,
+                        "transcription" to obj("model" to "gpt-4o-mini-transcribe"),
+                        "turn_detection" to obj(
                         "type" to "server_vad", "create_response" to true, "interrupt_response" to true
                     )),
                     "output" to obj("format" to pcm, "voice" to endpoint.voice)
@@ -82,6 +93,7 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
             }
             "qwen" -> {
                 session.put("modalities", array("text", "audio")).put("turn_detection", obj("type" to "semantic_vad"))
+                session.put("input_audio_transcription", obj("model" to "qwen3-asr-flash-realtime"))
                 obj(
                     "input" to obj("format" to obj(
                         "type" to "pcm", "sample_rate" to inputRate, "sample_format" to "s16le",
@@ -125,23 +137,40 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
         else -> event("input_image_buffer.append").put("image", base64)
     }.toString()
 
-    fun result(id: String, name: String, output: String): List<String> = when (provider) {
-        "gemini" -> {
-            val response = obj("id" to id, "name" to name, "response" to obj("output" to output))
-            listOf(obj("toolResponse" to obj("functionResponses" to array(response))).toString())
+    /** One response trigger per group, even for several independent taps. */
+    fun results(calls: List<LiveEvent.Call>, outputs: List<String>): List<String> {
+        require(calls.isNotEmpty() && calls.size == outputs.size)
+        val items = JSONArray()
+        for ((i, call) in calls.withIndex()) {
+            val output = outputs[i]
+            items.put(when (provider) {
+                "gemini" -> obj("id" to call.id, "name" to call.name, "response" to obj("output" to output))
+                "doubao" -> obj("call_id" to call.id, "role" to "tool",
+                    "content" to array(obj("type" to "input_text", "text" to output)))
+                else -> obj("type" to "function_call_output", "call_id" to call.id, "output" to output)
+            })
         }
-        "doubao" -> {
-            val content = array(obj("type" to "input_text", "text" to output))
-            val item = obj("call_id" to id, "role" to "tool", "content" to content)
-            listOf(event("conversation.item.create").put("items", array(item)).toString())
-        }
-        else -> {
-            val item = obj("type" to "function_call_output", "call_id" to id, "output" to output)
-            listOf(event("conversation.item.create").put("item", item).toString(), event("response.create").toString())
+        return when (provider) {
+            "gemini" -> listOf(obj("toolResponse" to obj("functionResponses" to items)).toString())
+            "doubao" -> listOf(event("conversation.item.create").put("items", items).toString())
+            else -> List(items.length()) { event("conversation.item.create").put("item", items.get(it)).toString() } +
+                event("response.create").toString()
         }
     }
 
-    private var interrupted = false
+    private var subtitle = ""
+    private var subtitleKey = ""
+    private fun caption(key: String, text: String, complete: Boolean = false): LiveEvent.Caption {
+        subtitle = (if (complete || key != subtitleKey) text else subtitle + text).takeLast(120)
+        subtitleKey = if (complete) "" else key
+        return LiveEvent.Caption(subtitle)
+    }
+
+    @Volatile private var interrupted = false
+
+    fun localInterruption() {
+        if (provider != "gemini") interrupted = true
+    }
 
     fun parse(text: String): List<LiveEvent> = try {
         val frame = JSONObject(text)
@@ -161,6 +190,10 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
             return@buildList
         }
         if (frame.has("setupComplete")) add(LiveEvent.Ready)
+        for (key in listOf("inputTranscription", "outputTranscription")) {
+            content?.optJSONObject(key)?.optString("text")?.takeIf(String::isNotBlank)?.let { add(caption(key, it)) }
+        }
+        if (content?.optBoolean("turnComplete") == true) subtitleKey = ""
         val parts = content?.optJSONObject("modelTurn")?.optJSONArray("parts")
         if (parts != null) for (i in 0 until parts.length()) {
             val data = parts.getJSONObject(i).optJSONObject("inlineData") ?: continue
@@ -186,11 +219,19 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
             "error", "session.closed" -> add(LiveEvent.Failed)
             "session.created" -> if (seed) add(LiveEvent.Ready)
             "session.updated" -> if (!seed) add(LiveEvent.Ready)
-            "response.created" -> interrupted = false
+            "response.created" -> {
+                interrupted = false
+                add(LiveEvent.Started)
+            }
             "response.canceled", "input_audio_buffer.speech_started" -> {
                 interrupted = true
                 add(LiveEvent.Interrupted)
             }
+            "conversation.item.input_audio_transcription.completed" ->
+                frame.optString("transcript").takeIf(String::isNotBlank)?.let { add(caption("input", it, true)) }
+            "conversation.item.input_audio_transcription.delta", "response.audio_transcript.delta",
+            "response.output_audio_transcript.delta" ->
+                frame.optString("delta").takeIf(String::isNotEmpty)?.let { add(caption(frame.optString("item_id") + frame.getString("type"), it)) }
             "response.audio.delta", "response.output_audio.delta" ->
                 if (!interrupted) add(LiveEvent.Audio(frame.getString("delta")))
             // Never execute incremental arguments. Seed delivers a final items array,

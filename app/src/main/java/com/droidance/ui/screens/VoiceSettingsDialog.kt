@@ -20,6 +20,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.droidance.R
 import com.droidance.ui.icons.DroidanceIcons
+import com.droidance.voice.ComboSettings
 import com.droidance.voice.LiveEndpoint
 import com.droidance.voice.SpeechEndpoint
 import com.droidance.voice.VoiceSettings
@@ -57,9 +58,11 @@ internal fun VoiceSettingsDialog(initialTab: Int = 0, close: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 TabRow(selectedTabIndex = tab) {
-                    listOf(R.string.speech_models_transcribe, R.string.speech_models_speak, R.string.speech_models_live)
+                    listOf(R.string.speech_models_transcribe, R.string.speech_models_speak, R.string.speech_models_live, R.string.combo_title)
                         .forEachIndexed { i, label ->
-                            Tab(selected = i == tab, onClick = { tab = i }, text = { Text(stringResource(label)) })
+                            Tab(selected = i == tab, onClick = { tab = i }, modifier = Modifier.height(46.dp)) {
+                                Text(stringResource(label), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
                         }
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -68,6 +71,7 @@ internal fun VoiceSettingsDialog(initialTab: Int = 0, close: () -> Unit) {
                         when (tab) {
                             0 -> SpeechEditor(settings.input, false) { settings = settings.copy(input = it) }
                             1 -> SpeechEditor(settings.output, true) { settings = settings.copy(output = it) }
+                            3 -> ComboEditor(settings.combo) { settings = settings.copy(combo = it) }
                             else -> LiveEditor(settings.live) { settings = settings.copy(live = it) }
                         }
                         if (error != 0) Text(stringResource(error), color = MaterialTheme.colorScheme.error)
@@ -82,6 +86,7 @@ internal fun VoiceSettingsDialog(initialTab: Int = 0, close: () -> Unit) {
                     tab = when {
                         !VoiceSettings(input = settings.input).valid() -> 0
                         !VoiceSettings(output = settings.output).valid() -> 1
+                        settings.combo?.valid() == false -> 3
                         else -> 2
                     }
                     error = R.string.speech_models_invalid
@@ -169,4 +174,22 @@ private fun Field(text: String, label: String, secret: Boolean = false, change: 
         keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Ascii),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None
     )
+}
+
+@Composable
+private fun ComboEditor(value: ComboSettings?, change: (ComboSettings?) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text(stringResource(R.string.combo_title_full), Modifier.weight(1f))
+        Switch(value != null, { change(if (it) ComboSettings() else null) })
+    }
+    if (value == null) return
+    Hint(R.string.combo_help)
+    @Composable fun endpoint(label: Int, scheme: String, item: SpeechEndpoint, update: (SpeechEndpoint) -> Unit) {
+        Text(stringResource(label), style = MaterialTheme.typography.titleSmall)
+        Field(item.url, stringResource(R.string.speech_models_url, scheme)) { update(item.copy(url = it, key = "")) }
+        Field(item.model, stringResource(R.string.speech_models_id)) { update(item.copy(model = it)) }
+        Field(item.key, stringResource(R.string.speech_models_key), secret = true) { update(item.copy(key = it)) }
+    }
+    endpoint(R.string.combo_chat, "HTTPS", value.chat) { change(value.copy(chat = it)) }
+    endpoint(R.string.combo_asr, "WSS", value.asr) { change(value.copy(asr = it)) }
 }

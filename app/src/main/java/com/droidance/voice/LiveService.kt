@@ -33,6 +33,16 @@ class LiveService : Service() {
     private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
     private val client get() = (application as DroidanceApp).runtimeProcessClient
     private val panel by lazy { LinearLayout(this) }
+    private val stats = LiveStats()
+    private var showStats = false
+    private var caption = ""
+    private fun updateCaption(value: String) {
+        scope.launch {
+            caption = value.takeLast(90)
+            if (!showStats) label.text = caption
+        }
+    }
+
     private val label by lazy { TextView(this) }
     private lateinit var layout: WindowManager.LayoutParams
     @Volatile private var bounds: Rect? = null
@@ -76,8 +86,9 @@ class LiveService : Service() {
                 withTimeout(2500) { while (bounds == null) delay(16) }
                 check(visible())
                 withContext(Dispatchers.IO) {
-                    val live = checkNotNull(VoiceSettings.read(this@LiveService).live)
-                    check(live.url == intent.getStringExtra("url") && live.model == intent.getStringExtra("model"))
+                    val settings = VoiceSettings.read(this@LiveService)
+                    val combo = intent.getBooleanExtra("combo", false)
+                    check(settings.route(combo) == intent.getStringExtra("route"))
                     val args = Bundle().apply {
                         putBinder("control", control)
                         putBoolean("main", main)
@@ -87,7 +98,7 @@ class LiveService : Service() {
                     try {
                         val instructions = assets.open("rules/live_voice.md").bufferedReader().use { it.readText() }
                         withTimeoutOrNull(15 * 60_000L) {
-                            LiveSession(live, client, id, ::visible, ::confirm).run(instructions) {
+                            val connected: suspend () -> Unit = {
                                 withContext(Dispatchers.Main) {
                                     if (main) {
                                         MainControlIsland.started.emit(Unit)
@@ -96,8 +107,16 @@ class LiveService : Service() {
                                         delay(350)
                                         check(!foreground.value)
                                     }
-                                    label.text = title
+                                    updateCaption(title)
                                 }
+                            }
+                            if (combo) {
+                                val extra = assets.open("rules/live_combo.md").bufferedReader().use { it.readText() }
+                                ComboSession(this@LiveService, checkNotNull(settings.combo), settings.output, client, id,
+                                    ::visible, ::confirm, stats, ::updateCaption).run(instructions + "\n" + extra, connected)
+                            } else {
+                                LiveSession(checkNotNull(settings.live), client, id, ::visible, ::confirm,
+                                    stats = stats, caption = ::updateCaption).run(instructions, connected)
                             }
                         }
                     } finally {
@@ -144,6 +163,24 @@ class LiveService : Service() {
         label.setTextColor(Color.WHITE)
         label.gravity = Gravity.CENTER
         label.setPadding(dp(16), 0, dp(6), 0)
+        label.maxLines = 2
+        label.maxWidth = minOf(dp(232), resources.displayMetrics.widthPixels - dp(128)).coerceAtLeast(dp(80))
+        label.ellipsize = android.text.TextUtils.TruncateAt.END
+        label.setOnLongClickListener {
+            showStats = !showStats
+            if (!showStats) label.text = caption
+            true
+        }
+        scope.launch {
+            while (isActive) {
+                if (showStats) {
+                    val frames = stats.frames
+                    label.text = getString(R.string.live_metrics, frames?.samples ?: 0, stats.images.get(),
+                        stats.actions.get(), stats.actionMs, stats.reused.get(), stats.speculative.get())
+                }
+                delay(500)
+            }
+        }
         label.setOnClickListener {
             layout.gravity = (if (layout.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM)
                 Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL

@@ -209,7 +209,7 @@ object RuntimeProcessHost {
             val values = if (descriptor != null) RuntimeWire.read(descriptor) else arguments
             val result = when (operation) {
                 "liveStart" -> { requireIdle(); check(tasks.values.none { it.finishedAt == 0L }); live.begin(values) }
-                "liveFrame", "liveAct", "liveEnd" -> live.command(operation, values)
+                "liveFrame", "liveSample", "liveAct", "liveEnd" -> live.command(operation, values)
                 "prepareDisplay" -> {
                     val ready = entry.readiness().ensureReadyResult(values.getBoolean("probe"))
                     Bundle().apply {

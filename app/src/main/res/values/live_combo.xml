@@ -1,0 +1,11 @@
+<resources>
+    <string name="combo_title">Combo</string>
+    <string name="combo_title_full">Live with separate speech</string>
+    <string name="live_native">Native</string>
+    <string name="combo_chat">Vision model</string>
+    <string name="combo_asr">Streaming speech · Soniox</string>
+    <string name="combo_help">Use a visual Chat Completions model with streaming tools. Replies use Read aloud settings. Custom speech must support raw 24 kHz PCM.</string>
+    <string name="combo_disclosure">Audio goes to %1$s. Partial speech, transcripts and screen images go to %2$s (%3$s). Replies play aloud via %4$s. Up to 15 minutes. Hide sensitive information. Routine actions run automatically. Risky or uncertain steps require approval. The model can misjudge risk.</string>
+    <string name="live_metrics_hint">Hold the floating label to see session statistics.</string>
+    <string name="live_metrics">%1$d samples · %2$d images · %3$d actions\n%4$d ms · %5$d/%6$d plans reused</string>
+</resources>

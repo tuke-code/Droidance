@@ -41,13 +41,30 @@ private fun validEndpoint(url: String, scheme: String, key: String, model: Strin
     }.getOrDefault(false)
 
 @Serializable
+data class ComboSettings(
+    val chat: SpeechEndpoint = SpeechEndpoint("https://api.deepseek.com/chat/completions", "", "deepseek-flash"),
+    val asr: SpeechEndpoint = SpeechEndpoint("wss://stt-rt.soniox.com/transcribe-websocket", "", "stt-rt-v6")
+) {
+    fun valid() = validEndpoint(chat.url, "https", chat.key, chat.model) &&
+        validEndpoint(asr.url, "wss", asr.key, asr.model)
+}
+
+@Serializable
 data class VoiceSettings(
     val input: SpeechEndpoint? = null,
     val output: SpeechEndpoint? = null,
-    val live: LiveEndpoint? = null
+    val live: LiveEndpoint? = null,
+    val combo: ComboSettings? = null
 ) {
+    // Bind the permission dialog to the exact destinations, without including credentials.
+    internal fun route(combined: Boolean): String {
+        if (!combined) return Json.encodeToString(checkNotNull(live).copy(key = ""))
+        val endpoints = listOfNotNull(checkNotNull(combo).chat, combo.asr, output)
+        return Json.encodeToString(endpoints.map { it.copy(key = "") })
+    }
+
     internal fun valid() =
-        listOfNotNull(input, output).all { validEndpoint(it.url, "https", it.key, it.model) } &&
+        combo?.valid() != false && listOfNotNull(input, output).all { validEndpoint(it.url, "https", it.key, it.model) } &&
             (output == null || output.voice.isNotBlank()) &&
             (live == null || validEndpoint(live.url, "wss", live.key, live.model) &&
                 live.voice.isNotBlank())

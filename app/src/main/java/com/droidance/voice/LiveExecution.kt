@@ -1,0 +1,97 @@
+// SPDX-FileCopyrightText: 2026 YBBLab
+// SPDX-License-Identifier: Apache-2.0
+package com.droidance.voice
+
+import android.os.SystemClock
+import com.droidance.runtime.RuntimeProcessClient
+import kotlinx.coroutines.*
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+/** Aggregate counters only. No captured content or transcriptions are retained. */
+internal class LiveStats {
+    val images = AtomicInteger()
+    val actions = AtomicInteger()
+    val interrupts = AtomicInteger()
+    val speculative = AtomicInteger()
+    val reused = AtomicInteger()
+    @Volatile var actionMs = 0L
+    @Volatile var frames: LiveFrames? = null
+}
+
+internal class LiveExecution(
+    client: RuntimeProcessClient,
+    private val id: String,
+    private val visible: () -> Boolean,
+    private val confirm: suspend (LiveEvent.Call, ByteArray) -> Boolean,
+    val stats: LiveStats
+) {
+    val frames = LiveFrames(client, id).also { stats.frames = it }
+    val audio = LiveAudio()
+    private val generation = AtomicLong()
+    val epoch get() = generation.get()
+    @Volatile var hearing = false
+        private set
+    @Volatile var reviewing = false
+        private set
+
+    fun valid(token: Long) = epoch == token && !hearing && visible()
+    fun interrupt() {
+        generation.incrementAndGet()
+        stats.interrupts.incrementAndGet()
+        audio.interrupt()
+    }
+
+    fun speech(active: Boolean) {
+        hearing = active
+        if (active) {
+            frames.speaking()
+            interrupt()
+        }
+    }
+
+    /** Only one complete model turn at a time. A changed view invalidates the rest of a batch. */
+    suspend fun execute(calls: List<LiveEvent.Call>, expected: ByteArray, token: Long): List<String> {
+        val results = MutableList(calls.size) { "withheld" }
+        if (calls.size !in 1..4 || calls.any { !LiveActions.validate(it) } ||
+            calls.map { it.id }.distinct().size != calls.size ||
+            (calls.size > 1 && calls.any { it.name != "tap" || LiveActions.requiresConfirmation(it) })) {
+            return results
+        }
+        for ((index, call) in calls.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            if (!valid(token)) break
+            if (LiveActions.requiresConfirmation(call)) {
+                reviewing = true
+                frames.pause(true)
+                val allowed = try {
+                    withTimeoutOrNull(20_000) { confirm(call, expected) } == true
+                } finally {
+                    withContext(NonCancellable) {
+                        delay(100)
+                        frames.pause(false)
+                        reviewing = false
+                    }
+                }
+                if (!allowed) {
+                    results[index] = "rejected"
+                    break
+                }
+            }
+            val started = SystemClock.elapsedRealtime()
+            if (!valid(token) || !frames.verify(expected)) {
+                results[index] = "screen changed"
+                break
+            }
+            val job = currentCoroutineContext().job
+            val ok = frames.act(LiveActions.payload(id, call)) { job.isActive && valid(token) }
+            if (ok) stats.actions.incrementAndGet()
+            results[index] = if (ok) "input delivered" else "input failed"
+            if (!ok) break
+            val after = frames.settled()
+            stats.actionMs = SystemClock.elapsedRealtime() - started
+            if (!after.contentEquals(expected)) break
+        }
+        return results
+    }
+}

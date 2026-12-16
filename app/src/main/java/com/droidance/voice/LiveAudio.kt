@@ -17,6 +17,10 @@ internal class LiveAudio {
     private val playbackLock = Any()
     private var player: AudioTrack? = null
 
+    suspend fun enqueuePcm(base64: String) {
+        packets.send(generation.get() to base64)
+    }
+
     fun enqueue(base64: String) {
         check(packets.trySend(generation.get() to base64).isSuccess)
     }
@@ -57,7 +61,7 @@ internal class LiveAudio {
     }
 
     @SuppressLint("MissingPermission")
-    suspend fun record(rate: Int, emit: (String) -> Unit) {
+    suspend fun record(rate: Int, speech: (Boolean) -> Unit, emit: (String) -> Unit) {
         val chunk = ByteArray(rate / 50 * 2)
         val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0)
@@ -69,9 +73,11 @@ internal class LiveAudio {
             echo?.enabled = true
             mic.startRecording()
             check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            val detector = SpeechActivity()
             while (currentCoroutineContext().isActive) {
                 check(mic.read(chunk, 0, chunk.size, AudioRecord.READ_BLOCKING) == chunk.size)
                 currentCoroutineContext().ensureActive()
+                detector.accept(chunk)?.let(speech)
                 emit(Base64.encodeToString(chunk, Base64.NO_WRAP))
             }
         } finally {

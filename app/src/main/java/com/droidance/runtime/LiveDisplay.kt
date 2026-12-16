@@ -22,6 +22,8 @@ internal class LiveDisplay(private val entry: RuntimeOwnerEntryPoint, private va
         var width = 0
         var height = 0
         var observed = 0L
+        var frameId = 0L
+        var previous: ByteArray? = null
         fun active() = !end.isCompleted && runCatching { control.active(id) }.getOrDefault(false)
     }
 
@@ -74,13 +76,21 @@ internal class LiveDisplay(private val entry: RuntimeOwnerEntryPoint, private va
             session.end.complete(Unit)
             return Bundle()
         }
+        // The small, read-only sample has no input authority and never replaces the
+        // coordinate reference. It may run while a gesture is in flight.
+        if (op == "liveSample") {
+            check(session.active() && bridge.isBoundSessionAlive(session.binding))
+            val sample = bridge.sampleFrame(session.binding)
+            check(session.active() && bridge.isBoundSessionAlive(session.binding))
+            return Bundle().apply { putByteArray("pixels", sample?.pixels) }
+        }
         return synchronized(session) {
             check(session.active() && bridge.isBoundSessionAlive(session.binding))
-            if (op == "liveFrame") frame(session) else act(session, args)
+            if (op == "liveFrame") frame(session, args.getLong("base")) else act(session, args)
         }
     }
 
-    private fun frame(s: Session): Bundle {
+    private fun frame(s: Session, base: Long): Bundle {
         val bytes = checkNotNull(bridge.captureFrame(s.binding, true, 8)).png
         val image = checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
         try {
@@ -100,12 +110,17 @@ internal class LiveDisplay(private val entry: RuntimeOwnerEntryPoint, private va
             finally { if (scaled !== image) scaled.recycle() }
             check(s.active())
             s.observed = SystemClock.elapsedRealtime()
-            return Bundle().apply { putByteArray("jpeg", jpeg.toByteArray()) }
+            val encoded = jpeg.toByteArray()
+            val reply = LiveFrameDelta.pack(encoded, s.previous.takeIf { base == s.frameId }, base)
+            s.previous = encoded
+            reply.putLong("frameId", ++s.frameId)
+            return reply
         } finally { image.recycle() }
     }
 
     private fun act(s: Session, args: Bundle): Bundle {
         check(s.observed > 0 && SystemClock.elapsedRealtime() - s.observed < 5000)
+        check(args.getLong("frameId") == s.frameId)
         s.observed = 0
         fun point(key: String, size: Int): Int {
             val value = args.getInt(key, -1)
