@@ -92,12 +92,13 @@ object AnthropicMessagesProtocol {
                             put("description", tool.description)
                             putJsonObject("input_schema") {
                                 put("type", "object")
+                                val orderedParameters = tool.parameters.toSortedMap()
                                 putJsonObject("properties") {
-                                    tool.parameters.forEach { (name, param) ->
+                                    orderedParameters.forEach { (name, param) ->
                                         put(name, param.toJsonSchema())
                                     }
                                 }
-                                val required = tool.parameters.filter { it.value.required }.keys
+                                val required = orderedParameters.filter { it.value.required }.keys
                                 if (required.isNotEmpty()) {
                                     putJsonArray("required") { required.forEach { add(JsonPrimitive(it)) } }
                                 }

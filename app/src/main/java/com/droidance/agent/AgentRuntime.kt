@@ -174,10 +174,10 @@ class AgentRuntime @Inject constructor(
                 toolTurnServices.requireCurrent().sessionContext, requestedSkills, 0, messageId)
             agentTurnLedger.recordUserSteer(activeTurn, messageId,
                 listOf(text, selections).filter(String::isNotBlank).joinToString("\n\n"), images)
-            pendingUserSteer.set(true)
+            pendingUserSteer.value = true
             cancelPendingUserInteraction(UserInteractionKind.HIGH_RISK_CONFIRMATION)
-            // Finish an in-flight call, then discard its unexecuted plan at the next boundary.
-            // Cancelling the Provider here also cancelled Phase A and surfaced a false task failure.
+            // Only the active operator request or interruptible device action observes this signal.
+            // Provider-wide cancellation would also interrupt Phase A.
             debugLogManager.appendEvent("User steer persisted for the active Agent boundary")
             true
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -188,7 +188,7 @@ class AgentRuntime @Inject constructor(
         }
     }
 
-    private val pendingUserSteer = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val pendingUserSteer = MutableStateFlow(false)
 
     /** 当前激活的 Agent 名称 */
     private var activeAgent: String = "default"
@@ -388,7 +388,7 @@ class AgentRuntime @Inject constructor(
         )
         val waitingText = runtimeStatusText(R.string.tool_confirmation_waiting)
         synchronized(this) {
-            if (activeDurableTurn !== active || _isPaused.value || pendingUserSteer.get() || cancelRequested) {
+            if (activeDurableTurn !== active || _isPaused.value || pendingUserSteer.value || cancelRequested) {
                 return UserInteractionState.CANCELED
             }
             active.executionClock.pause()
@@ -414,7 +414,7 @@ class AgentRuntime @Inject constructor(
                 ?: finishHighRiskConfirmation(scope, callId, allow = null)
                 ?: UserInteractionState.CANCELED
             agentTurnLedger.resumeFromUser(active, callId)
-            return if (pendingUserSteer.get()) UserInteractionState.CANCELED else response
+            return if (pendingUserSteer.value) UserInteractionState.CANCELED else response
         } finally {
             synchronized(this) {
                 if (activeDurableTurn === active && _userInteractionRequest.value?.requestId == callId) {
@@ -803,7 +803,7 @@ class AgentRuntime @Inject constructor(
     }
 
     private fun takeManualResumeInstruction(): String? {
-        if (pendingUserSteer.getAndSet(false)) {
+        if (pendingUserSteer.compareAndSet(true, false)) {
             return ruleConfigManager.readMarkdownSection("utility_prompts.md", "user_steer")
         }
         if (!manualResumeRequiresObservation) return null
@@ -1171,9 +1171,11 @@ class AgentRuntime @Inject constructor(
                 }
             ) { taskSession ->
                 durableTurn = taskSession.durableTurn
-                activeDurableTurn = durableTurn
-                pendingUserSteer.set(false)
-                inputClosed = false
+                userInputMutex.withLock {
+                    pendingUserSteer.value = false
+                    inputClosed = false
+                    activeDurableTurn = durableTurn
+                }
                 if (request.source != MessageSource.SCHEDULED) {
                     foregroundHost.startExecution(request.rawText.take(40))
                 }
@@ -1188,7 +1190,7 @@ class AgentRuntime @Inject constructor(
                     completion = com.droidance.tools.ToolCompletionPort { candidate, state ->
                         userInputMutex.withLock {
                             when {
-                                pendingUserSteer.get() -> com.droidance.core.agent.tools.ToolProtocolResult.notExecuted("USER_CONTEXT_CHANGED", true)
+                                pendingUserSteer.value -> com.droidance.core.agent.tools.ToolProtocolResult.notExecuted("USER_CONTEXT_CHANGED", true)
                                 inputClosed || !state.record(candidate) -> com.droidance.core.agent.tools.ToolProtocolResult.notExecuted("COMPLETION_ALREADY_RECORDED", false)
                                 else -> {
                                     inputClosed = true
@@ -1618,13 +1620,14 @@ host = object : com.droidance.core.agent.TurnHost {
     override val stateFlow: MutableStateFlow<AgentState>? = _state
     override val waitIfPaused: suspend () -> Unit = ::waitIfPaused
     override val isPaused: () -> Boolean = { _isPaused.value }
+    override val userSteerPending: StateFlow<Boolean> = pendingUserSteer
     override val runInterruptibleTool: suspend (suspend () -> ToolExecutionResult) -> ToolExecutionResult = { operation -> PauseAwareToolExecution.run(_isPaused, { _state.value != AgentState.WAITING_PERMISSION }, operation) }
     override val takeManualResumeInstruction: () -> String? = ::takeManualResumeInstruction
     override val refreshMemoryContext: suspend (String, String?) -> com.droidance.core.agent.event.MemoryContextLoadedEventPayload? = { query, foregroundPackage -> knowledge.progressiveMemoryContextProjector.project(
                     query, ruleConfigManager.harnessPolicy().memoryContext, foregroundPackage) }
     override val trySealInput: suspend () -> Boolean = {
                     userInputMutex.withLock {
-                        if (!inputClosed && pendingUserSteer.get()) false
+                        if (!inputClosed && pendingUserSteer.value) false
                         else { inputClosed = true; true }
                     }
                 }

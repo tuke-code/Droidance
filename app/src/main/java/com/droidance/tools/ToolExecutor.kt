@@ -516,6 +516,7 @@ class ToolExecutor @Inject constructor(
                 com.droidance.core.agent.tools.GestureEffect.applies(toolCall.arguments)) deviceBackend.lastScreenFrame() else null
             val repeatedStillGesture = gestureBeforeFrame?.let { stalledGestureRepeat(toolCall.arguments, it) }
             var result = try {
+                coroutineContext[com.droidance.core.agent.UserSteerSignal]?.ensureCurrent()
                 handlerStarted = true
                 repeatedStillGesture ?: withContext(ToolInvocation(eventToolCallId) + observationTiming + batchProgress + tapFeedback) {
                     tool.execute(toolCall.arguments)
@@ -1367,6 +1368,7 @@ class ToolExecutor @Inject constructor(
                 firstDrag = false
                 val check = if (needsRecheck) region?.let { observationSession.checkPreActionObservation(
                     execution, usePendingTarget = false, targetRegion = it) } else null
+                coroutineContext[com.droidance.core.agent.UserSteerSignal]?.ensureCurrent()
                 (check?.rejection ?: touchInput.path(primitive, drag = true, observeAfter = false)).let {
                     it.copy(metrics = it.metrics + check?.metrics.orEmpty())
                 }.also {
@@ -1466,6 +1468,16 @@ class ToolExecutor @Inject constructor(
                     } else if (executionContextStore.current() != execution ||
                         displaySnapshotResolver.capture(execution.displayId) != geometry) {
                         ToolProtocolResult.notExecuted("BATCH_EXECUTION_SURFACE_CHANGED", retryable = true)
+                    } else if (mappedAction.waitForChange) {
+                        val capture = observationSession.capturePolicy("action_capture_policy")
+                        val outcome = VisualChangeWait.await(checkNotNull(mappedAction.waitMs),
+                            capture.intervalMs, capture.quietViewChangedFraction) {
+                            coroutineContext[com.droidance.core.agent.UserSteerSignal]?.ensureCurrent()
+                            observationSession.changedFractionPpm(execution)
+                        }
+                        batchMetrics["visual_wait_samples"] = outcome.samples.toLong()
+                        batchMetrics["visual_wait_changed"] = if (outcome.reason == VisualChangeWait.Reason.CHANGED) 1L else 0L
+                        ToolProtocolResult.success("Visual wait: " + outcome.reason.name)
                     } else {
                         // Refresh only the same preplanned scrolling viewport after delivered
                         // scrolling. New targets and mixed action groups still use the model lease.
@@ -1522,6 +1534,7 @@ class ToolExecutor @Inject constructor(
                             batchMetrics["action_${actionIndex}_$key"] = value
                         }
                         val before = grounding ?: captureLocalObservation(preferLastFrame = true).also { grounding = it }
+                        coroutineContext[com.droidance.core.agent.UserSteerSignal]?.ensureCurrent()
                         scrollRefreshFailure ?: coordinateFailure ?: observationCheck?.rejection ?: when (operation) {
                             ScreenBatchOperation.CLICK -> withContext(checkNotNull(click).request) {
                                 touchInput.click(click.arguments, observeAfter = false)
@@ -1638,7 +1651,7 @@ class ToolExecutor @Inject constructor(
                 actionResult.metrics.forEach { (key, value) -> batchMetrics["action_${actionIndex}_$key"] = value }
                 previousOperation = operation
                 previousAction = mappedAction
-                if (operation != ScreenBatchOperation.SCREENSHOT &&
+                if (operation != ScreenBatchOperation.SCREENSHOT && operation != ScreenBatchOperation.WAIT &&
                     actionResult.executionStatus != ToolExecutionStatus.NOT_EXECUTED) {
                     // Count verified return settling toward the final frame's minimum delay.
                     progress?.lastActionEndedAtElapsedMs = settledBackAtMs ?: SystemClock.elapsedRealtime()
@@ -1669,7 +1682,7 @@ class ToolExecutor @Inject constructor(
                 if (mappedAction.focusFrom != null && actionResult.executionStatus == ToolExecutionStatus.SUCCEEDED)
                     batchMetrics["batch_focus_continuations"] = (batchMetrics["batch_focus_continuations"] ?: 0L) + 1L
                 if (operation == ScreenBatchOperation.SCROLL) scrollGrounding.scrollSettled(actionResult)
-                if (actionResult.executionStatus == ToolExecutionStatus.SUCCEEDED) deliveredCount++
+                if (operation != ScreenBatchOperation.WAIT && actionResult.executionStatus == ToolExecutionStatus.SUCCEEDED) deliveredCount++
                 actionResult
             }
         ).execute(arguments)

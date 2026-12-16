@@ -62,6 +62,8 @@ interface DeviceBackend {
     suspend fun captureScreen(forceFresh: Boolean = false): DeviceScreenFrame?
     suspend fun samplePixels(points: List<Pair<Int, Int>>): FreshPixelSample?
     suspend fun sampleScreen(): com.droidance.core.device.tools.VisualFrameSampler.Frame?
+    /** Optional push signal. Backends without a preview stream retain the full timed wait. */
+    suspend fun awaitPreviewAfter(producedAtMs: Long, timeoutMs: Long): Boolean = false
     fun lastScreenFrame(): DeviceScreenFrame?
     fun invalidateScreenCache()
     fun screenFailureMessage(): String

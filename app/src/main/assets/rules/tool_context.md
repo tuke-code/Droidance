@@ -69,6 +69,7 @@ Tool summaries and parameter descriptions are concise request documentation; the
     "screen_act": {
       "effect_key": "Only for one persistent commit after its prepared values are verified; omit for navigation, focus and reversible input batches. Preserve the same key across recovery of that commit.",
       "actions[].op": "Screen operation. Prefer collect for consecutive views when further movement needs no new decision. scroll navigates one view. visit opens, captures and returns with BACK. swipe flicks with inertia; drag moves precisely. Follow batch_contract for calibration, correction and decision boundaries. Receipts labeled physical_pixels use device pixels.",
+      "actions[].until": "Use change for a standalone visual wait bounded by ms. Omit for fixed pauses.",
       "actions[].ms": "Pause for op=wait, defaulting to policy default_wait_ms.",
       "wait_for_frame_ms": "Extra pause for a known slow transition. Omit for routine rendering, which already settles before the final frame.",
       "screen_evidence": "Optional record deltas per collection_contract; a rejection never blocks the call.",

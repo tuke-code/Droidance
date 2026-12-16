@@ -17,6 +17,7 @@ import com.droidance.core.agent.harness.materializeDetailAttachments
 import com.droidance.core.agent.attempt.AttemptDiagnosticCode
 import com.droidance.core.agent.harness.ToolArgumentSchemaDiagnosticCode
 import com.droidance.core.agent.context.DurableContextProjector
+import com.droidance.core.agent.context.ToolResultContextRenderer
 import com.droidance.core.agent.event.ToolBinding
 import com.droidance.core.agent.event.ToolEffect
 import com.droidance.core.agent.event.ToolExecutionResult
@@ -135,9 +136,14 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
         completionSubmission.errorDetails)
     val actionTitles = ActionTitleProtocol.extract(actionControl.toolCalls, PublicAssistantText::sanitize)
     val parsedToolCalls = actionTitles.toolCalls
-    if (actionTitles.titlesByProviderOrder.size < parsedToolCalls.size) {
+    val unavailableTitleCount = parsedToolCalls.indices.count { index ->
+        index !in actionTitles.titlesByProviderOrder &&
+            !(parsedToolCalls[index].name == DeviceToolNames.SCREEN_ACT &&
+                actionTitles.statusByProviderOrder[index] == ActionTitleProtocol.Status.ABSENT)
+    }
+    if (unavailableTitleCount > 0) {
         debugLogManager.appendEvent(
-            "Action title unavailable for ${parsedToolCalls.size - actionTitles.titlesByProviderOrder.size} call(s); generic activity labels retained"
+            "Action title unavailable for $unavailableTitleCount call(s); generic activity labels retained"
         )
     }
     val toolCalls = parsedToolCalls
@@ -337,7 +343,16 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
             val isIntervention = selectedByProviderOrder.values.any {
                 it.providerCall.name == toolCall.name && it.contract.effect == ToolEffect.USER_INTERVENTION
             }
-            suspend fun executeOnce() = if (isIntervention) executeTimed() else runInterruptibleTool { executeTimed() }
+            suspend fun executeOnce() = if (isIntervention) executeTimed() else runInterruptibleTool {
+                if (binding == ToolBinding.DEVICE_BOUND) {
+                    try {
+                        UserSteerSignal.run(host.userSteerPending) { executeTimed() }
+                    } catch (steered: UserSteerCancellation) {
+                        coroutineContext.ensureActive()
+                        throw ManualToolPauseException(steered)
+                    }
+                } else executeTimed()
+            }
 
             val result = executeOnce()
             // Waiting for the user is outside both the invocation timeout and the manual-pause watcher.
@@ -1150,11 +1165,12 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                 append(result.outputText.take(2500))
             }
             val observationRef = result.observationId
-            val toolMessageContent = if (observationRef != null && ToolResultStatus.isSuccess(result) && !result.outputText.startsWith("[observation id=")) {
+            val inlineReceipt = ToolResultContextRenderer.inlineReceipt(result, result.outputText)
+            val toolMessageContent = if (observationRef != null && ToolResultStatus.isSuccess(result) && !inlineReceipt.startsWith("[observation evidence_ref=")) {
                 val sourceKind = if (result.historicalAttachment != null) "retained_source" else "observed_state"
-                "[observation id=\"$observationRef\" evidence_ref=\"$observationRef\" source=\"$sourceKind\"]\n${result.outputText}"
+                "[observation evidence_ref=\"$observationRef\" source=\"$sourceKind\"]\n${inlineReceipt}"
             } else {
-                result.outputText
+                inlineReceipt
             }
             messages.add(ChatMessage(
                 role = Role.TOOL,
@@ -1296,15 +1312,17 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                 interventionEntered = true
                 interventionAccepted = result.isVerifiedSuccess
             }
-            if (!interventionEntered && (isPaused() || toolDiagnosticCode == "TOOL_INTERRUPTED_FOR_HUMAN")) {
+            if (!interventionEntered && (isPaused() || host.userSteerPending?.value == true ||
+                    toolDiagnosticCode == "TOOL_INTERRUPTED_FOR_HUMAN")) {
                 for (remainingIndex in (toolIdx + 1) until toolCalls.size) {
                     val pending = selectedByProviderOrder[remainingIndex] ?: continue
                     settleDurableTool(pending, toolCalls[remainingIndex],
                         ToolProtocolResult.notExecuted("USER_CONTEXT_CHANGED", true))
                 }
+                InterruptedToolTurn.discardPendingCalls(messages, plannedAssistantIndex, completedToolCallCount)
                 waitForActiveExecution()
                 takeManualResumeInstruction()?.let { instruction ->
-                    resetAfterManualResume(instruction, "manual pause interrupted tool; discarded pending plan")
+                    resetAfterManualResume(instruction, "user input interrupted tool plan; discarded remaining calls")
                 }
                 return ToolRoundOutcome.RestartRound
             }

@@ -41,6 +41,12 @@ class AndroidDeviceBackend @Inject constructor(
         kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
             frozenSidecarBinding(executionContextStore.requireCurrent())?.let { sidecarBridge.samplePixels(it, points) }
         }
+    override suspend fun awaitPreviewAfter(producedAtMs: Long, timeoutMs: Long): Boolean =
+        kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+            frozenSidecarBinding(executionContextStore.requireCurrent())?.let {
+                sidecarBridge.awaitPreviewAfter(it, producedAtMs, timeoutMs)
+            } == true
+        }
     override suspend fun sampleScreen(): com.droidance.core.device.tools.VisualFrameSampler.Frame? =
         kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
             frozenSidecarBinding(executionContextStore.requireCurrent())?.let(sidecarBridge::sampleFrame)

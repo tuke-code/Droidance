@@ -39,6 +39,7 @@ data class MappedScreenAction(
     val targetY: Int? = null,
     val actionIndex: Int = 0,
     val focusFrom: Int? = null,
+    val waitForChange: Boolean = false,
     /** Full control bounds in the decision frame's normalized coordinates, never a fresh frame. */
     val gestureRegion: ModelCoordinateMapper.Bounds? = null
 ) {
@@ -213,6 +214,9 @@ object ScreenActionBatchPlanner {
             } catch (invalid: InvalidActionArgument) {
                 return rejected("action[$index] op=$label " + invalid.message)
             }
+        }
+        if (mapped.any { it.waitForChange } && (mapped.size != 1 || "wait_for_frame_ms" in root || "effect_key" in root)) {
+            return rejected("wait until change must run alone without wait_for_frame_ms or effect_key")
         }
         val captureCount = mapped.count { it.operation == ScreenBatchOperation.SCREENSHOT }
         if (captureCount > policy.maxCaptureImages) {
@@ -420,13 +424,15 @@ object ScreenActionBatchPlanner {
             }.toString())
         }
         "wait" -> {
+            if ("until" in action && action.string("until") != "change") invalid("until must be change")
             val waitMs = if ("ms" in action) action.long("ms") ?: invalid("ms must be an integer") else policy.defaultWaitMs
             if (waitMs !in policy.minWaitMs..policy.maxWaitMs) {
                 invalid("ms=$waitMs is outside ${policy.minWaitMs}..${policy.maxWaitMs}")
             }
             MappedScreenAction(type, ScreenBatchOperation.WAIT, buildJsonObject {
                 put("ms", waitMs)
-            }.toString(), waitMs)
+                if ("until" in action) put("until", "change")
+            }.toString(), waitMs, waitForChange = "until" in action)
         }
         "swipe", "drag", "path" -> {
             // Region is a precondition owned by the batch, not a touch-driver argument.
@@ -555,7 +561,12 @@ fun ScreenActionBatchCancellationReceipt.progressMetrics(): Map<String, Long> = 
 )
 
 fun Throwable.screenActionBatchCancellationReceiptOrNull(): ScreenActionBatchCancellationReceipt? =
-    suppressed.filterIsInstance<ScreenActionBatchCancellationMarker>().lastOrNull()?.receipt
+    // Coroutine stack recovery can wrap a cancellation while retaining the original as its cause.
+    generateSequence(this) { it.cause }.take(16).firstNotNullOfOrNull { error ->
+        error.suppressed.filterIsInstance<ScreenActionBatchCancellationMarker>().lastOrNull()?.receipt
+    }
+
+internal const val BATCH_COMPLETION_PREFIX = "[SCREEN_ACT_BATCH_COMPLETED] completed="
 
 class ScreenActionBatchExecutor(
     private val policy: ScreenActionBatchPolicy,
@@ -597,6 +608,7 @@ class ScreenActionBatchExecutor(
             progress?.finalObservation = null
             try {
                 coroutineContext.ensureActive()
+                coroutineContext[com.droidance.core.agent.UserSteerSignal]?.ensureCurrent()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 notifyCancellation(
                     ScreenActionBatchCancellationReceipt(
@@ -612,13 +624,10 @@ class ScreenActionBatchExecutor(
             }
             recordProgress(index + 1, attemptedReceipt(index, action, ToolExecutionStatus.CANCELED))
             val result = try {
-                when (action.operation) {
-                    ScreenBatchOperation.WAIT -> {
-                        delay(checkNotNull(action.waitMs))
-                        ToolProtocolResult.success("Wait completed: " + action.waitMs + "ms.")
-                    }
-                    else -> executeAction(action.operation, action.argumentsJson, action)
-                }
+                if (action.operation == ScreenBatchOperation.WAIT && !action.waitForChange) {
+                    delay(checkNotNull(action.waitMs))
+                    ToolProtocolResult.success("Wait completed: " + action.waitMs + "ms.")
+                } else executeAction(action.operation, action.argumentsJson, action)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 notifyCancellation(
                     ScreenActionBatchCancellationReceipt(
@@ -728,7 +737,7 @@ class ScreenActionBatchExecutor(
             }
         }
         return (lastActionResult ?: ToolProtocolResult.success("")).copy(outputText =
-            "[SCREEN_ACT_BATCH_COMPLETED] completed=" + actions.size + "/" + actions.size +
+            BATCH_COMPLETION_PREFIX + actions.size + "/" + actions.size +
                 "\n" + results.joinToString("\n")).withProgress(actions.size, actions.size, actions.size)
     }
 

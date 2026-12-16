@@ -1067,31 +1067,33 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             focusedRecovery || finalizationRepair -> observationReplanContext.deliveredRounds == 0
             else -> false
         }
-        val streamCapture = operatorStreamCollector.collect(
-            diagnosticScope = checkNotNull(roundSession.pending).scope.let {
-                com.droidance.core.model.llm.ModelDiagnosticScope(it.threadId, it.turnId, it.roundId)
-            },
-            requestPlan = streamRequestPlan,
-            reasoningEffort = reasoningControl.effortFor(focusedRound = elevateReasoning),
-            messages = messagesForLLM,
-            tools = toolsForRound,
-            systemPrompt = systemPrompt,
-            hasImage = messagesForLLM.any { !it.imageBase64.isNullOrBlank() || it.imageBase64List.isNotEmpty() },
-            timeoutMs = roundTimeoutMs,
-            deadlines = ModelStreamDeadlinePolicy(thresholds.llmFirstEventTimeoutMs,
-                thresholds.llmStreamIdleTimeoutMs, thresholds.llmFirstOutputTimeoutMs),
-            cancellationGeneration = requestCancellationGeneration,
-            maxOutputTokens = modelOutputBudget,
-            enableComputerTool = screenActionBatchEnabled && !restrictMutations,
-            computerFrameSize = pendingFrameSize,
-            isolatedContext = focusedReview || focusedRecovery || finalizationRepair || restrictMutations,
-            startedAt = llmStarted,
-            onMetrics = { requestMetrics = it },
-            // Buffer operator prose until tool selection is known. A completion
-            // candidate must not stream as an accepted answer before its guards run.
-            onContent = {},
-            progress = streamProgress
-        )
+        val streamCapture = UserSteerSignal.run(host.userSteerPending) {
+            operatorStreamCollector.collect(
+                diagnosticScope = checkNotNull(roundSession.pending).scope.let {
+                    com.droidance.core.model.llm.ModelDiagnosticScope(it.threadId, it.turnId, it.roundId)
+                },
+                requestPlan = streamRequestPlan,
+                reasoningEffort = reasoningControl.effortFor(focusedRound = elevateReasoning),
+                messages = messagesForLLM,
+                tools = toolsForRound,
+                systemPrompt = systemPrompt,
+                hasImage = messagesForLLM.any { !it.imageBase64.isNullOrBlank() || it.imageBase64List.isNotEmpty() },
+                timeoutMs = roundTimeoutMs,
+                deadlines = ModelStreamDeadlinePolicy(thresholds.llmFirstEventTimeoutMs,
+                    thresholds.llmStreamIdleTimeoutMs, thresholds.llmFirstOutputTimeoutMs),
+                cancellationGeneration = requestCancellationGeneration,
+                maxOutputTokens = modelOutputBudget,
+                enableComputerTool = screenActionBatchEnabled && !restrictMutations,
+                computerFrameSize = pendingFrameSize,
+                isolatedContext = focusedReview || focusedRecovery || finalizationRepair || restrictMutations,
+                startedAt = llmStarted,
+                onMetrics = { requestMetrics = it },
+                // Buffer operator prose until tool selection is known. A completion
+                // candidate must not stream as an accepted answer before its guards run.
+                onContent = {},
+                progress = streamProgress
+            )
+        }
         reviewRequestCompleted = true
         if (focusedReview) completionReviewContext.recordDeliveredRound()
         if (focusedRecovery || finalizationRepair) observationReplanContext.recordDeliveredRound()
@@ -1101,7 +1103,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         firstEventAt = streamCapture.firstEventAt
         // Keep the task's expanded budget after a successful response.
     } catch (e: TimeoutCancellationException) {
-        if (isPaused() && coroutineContext.isActive) {
+        if ((isPaused() || host.userSteerPending?.value == true) && coroutineContext.isActive) {
             waitForActiveExecution()
             takeManualResumeInstruction()?.let { instruction ->
                 settlePendingDurableRound("USER_STEER")

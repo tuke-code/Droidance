@@ -34,3 +34,38 @@ object PauseAwareToolExecution {
         }
     }
 }
+
+internal class UserSteerCancellation : CancellationException("User changed the active task")
+
+/** A durable steer interrupts one operation, never its turn, Phase A, or unrelated provider calls. */
+class UserSteerSignal private constructor(private val pending: StateFlow<Boolean>) :
+    kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    // Share a single cause so batch receipts survive a race between dispatch and the watcher.
+    private val cancellation = UserSteerCancellation()
+
+    fun ensureCurrent() {
+        if (pending.value) throw cancellation
+    }
+
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<UserSteerSignal> {
+        internal suspend fun <T> run(pending: StateFlow<Boolean>?, operation: suspend () -> T): T {
+            if (pending == null) return operation()
+            val signal = UserSteerSignal(pending)
+            return supervisorScope {
+                val active = async(signal, start = CoroutineStart.LAZY) {
+                    signal.ensureCurrent()
+                    operation()
+                }
+                val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                    pending.first { it }
+                    active.cancel(signal.cancellation)
+                }
+                try {
+                    active.await()
+                } finally {
+                    watcher.cancel()
+                }
+            }
+        }
+    }
+}

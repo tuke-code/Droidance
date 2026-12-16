@@ -1626,13 +1626,14 @@ class LLMRouter(
                                 put("strict", false)
                                 putJsonObject("parameters") {
                                     put("type", "object")
+                                    val orderedParameters = tool.parameters.toSortedMap()
                                     putJsonObject("properties") {
-                                        tool.parameters.forEach { (name, param) ->
+                                        orderedParameters.forEach { (name, param) ->
                                             put(name, param.toJsonSchema())
                                         }
                                     }
                                     putJsonArray("required") {
-                                        tool.parameters.filter { it.value.required }
+                                        orderedParameters.filter { it.value.required }
                                             .forEach { add(it.key) }
                                     }
                                 }

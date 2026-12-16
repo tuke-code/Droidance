@@ -337,13 +337,14 @@ object OpenAIResponsesProtocol {
         put("description", tool.description)
         putJsonObject("parameters") {
             put("type", "object")
+            val orderedParameters = tool.parameters.toSortedMap()
             putJsonObject("properties") {
-                tool.parameters.forEach { (name, parameter) ->
+                orderedParameters.forEach { (name, parameter) ->
                     put(name, parameter.toJsonSchema())
                 }
             }
             putJsonArray("required") {
-                tool.parameters.filterValues { it.required }.keys
+                orderedParameters.filterValues { it.required }.keys
                     .forEach { add(JsonPrimitive(it)) }
             }
             put("additionalProperties", false)

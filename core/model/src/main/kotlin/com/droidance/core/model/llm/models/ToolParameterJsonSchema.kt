@@ -12,9 +12,9 @@ import kotlinx.serialization.json.put
 fun ToolParameter.toJsonSchema(): JsonObject = buildJsonObject {
     put("type", type)
     // Blank descriptions are omitted: they add request bytes to every round without guidance.
-    (description + requiredWhen.entries.joinToString(separator = "", prefix = "") { (selector, values) ->
+    (description + requiredWhen.toSortedMap().entries.joinToString(separator = "", prefix = "") { (selector, values) ->
         " Required when $selector is ${values.joinToString(" or ")}."
-    } + allowedWhen.entries.joinToString(separator = "") { (selector, values) ->
+    } + allowedWhen.toSortedMap().entries.joinToString(separator = "") { (selector, values) ->
         " Only when $selector is ${values.joinToString(" or ")}."
     }).trim().takeIf(String::isNotEmpty)?.let { put("description", it) }
     enumValues?.let { values ->

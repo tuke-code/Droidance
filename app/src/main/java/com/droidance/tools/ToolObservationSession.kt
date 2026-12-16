@@ -82,6 +82,8 @@ internal class ToolObservationSession(
     @Volatile private var pendingActionTarget: ActionTarget? = null
     @Volatile var lastActionEndedAtElapsedMs: Long? = null
 
+    @Volatile private var quickCaptureSession: Triple<String, String, Int>? = null
+
     val modelObservationSequence: Long? get() = currentModelObservationLease?.sequence
 
     fun setActionTarget(targetId: String?, targetX: Int?, targetY: Int?) {
@@ -94,6 +96,7 @@ internal class ToolObservationSession(
         observationEnvelopeStore.invalidate()
         reusablePostActionFrame = null
         lastActionEndedAtElapsedMs = null
+        quickCaptureSession = null
         invalidateModelFrameBinding()
     }
 
@@ -102,6 +105,7 @@ internal class ToolObservationSession(
         observationEnvelopeStore.invalidate()
         reusablePostActionFrame = null
         lastActionEndedAtElapsedMs = null
+        quickCaptureSession = null
         invalidateModelFrameBinding()
         pendingScreenStateText = null
         pendingActionTarget = null
@@ -722,7 +726,7 @@ internal class ToolObservationSession(
                 policy.changedFraction, policy.localizedMotionMaxFraction, policy.localizedMotionSamples, policy.minStableMs)
     }
 
-    private fun capturePolicy(section: String): com.droidance.core.device.tools.PostActionFrameCapture.Policy {
+    internal fun capturePolicy(section: String): com.droidance.core.device.tools.PostActionFrameCapture.Policy {
         val config = Json.parseToJsonElement(ruleConfigManager.readMarkdownSection(
             "observation_recovery.md", section)).jsonObject
         return com.droidance.core.device.tools.PostActionFrameCapture.Policy(
@@ -748,8 +752,18 @@ internal class ToolObservationSession(
         val policy = capturePolicy(section)
         val sampler = com.droidance.core.device.tools.VisualFrameSampler(
             capture = { deviceBackend.sampleScreen() }, elapsedMillis = { SystemClock.elapsedRealtime() })
+        val session = executionContextStore.current()?.let { Triple(it.executionId, it.backendSessionId, it.displayId) }
+        val previewLead = if (section == "action_capture_policy" && session != null &&
+            session == quickCaptureSession && actionEndedAtElapsedMs != null)
+            (policy.initialWaitMs - policy.intervalMs).coerceAtLeast(0) else 0L
+        quickCaptureSession = null
         val (readiness, latest) = com.droidance.core.device.tools.PostActionFrameCapture(sampler, { SystemClock.elapsedRealtime() })
-            .capture(policy, waitBeforeFrameMs, actionEndedAtElapsedMs, changedFromDecision = {
+            .capture(policy, waitBeforeFrameMs, actionEndedAtElapsedMs, previewLeadMs = previewLead,
+                awaitPreview = { timeout ->
+                    // Sidecar preview timestamps use wall time. Only use them as a wakeup hint.
+                    val age = (SystemClock.elapsedRealtime() - checkNotNull(actionEndedAtElapsedMs)).coerceAtLeast(0)
+                    deviceBackend.awaitPreviewAfter(System.currentTimeMillis() - age, timeout)
+                }, changedFromDecision = {
                 // How far the live screen moved from the frame the Agent decided on; a large move is a new view.
                 executionContextStore.current()?.let { execution ->
                     changedFractionPpm(execution)?.let { it / 1_000_000.0 }
@@ -771,6 +785,10 @@ internal class ToolObservationSession(
                 }
             }) {
             localActionVerifier.captureDisplaySnapshot(preferLastFrame = false, forceFresh = true).also { onCapture() }
+        }
+        if (section == "action_capture_policy" && readiness.stable && readiness.captures == policy.stableSamples &&
+            readiness.diagnostics["final_frame_captures"] == 1L && readiness.diagnostics["late_change_probes"] == 0L) {
+            quickCaptureSession = session
         }
         onReadiness(readiness)
         coroutineContext[ObservationTiming]?.apply {

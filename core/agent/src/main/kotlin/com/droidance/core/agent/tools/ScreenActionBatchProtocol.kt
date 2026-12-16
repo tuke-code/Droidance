@@ -18,7 +18,7 @@ object ScreenActionBatchProtocol {
         "swipe" to setOf("op", "startX", "startY", "endX", "endY", "duration"),
         "drag" to setOf("op", "startX", "startY", "endX", "endY", "duration", "repeat", "region"),
         "path" to setOf("op", "points", "duration"),
-        "wait" to setOf("op", "ms"),
+        "wait" to setOf("op", "ms", "until"),
         "screenshot" to setOf("op"),
         // High-level actions that the planner expands into the primitives above.
         "visit" to setOf("op", "x", "y", "target_id"),
@@ -44,6 +44,7 @@ object ScreenActionBatchProtocol {
                 ToolParameter("integer", "Normalized bound, 0..1000.", true)
             }, additionalProperties = false),
         "pages" to ToolParameter("integer", "Views op=collect captures, 2 to the capture limit; defaults to 3.", false),
+        "until" to ToolParameter("string", "Wait alone for a visual change, up to ms.", false, listOf("change")),
         "ms" to ToolParameter("integer", "Bounded duration for op=wait; defaults to policy default_wait_ms.", false),
         "startX" to ToolParameter("integer", "Normalized gesture start X, 0..1000.", false, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),
         "startY" to ToolParameter("integer", "Normalized gesture start Y, 0..1000.", false, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),

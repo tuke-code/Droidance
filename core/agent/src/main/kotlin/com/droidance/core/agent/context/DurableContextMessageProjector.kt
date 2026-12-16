@@ -148,7 +148,7 @@ object DurableContextMessageProjector {
                 }
                 messages += ChatMessage(
                     role = Role.USER,
-                    content = "[historical_observation id=${observation.observationId} evidence_ref=${observation.observationId} " +
+                    content = "[historical_observation evidence_ref=${observation.observationId} " +
                         "source_round=${observation.roundId} source_sequence=${observation.sequence} current_screen=false]" +
                         (if (source.modelContentRef != null) "\n[image_representation source_ref=${source.imageRef} displayed_image_ref=$displayedRef]" else "") +
                         transformDescription(observation.content),
@@ -165,14 +165,14 @@ object DurableContextMessageProjector {
     ): String =
         when (val content = observation.content) {
             is TextObservationContentRef ->
-                "[observation id=${observation.observationId} evidence_ref=${observation.observationId} text_ref=" +
+                "[observation evidence_ref=${observation.observationId} text_ref=" +
                     "${projection?.contentRef ?: content.textRef}]"
             is ScreenshotObservationContentRef -> when (projection?.mode) {
                 ObservationProjectionMode.TEXT_SUMMARY ->
-                    "[observation id=${observation.observationId} evidence_ref=${observation.observationId} summary_ref=" +
+                    "[observation evidence_ref=${observation.observationId} summary_ref=" +
                         "${projection.contentRef}]"
                 else ->
-                    "[observation id=${observation.observationId} evidence_ref=${observation.observationId} image_ref=" +
+                    "[observation evidence_ref=${observation.observationId} image_ref=" +
                         "${projection?.contentRef ?: content.imageRef}]"
             }
         }

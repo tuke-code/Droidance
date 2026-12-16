@@ -5,6 +5,7 @@ package com.droidance.core.agent
 
 import com.droidance.core.agent.event.ToolExecutionResult
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /** Runtime-owned lifecycle and presentation boundary for a single turn. */
 interface TurnHost {
@@ -19,6 +20,7 @@ interface TurnHost {
     val stateFlow: MutableStateFlow<AgentState>? get() = null
     val waitIfPaused: suspend () -> Unit get() = {}
     val isPaused: () -> Boolean get() = { false }
+    val userSteerPending: StateFlow<Boolean>? get() = null
     val runInterruptibleTool: suspend (suspend () -> ToolExecutionResult) -> ToolExecutionResult get() = { it() }
     val takeManualResumeInstruction: () -> String? get() = { null }
     /** Rebuilds the memory context for the Turn's user text and, when observed, its foreground package. */

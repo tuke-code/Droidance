@@ -10,6 +10,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Interrupt pending steps when you redirect a running task. Monitor virtual screen changes locally during actions and loading, and shorten routine screen requests.
 - Prepare complete tool arguments while the response is still streaming. Discard interrupted actions before execution.
 - Wake virtual display startup checks when a new preview arrives and reduce history processing during long tasks.
 - Reduce repeated screen waits and tool preparation during multi-step tasks. Reuse stable returns between consecutive detail views while checking each new target.

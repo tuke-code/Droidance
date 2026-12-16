@@ -14,7 +14,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /**
- * Presentation metadata only: never executable arguments or completion evidence. Required in the schema so
+ * Presentation metadata only: never executable arguments or completion evidence. Required outside screen_act so
  * step descriptions have a place other than the conversation; a missing title still never blocks a call.
  */
 object ActionTitleProtocol {
@@ -33,6 +33,7 @@ object ActionTitleProtocol {
         require(description.isNotBlank())
         return tools.map { tool ->
             require(ARGUMENT !in tool.parameters)
+            if (tool.name == com.droidance.core.agent.tools.DeviceToolNames.SCREEN_ACT) return@map tool
             tool.copy(parameters = tool.parameters + (ARGUMENT to ToolParameter(
                 type = "string", description = description, required = true
             )))

@@ -46,6 +46,8 @@ class PostActionFrameCapture(
         actionEndedAtElapsedMs: Long? = null,
         verifyFrame: suspend (T) -> ObservationPixelComparison?,
         changedFromDecision: suspend () -> Double? = { null },
+        previewLeadMs: Long = 0,
+        awaitPreview: suspend (Long) -> Boolean = { false },
         captureFrame: suspend () -> T): Pair<VisualFrameSampler.Result, T> {
         require(waitBeforeFrameMs in 0..5000)
         coroutineContext.ensureActive()
@@ -57,8 +59,24 @@ class PostActionFrameCapture(
         val minimumWait = maxOf(waitBeforeFrameMs, policy.initialWaitMs)
         val deadline = actionEnded + minimumWait + policy.timeoutMs
         val initialDelay = remainingWaitMs(minimumWait, actionEnded, started)
-        waitMillis(initialDelay)
-        val sampleBudget = deadline - elapsedMillis()
+        // A preview event can start sampling earlier. It is never counted as a stable sample.
+        val earliest = maxOf(waitBeforeFrameMs, policy.initialWaitMs - previewLeadMs.coerceIn(0, policy.initialWaitMs))
+        val floorDelay = remainingWaitMs(earliest, actionEnded, started)
+        var previewWake = false
+        if (actionEndedAtElapsedMs != null && floorDelay < initialDelay) {
+            if (floorDelay > 0) waitMillis(floorDelay)
+            coroutineContext.ensureActive()
+            val remaining = remainingWaitMs(minimumWait, actionEnded, elapsedMillis())
+            previewWake = remaining > 0 && awaitPreview(remaining)
+            coroutineContext.ensureActive()
+            if (!previewWake) {
+                val fallback = remainingWaitMs(minimumWait, actionEnded, elapsedMillis())
+                if (fallback > 0) waitMillis(fallback)
+            }
+        } else waitMillis(initialDelay)
+        val samplingStarted = elapsedMillis()
+        val saved = (initialDelay - (samplingStarted - started)).coerceIn(0, initialDelay)
+        val sampleBudget = minOf(policy.timeoutMs, deadline - samplingStarted)
         val readiness = if (sampleBudget > 0) sampler.sample(sampleBudget, policy.intervalMs, policy.stableSamples,
             policy.pixelDelta, policy.changedFraction, policy.localizedMotionMaxFraction, policy.localizedMotionSamples, policy.minStableMs)
         else VisualFrameSampler.Result(false, 0, 0, diagnostics = mapOf("deadline_exhausted" to 1L))
@@ -158,7 +176,9 @@ class PostActionFrameCapture(
             localizedMotion = localized,
             elapsedMs = (elapsedMillis() - started).coerceAtLeast(0),
             diagnostics = readiness.diagnostics + mapOf(
-                "initial_wait_ms" to initialDelay,
+                "initial_wait_ms" to initialDelay - saved,
+                "preview_event_wakeup" to if (previewWake) 1L else 0L,
+                "initial_wait_saved_ms" to saved,
                 "action_budget_elapsed_ms" to (elapsedMillis() - actionEnded).coerceAtLeast(0),
                 "action_budget_ms" to minimumWait + policy.timeoutMs,
                 "final_frame_capture_ms" to (verificationStarted - frameStarted).coerceAtLeast(0),
