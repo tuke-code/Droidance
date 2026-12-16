@@ -69,7 +69,10 @@ public final class CursorMotion {
             boolean isSwipe,
             float density
     ) {
-        if (travelDurationMs > 0L && nowMs < startedAtMs + travelDurationMs) {
+        // Swipes follow injection immediately. A completed tap must already be at its target.
+        long arrivalMs = startedAtMs + (isSwipe ? 0L : travelDurationMs);
+        if (finishedAtMs > 0L) arrivalMs = Math.min(arrivalMs, finishedAtMs);
+        if (!isSwipe && travelDurationMs > 0L && nowMs < arrivalMs) {
             float t = clamp((nowMs - startedAtMs) / (float) travelDurationMs);
             // Quintic smoothstep easing: smooth zero-jerk acceleration and deceleration
             float u = t * t * t * (t * (t * 6f - 15f) + 10f);
@@ -94,8 +97,7 @@ public final class CursorMotion {
             return new MotionSample(x, y, tilt, 1f, 0f, 1f, true, true, false, 0f);
         }
 
-        long actionStartedAtMs = startedAtMs + travelDurationMs;
-        long age = Math.max(0L, nowMs - actionStartedAtMs);
+        long age = Math.max(0L, nowMs - arrivalMs);
         boolean finished = finishedAtMs > 0L;
 
         if (isSwipe) {

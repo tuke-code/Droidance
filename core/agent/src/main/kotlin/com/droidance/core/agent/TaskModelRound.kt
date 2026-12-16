@@ -44,6 +44,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlin.coroutines.coroutineContext
 
 internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose): ModelRoundOutcome {
+    val roundSetupStartedNs = System.nanoTime()
     val inputs = eventStore.eventsForTurn(durableTurn.scope.turnId)
     val previousReasoningMetadata = inputs.asReversed().asSequence()
         .filter { it.eventKind == AgentEventKind.MODEL_ROUND_COMPLETED }
@@ -1007,6 +1008,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         // Context includes checkpoint/compaction; manual-pause waiting below is excluded.
         val preparationNanos = System.nanoTime() - preparationStartedNs
         mapOf(
+            "preparation_history_memory_ms" to ((preparationStartedNs - roundSetupStartedNs) / 1_000_000).toString(),
             "preparation_observation_ms" to (observationPreparationNanos / 1_000_000).toString(),
             "preparation_retained_images_ms" to (retainedImagesNanos / 1_000_000).toString(),
             "preparation_current_evidence_ms" to (currentEvidenceNanos / 1_000_000).toString(),

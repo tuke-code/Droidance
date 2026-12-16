@@ -543,18 +543,22 @@ class ToolExecutor @Inject constructor(
                     // Wait once at the group boundary, then publish one fresh full frame.
                     val captureStarted = SystemClock.elapsedRealtime()
                     var captureSamples = 0L
-                    val after = withContext(observationTiming) {
-                        batchProgress.finalObservation?.takeIf {
-                            (frameWaitMs == 0L || batchProgress.finalObservationWaitSatisfied) && reusablePostActionFrame?.let { frame ->
-                                frame.displayId == deviceBackend.activeDisplayId &&
-                                System.currentTimeMillis() - frame.capturedAtMs in 0..observationSession.postActionReusableFrameTtlMs()
-                            } == true
-                        } ?: observationSession.captureSettledObservation(frameWaitMs,
-                            onCapture = { captureSamples++ }, actionEndedAtElapsedMs = batchProgress.lastActionEndedAtElapsedMs)
+                    var captureDuration = 0L
+                    val after = tapFeedback.observeWhileRendering {
+                        withContext(observationTiming) {
+                            batchProgress.finalObservation?.takeIf {
+                                (frameWaitMs == 0L || batchProgress.finalObservationWaitSatisfied) && reusablePostActionFrame?.let { frame ->
+                                    frame.displayId == deviceBackend.activeDisplayId &&
+                                    System.currentTimeMillis() - frame.capturedAtMs in 0..observationSession.postActionReusableFrameTtlMs()
+                                } == true
+                            } ?: observationSession.captureSettledObservation(frameWaitMs,
+                                onCapture = { captureSamples++ }, actionEndedAtElapsedMs = batchProgress.lastActionEndedAtElapsedMs)
+                        }.also { captureDuration = SystemClock.elapsedRealtime() - captureStarted }
                     }
                     result = result.copy(metrics = result.metrics + mapOf(
                         "action_group_final_observations" to 1L,
-                        "action_group_observation_ms" to (SystemClock.elapsedRealtime() - captureStarted),
+                        "action_group_observation_ms" to captureDuration,
+                        "action_group_feedback_wait_ms" to (SystemClock.elapsedRealtime() - captureStarted - captureDuration),
                         "action_group_capture_samples" to captureSamples
                     ))
                     result = appendLocalValidation(result,
@@ -1271,10 +1275,8 @@ class ToolExecutor @Inject constructor(
         val target = visitTarget ?: return pressed
         val settled = observationSession.awaitRenderingSettled("action_capture_policy")
         batchMetrics["batch_visit_return_settle_ms"] = (batchMetrics["batch_visit_return_settle_ms"] ?: 0L) + settled.elapsedMs
-        val check = observationSession.checkPreActionObservation(execution, usePendingTarget = false,
-            scrollCheckpoint = ScreenBatchScrollCheckpoint(target, SystemClock.elapsedRealtime()))
-        val targetPpm = check.metrics["pre_action_observation_changed_fraction_ppm"]
-            ?.takeIf { check.metrics["pre_action_observation_available"] == 1L }
+        val targetPpm = observationSession.changedFractionPpm(execution,
+            ScreenBatchScrollCheckpoint(target, SystemClock.elapsedRealtime()))
         batchMetrics["action_${actionIndex}_visit_return_target_changed_fraction_ppm"] = targetPpm ?: -1L
         val limitPpm = (ruleConfigManager.harnessPolicy().runtimeThresholds.visitReturnChangeFraction * 1_000_000).toLong()
         if (targetPpm == null || targetPpm > limitPpm) return pressed

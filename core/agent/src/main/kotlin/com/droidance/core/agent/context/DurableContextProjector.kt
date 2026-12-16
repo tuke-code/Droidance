@@ -80,10 +80,11 @@ object DurableContextProjector {
             val observations: List<ObservationRefAgentItem>
         )
 
+        val eventsByRound = ordered.groupBy(AgentEventEnvelope::roundId)
         val candidates = completedRoundIds.mapNotNull { roundId ->
             val (startSequence, endExclusive) = roundEndExclusive.getValue(roundId)
-            val roundEvents = ordered.filter { event ->
-                event.sequence >= startSequence && event.sequence < endExclusive && event.roundId == roundId
+            val roundEvents = eventsByRound.getValue(roundId).filter { event ->
+                event.sequence >= startSequence && event.sequence < endExclusive
             }
             val completed = roundEvents.single { it.eventKind == AgentEventKind.MODEL_ROUND_COMPLETED }
             val metadata = json.parseToJsonElement(completed.payloadJson).jsonObject["finishMetadata"] as? JsonObject

@@ -20,6 +20,9 @@ import com.droidance.core.persistence.agent.event.*
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -38,6 +41,24 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
             frame.executionId, frame.backendSessionId, frame.displayId, frame.rotationDegrees)
     }
 
+    // Access only after the handler has returned. A cancelled observation still attaches the
+    // same evidence, even if the rendering child never got a chance to start.
+    private val rendered by lazy {
+        try {
+            source?.nativeImagePng?.let { TapFeedbackRenderer.render(it, taps.toList()) }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun <T> observeWhileRendering(observe: suspend () -> T): T {
+        if (taps.isEmpty()) return observe()
+        return coroutineScope {
+            launch(Dispatchers.Default) { rendered }
+            observe()
+        }
+    }
+
     fun attach(result: ToolExecutionResult, blobs: BlobStore): ToolExecutionResult {
         if (taps.isEmpty()) return result
         val coordinates = taps.toList()
@@ -45,7 +66,7 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
         try {
             source?.nativeImagePng?.let { original ->
                 val sourceBlob = blobs.put(original)
-                val marked = TapFeedbackRenderer.render(original, coordinates)
+                val marked = rendered ?: return@let
                 val blob = blobs.put(marked.bytes)
                 feedback = DetailAttachmentAddedEventPayload(
                     AGENT_READ_EVENT_CONTRACT_VERSION, "$callId:tap-feedback", DetailAttachmentRole.RESULT,

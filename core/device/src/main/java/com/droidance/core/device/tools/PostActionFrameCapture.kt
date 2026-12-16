@@ -126,8 +126,9 @@ class PostActionFrameCapture(
         // bounds, such as a digit in a display, are neither.
         var lateChanges = 0L
         val decisionChange = if (policy.lateChangeProbeMs > 0 && (stable || localized)) changedFromDecision() else null
-        if (decisionChange != null && (decisionChange >= policy.newViewChangedFraction ||
-                decisionChange < policy.quietViewChangedFraction)) {
+        val probeLateChange = decisionChange != null && (decisionChange >= policy.newViewChangedFraction ||
+            decisionChange < policy.quietViewChangedFraction)
+        if (probeLateChange) {
             waitMillis(policy.lateChangeProbeMs)
             coroutineContext.ensureActive()
             val late = verifyFrame(frame)?.takeIf { it.available }
@@ -162,6 +163,7 @@ class PostActionFrameCapture(
                 "final_frame_captures" to captures,
                 "final_frame_confirmed" to if ((effective.stable && stable) || localized) 1L else 0L,
                 "settle_extension_captures" to extensionCaptures,
+                "late_change_probes" to if (probeLateChange) 1L else 0L,
                 "late_change_recaptures" to lateChanges,
                 "settle_extension_ms" to extensionMs,
                 "final_frame_unavailable_checks" to unavailable,

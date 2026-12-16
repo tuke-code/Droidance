@@ -30,14 +30,16 @@ internal class ProviderExchangeRecorder(private val root: File) {
         try {
             pruneIfDue(root, keep = scopeName)
             if (!directory.mkdirs() && !directory.isDirectory) throw IOException("Cannot create request diagnostics")
-            val images = mutableListOf<JsonObject>()
+            val images = linkedSetOf<JsonObject>()
+            // Keep only references to this request's data URLs, never the decoded screenshots.
+            val imageRefs = mutableMapOf<String, JsonPrimitive>()
             fun retain(value: JsonElement): JsonElement = when (value) {
                 is JsonObject -> JsonObject(value.mapValues { retain(it.value) })
                 is JsonArray -> JsonArray(value.map { retain(it) })
                 is JsonPrimitive -> {
                     val raw = value.contentOrNull.orEmpty()
-                    if (value.isString && raw.startsWith("data:image/") && raw.contains(";base64,")) {
-                        val mime = raw.substringAfter("data:").substringBefore(';')
+                    if (value.isString && raw.startsWith("data:image/") && raw.contains(";base64,")) imageRefs.getOrPut(raw) {
+                        val mime = raw.substring("data:".length, raw.indexOf(';'))
                         val bytes = Base64.getDecoder().decode(raw.substringAfter(";base64,"))
                         val hash = digest(bytes)
                         val extension = when (mime) { "image/png" -> "png"; "image/jpeg" -> "jpg"; "image/webp" -> "webp"; else -> "bin" }
@@ -59,7 +61,7 @@ internal class ProviderExchangeRecorder(private val root: File) {
                 put("schema_version", 1); put("request_id", requestId)
                 put("thread_id", scope?.threadId); put("turn_id", scope?.turnId); put("round_id", scope?.roundId)
                 put("provider", provider); put("model", model); put("started_at_ms", System.currentTimeMillis())
-                put("body", retainedRequest); put("images", JsonArray(images.distinct()))
+                put("body", retainedRequest); put("images", JsonArray(images.toList()))
                 put("tools_sha256", digest(request["tools"].toString().toByteArray()))
                 val instructions = request["instructions"] ?: (request["messages"] as? JsonArray)?.firstOrNull()
                 put("instructions_sha256", digest(instructions.toString().toByteArray()))
@@ -89,9 +91,12 @@ internal class ProviderExchangeRecorder(private val root: File) {
                     val writer = responseLines ?: File(directory, "response.jsonl").bufferedWriter().also {
                         responseLines = it
                     }
-                    writer.write(buildJsonObject {
-                        put("received_at_ms", System.currentTimeMillis()); put("line", value)
-                    }.toString())
+                    // Avoid allocating a JSON object and map for every token and SSE separator.
+                    writer.write("{\"received_at_ms\":")
+                    writer.write(System.currentTimeMillis().toString())
+                    writer.write(",\"line\":")
+                    writer.write(if (value.isEmpty()) "\"\"" else JsonPrimitive(value).toString())
+                    writer.write("}")
                     writer.newLine()
                     // A complete SSE event remains exportable while the request is open.
                     // Reuse the writer instead of opening/closing a file for every stream line.
@@ -183,7 +188,8 @@ internal class ProviderExchangeRecorder(private val root: File) {
             directory.walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
         fun scopeDirectory(turnId: String): String = digest(turnId.toByteArray())
+        @OptIn(ExperimentalStdlibApi::class)
         private fun digest(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
-            .digest(bytes).joinToString("") { "%02x".format(it) }
+            .digest(bytes).toHexString()
     }
 }

@@ -134,10 +134,7 @@ class InputActionLifecycle @Inject constructor(
             )
         )
 
-        if (travelDurationMs > 0L) {
-            kotlinx.coroutines.delay(travelDurationMs)
-        }
-
+        // Cursor travel runs on the presentation clock alongside the backend call.
         var success = false
         try {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()

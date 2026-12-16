@@ -18,7 +18,7 @@ data class ReasoningControlPolicy(
     val minimumDecisionsBetweenChanges: Int,
     /** Lowest agent-mode effort for isolated review, recovery and repair rounds. */
     val focusedRoundMinimumEffort: ReasoningEffort? = null,
-    /** Optional automatic downshift after the first planning decision unless the model overrides it. */
+    /** Default for each subsequent decision without an explicit hint. */
     val subsequentDefaultEffort: ReasoningEffort? = null
 ) {
     fun validate() {
@@ -116,7 +116,7 @@ class ReasoningControl(private val policy: ReasoningControlPolicy) {
     fun propose(suggestion: ReasoningEffortProtocol.Result): Decision {
         val next = decisions + 1
         val candidate = suggestion.suggestion
-        val autoDownshift = fixedEffort == null && candidate == null && decisions == 0 &&
+        val autoDownshift = fixedEffort == null && candidate == null &&
             policy.subsequentDefaultEffort != null && policy.subsequentDefaultEffort != effort &&
             next - lastChange >= policy.minimumDecisionsBetweenChanges
         val status = when {

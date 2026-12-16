@@ -8,6 +8,11 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ## [Unreleased]
 
+### Changed
+
+- Start screen actions without waiting for cursor travel and prepare tap feedback while the screen settles.
+- In automatic reasoning mode, return to the routine effort level after a temporary increase unless the next step also needs it.
+
 ## [0.5.1] - 2026-12-11
 
 - Improve Root startup compatibility and preserve key error details when startup fails.

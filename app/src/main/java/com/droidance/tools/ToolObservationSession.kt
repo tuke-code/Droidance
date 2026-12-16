@@ -209,6 +209,27 @@ internal class ToolObservationSession(
         scrollCheckpoint: ScreenBatchScrollCheckpoint? = null,
         surfaceGesture: Boolean = false,
         targetRegion: ModelCoordinateMapper.Bounds? = null
+    ): PreActionObservationCheck = compareObservation(execution, targetId, targetX, targetY, usePendingTarget,
+        scrollCheckpoint, surfaceGesture, targetRegion, measureOnly = false)
+
+    /** Reports the first validated sample only. Motion retries decide input eligibility,
+     *  and cannot change the measured fraction used for post-action observation. */
+    suspend fun changedFractionPpm(execution: ExecutionContext, checkpoint: ScreenBatchScrollCheckpoint? = null): Long? {
+        val sample = compareObservation(execution, usePendingTarget = false, scrollCheckpoint = checkpoint, measureOnly = true)
+        return sample.metrics.takeIf { it["pre_action_observation_available"] == 1L }
+            ?.get("pre_action_observation_changed_fraction_ppm")
+    }
+
+    private suspend fun compareObservation(
+        execution: ExecutionContext,
+        targetId: String? = null,
+        targetX: Int? = null,
+        targetY: Int? = null,
+        usePendingTarget: Boolean = true,
+        scrollCheckpoint: ScreenBatchScrollCheckpoint? = null,
+        surfaceGesture: Boolean = false,
+        targetRegion: ModelCoordinateMapper.Bounds? = null,
+        measureOnly: Boolean
     ): PreActionObservationCheck {
         // The Agent has decided; further samples would describe the action, not the decision.
         stopSurfaceSampling()
@@ -274,6 +295,7 @@ internal class ToolObservationSession(
             "pre_action_batch_scroll_checkpoint" to 1L,
             "pre_action_batch_scroll_captured_elapsed_ms" to scrollCheckpoint.capturedAtElapsedMs
         ) else emptyMap()
+        if (measureOnly) return PreActionObservationCheck(null, metrics, finishedAtElapsedMs)
         if (targetRegion != null) {
             val component = lease.foregroundComponent ?: return unavailable("decision_foreground_missing")
             val current = localActionVerifier.currentForegroundComponentForContext(execution)
@@ -713,9 +735,7 @@ internal class ToolObservationSession(
             .capture(policy, waitBeforeFrameMs, actionEndedAtElapsedMs, changedFromDecision = {
                 // How far the live screen moved from the frame the Agent decided on; a large move is a new view.
                 executionContextStore.current()?.let { execution ->
-                    checkPreActionObservation(execution, usePendingTarget = false).metrics.takeIf {
-                        it["pre_action_observation_available"] == 1L
-                    }?.get("pre_action_observation_changed_fraction_ppm")?.let { it / 1_000_000.0 }
+                    changedFractionPpm(execution)?.let { it / 1_000_000.0 }
                 }
             }, verifyFrame = { snapshot ->
                 val native = snapshot.nativeFrame?.takeIf {

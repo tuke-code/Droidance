@@ -799,17 +799,17 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                 val prematureTaskDone =
                     successfulDoneRequested && deviceExecutionRequested &&
                         !takeoverManaged && !hasGroundedExecution()
+                // Refresh per call so earlier writes in the same response are visible to all guards.
+                val guardEvents = eventStore.eventsForTurn(durableTurn.scope.turnId)
                 val requirementPlan = com.droidance.core.agent.event.TaskRequirementPlan.current(
-                    eventStore.eventsForTurn(durableTurn.scope.turnId), durableTurn.scope.threadId, durableTurn.scope.turnId)
+                    guardEvents, durableTurn.scope.threadId, durableTurn.scope.turnId)
                 val pendingRefreshPlan = if (requirementPlan == null)
                     com.droidance.core.agent.event.TaskRequirementPlan.pendingRefresh(
-                        eventStore.eventsForTurn(durableTurn.scope.turnId), durableTurn.scope.threadId, durableTurn.scope.turnId)
+                        guardEvents, durableTurn.scope.threadId, durableTurn.scope.turnId)
                     else null
                 val restrictionPlan = requirementPlan ?: pendingRefreshPlan
-                // Re-read committed events: a preceding workspace write in this same ordered
-                // model response must be visible before the next device call or completion.
                 val executionProgress = TaskExecutionProgress.project(
-                    eventStore.eventsForTurn(durableTurn.scope.turnId), durableTurn.scope, recoveryPolicy.refreshAfterDiagnostics)
+                    guardEvents, durableTurn.scope, recoveryPolicy.refreshAfterDiagnostics)
                 val executionContract = selectedCall?.contract
                 val executionPlanBlock = if (planRejectionCode == null && !takeoverManaged)
                     executionProgress.check(tc.name, tc.arguments,
