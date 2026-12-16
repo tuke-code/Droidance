@@ -10,6 +10,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Reduce repeated screen waits and tool preparation during multi-step tasks. Reuse stable returns between consecutive detail views while checking each new target.
 - Start screen actions without waiting for cursor travel and prepare tap feedback while the screen settles.
 - In automatic reasoning mode, return to the routine effort level after a temporary increase unless the next step also needs it.
 

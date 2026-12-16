@@ -12,6 +12,7 @@ import com.droidance.core.model.llm.models.toJsonSchema
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -33,20 +34,43 @@ class StructuralContextTokenEstimator(
 
     /** Bound the actual source projection, including dynamic schemas and per-image cost.
      * Image bytes are not text tokens. Keep source labels and provider message framing. */
-    fun estimateRequest(systemPrompt: String, tools: List<ToolDefinition>, messages: List<ChatMessage>): Int {
+    fun estimateRequest(systemPrompt: String, tools: List<ToolDefinition>, messages: List<ChatMessage>): Int =
+        prepareRequest(systemPrompt, tools, messages).tokens()
+
+    /** The capacity footer changes during convergence. Only its JSON and the separator
+     * are new. Round the whole message array once, including both brackets. */
+    internal inner class PreparedRequest(
+        private val fixedTokens: Long,
+        private val messageQuarters: Long,
+        private val hasMessages: Boolean,
+        val parameters: List<JsonObject>
+    ) {
+        fun tokens(footer: String? = null): Int {
+            val extra = if (footer == null) 0L else {
+                val message = ChatMessage(com.droidance.core.model.llm.models.Role.USER, footer, timestamp = 0)
+                quarterTokens(Json.encodeToString(message)) + if (hasMessages) 1L else 0L
+            }
+            return (fixedTokens + (messageQuarters + extra + 3L) / 4L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }
+    }
+
+    internal fun prepareRequest(systemPrompt: String, tools: List<ToolDefinition>, messages: List<ChatMessage>): PreparedRequest {
         val projected = ProviderMessageProjection.forOpenAiCompatible(messages)
         val textMessages = projected.map { it.copy(imageBase64 = null, imageBase64List = emptyList(), timestamp = 0) }
         val images = projected.sumOf { it.imageBase64List.ifEmpty { listOfNotNull(it.imageBase64) }.size }
-        val schemas = JsonArray(tools.map { tool -> buildJsonObject {
+        val parameters = tools.map { ToolParameter("object", "", properties = it.parameters).toJsonSchema() }
+        val schemas = JsonArray(tools.mapIndexed { index, tool -> buildJsonObject {
             put("type", "function")
             put("function", buildJsonObject {
                 put("name", tool.name); put("description", tool.description); put("strict", false)
-                put("parameters", ToolParameter("object", "", properties = tool.parameters).toJsonSchema())
+                put("parameters", parameters[index])
             })
         } })
-        return (estimateText(systemPrompt).toLong() + estimateText(schemas.toString()) +
-            estimateText(Json.encodeToString(textMessages)) + images.toLong() * imageTokens)
-            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        return PreparedRequest(
+            estimateText(systemPrompt).toLong() + estimateText(schemas.toString()) + images.toLong() * imageTokens,
+            quarterTokens(Json.encodeToString(textMessages)), textMessages.isNotEmpty(),
+            parameters.map { it.getValue("properties") as JsonObject }
+        )
     }
 
     override fun estimateDynamicSuffix(dynamicSuffix: ContextDynamicRequestSuffix): Int =
@@ -83,14 +107,15 @@ class StructuralContextTokenEstimator(
 
     fun estimateText(text: String): Int {
         if (text.isBlank()) return 0
+        return ((quarterTokens(text) + 3L) / 4L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    private fun quarterTokens(text: String): Long {
         var quarterTokens = 0L
         text.forEach { character ->
             quarterTokens += if (character.code <= 0x7f) 1L else 4L
         }
-        return ((quarterTokens + 3L) / 4L)
-            .coerceAtLeast(1L)
-            .coerceAtMost(Int.MAX_VALUE.toLong())
-            .toInt()
+        return quarterTokens
     }
 
     companion object {

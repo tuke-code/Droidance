@@ -731,7 +731,7 @@ class VirtualSpaceManager @Inject constructor(
                     captureFrameSample(displayId, session, remainingMs)
                 }
             },
-            isBlack = { virtualSpaceRuntimePolicy.checkBlackFrame(it).isBlack },
+            isBlack = { virtualSpaceRuntimePolicy.inspectEncodedFrame(it)?.isBlack != false },
             nowMs = ::monotonicNowMs,
             sleep = Thread::sleep
         )
@@ -751,14 +751,12 @@ class VirtualSpaceManager @Inject constructor(
         session: SidecarSession,
         timeoutMs: Long = virtualSpaceRuntimePolicy.renderWaitPollMs()
     ): VirtualSpaceFrameFreshness.FrameSample? =
-        sidecarBridge.captureLatestPngFrame(
+        sidecarBridge.captureReadinessPreview(
             displayId = displayId,
             timeoutMs = timeoutMs,
             mode = session.mode,
             expectedBackendSessionId = session.backendSessionId
-        )?.let { frame ->
-            VirtualSpaceFrameFreshness.FrameSample(frame.png, frame.producedAtMs)
-        }
+        )
 
     private fun monotonicNowMs(): Long = System.nanoTime() / 1_000_000L
 

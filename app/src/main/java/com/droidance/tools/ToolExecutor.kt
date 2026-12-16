@@ -1270,7 +1270,8 @@ class ToolExecutor @Inject constructor(
         pressed: ToolExecutionResult,
         actionIndex: Int,
         batchMetrics: MutableMap<String, Long>,
-        visitTarget: ObservationPixelReference?
+        visitTarget: ObservationPixelReference?,
+        onStableReturn: () -> Unit
     ): ToolExecutionResult {
         val target = visitTarget ?: return pressed
         val settled = observationSession.awaitRenderingSettled("action_capture_policy")
@@ -1279,6 +1280,7 @@ class ToolExecutor @Inject constructor(
             ScreenBatchScrollCheckpoint(target, SystemClock.elapsedRealtime()))
         batchMetrics["action_${actionIndex}_visit_return_target_changed_fraction_ppm"] = targetPpm ?: -1L
         val limitPpm = (ruleConfigManager.harnessPolicy().runtimeThresholds.visitReturnChangeFraction * 1_000_000).toLong()
+        if (settled.stable && targetPpm != null && targetPpm > limitPpm) onStableReturn()
         if (targetPpm == null || targetPpm > limitPpm) return pressed
         return ToolProtocolResult.failed(
             code = "VISIT_RETURN_NOT_CONFIRMED",
@@ -1400,6 +1402,7 @@ class ToolExecutor @Inject constructor(
         var previousAction: MappedScreenAction? = null
         var lastSettledDragFrame: DragRepeatExecutor.Frame? = null
         var visitTarget: ObservationPixelReference? = null
+        var stableReturnIndex: Int? = null
         var focusActionIndex: Int? = null
         val batchMetrics = mutableMapOf<String, Long>()
         var actionIndex = 0
@@ -1449,6 +1452,7 @@ class ToolExecutor @Inject constructor(
                 actionIndex++
                 scrollGrounding.before(mappedAction.actionIndex)
                 val actionStarted = SystemClock.elapsedRealtime()
+                var settledBackAtMs: Long? = null
                 val capturePreflight = if (collecting && scrollGrounding.isCollection && operation == ScreenBatchOperation.SCROLL)
                     captures?.beforeCollectionScroll() else null
                 val actionResult = try {
@@ -1472,8 +1476,14 @@ class ToolExecutor @Inject constructor(
                         // re-rendering, such as a list redrawing its images after BACK. Let it settle
                         // before comparing the click target with the decision frame.
                         if (operation == ScreenBatchOperation.CLICK && previousOperation in SETTLE_BEFORE_CLICK_AFTER) {
-                            val settled = observationSession.awaitRenderingSettled("action_capture_policy")
-                            batchMetrics["batch_pre_click_settle_ms"] = (batchMetrics["batch_pre_click_settle_ms"] ?: 0L) + settled.elapsedMs
+                            // Only the immediately preceding confirmed, stable BACK can supply
+                            // this wait. The target itself is always sampled again below.
+                            if (stableReturnIndex == actionIndex - 1) {
+                                batchMetrics["batch_pre_click_settle_reused"] = (batchMetrics["batch_pre_click_settle_reused"] ?: 0L) + 1L
+                            } else {
+                                val settled = observationSession.awaitRenderingSettled("action_capture_policy")
+                                batchMetrics["batch_pre_click_settle_ms"] = (batchMetrics["batch_pre_click_settle_ms"] ?: 0L) + settled.elapsedMs
+                            }
                         }
                         val click = if (operation == ScreenBatchOperation.CLICK) groundClick(payload) else null
                         val coordinateFailure = if (operation == ScreenBatchOperation.CLICK && click == null)
@@ -1560,8 +1570,13 @@ class ToolExecutor @Inject constructor(
                             } else textInput.typeText(payload, batchObservation = before,
                                 expectedFocusTarget = focusTarget.takeIf { usesFocus })
                             ScreenBatchOperation.PRESS_KEY -> keyInput.pressKey(payload).let { pressed ->
-                                if (mappedAction.returnsFromVisit && pressed.executionStatus == ToolExecutionStatus.SUCCEEDED)
-                                    confirmVisitReturn(execution, pressed, actionIndex, batchMetrics, visitTarget) else pressed
+                                if (mappedAction.returnsFromVisit && pressed.executionStatus == ToolExecutionStatus.SUCCEEDED) {
+                                    val deliveredAt = SystemClock.elapsedRealtime()
+                                    confirmVisitReturn(execution, pressed, actionIndex, batchMetrics, visitTarget) {
+                                        stableReturnIndex = actionIndex
+                                        settledBackAtMs = deliveredAt
+                                    }
+                                } else pressed
                             }
                             ScreenBatchOperation.SCROLL -> scrollGrounding.checkpoint?.let { checkpoint ->
                                 withContext(checkpoint) { touchInput.scroll(payload, observeAfter = false) }
@@ -1625,7 +1640,8 @@ class ToolExecutor @Inject constructor(
                 previousAction = mappedAction
                 if (operation != ScreenBatchOperation.SCREENSHOT &&
                     actionResult.executionStatus != ToolExecutionStatus.NOT_EXECUTED) {
-                    progress?.lastActionEndedAtElapsedMs = SystemClock.elapsedRealtime()
+                    // Count verified return settling toward the final frame's minimum delay.
+                    progress?.lastActionEndedAtElapsedMs = settledBackAtMs ?: SystemClock.elapsedRealtime()
                     if (operation != ScreenBatchOperation.DRAG) {
                         lastSettledDragFrame = null
                         progress?.finalObservation = null

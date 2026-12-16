@@ -64,9 +64,12 @@ class VirtualSpaceRuntimePolicy @Inject constructor(
         )
     }
 
-    override fun checkBlackFrame(pngBytes: ByteArray): VirtualSpaceFrameInspector.BlackFrameCheck {
-        val bitmap = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size)
-            ?: return VirtualSpaceFrameInspector.BlackFrameCheck(isBlack = false, mean = 255.0, variance = 0.0)
+    override fun checkBlackFrame(pngBytes: ByteArray): BlackFrameCheck =
+        inspectEncodedFrame(pngBytes) ?: BlackFrameCheck(isBlack = false, mean = 255.0, variance = 0.0)
+
+    /** Readiness probes use the sidecar JPEG directly. Undecodable previews cannot establish readiness. */
+    internal fun inspectEncodedFrame(bytes: ByteArray): BlackFrameCheck? {
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         try {
             val stepX = max(1, bitmap.width / 32)
             val stepY = max(1, bitmap.height / 64)

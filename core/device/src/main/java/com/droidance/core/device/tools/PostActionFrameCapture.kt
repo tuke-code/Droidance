@@ -125,11 +125,13 @@ class PostActionFrameCapture(
         // change gets one bounded settle and a fresh frame. In-place changes between the two
         // bounds, such as a digit in a display, are neither.
         var lateChanges = 0L
+        val verifiedAt = elapsedMillis()
         val decisionChange = if (policy.lateChangeProbeMs > 0 && (stable || localized)) changedFromDecision() else null
         val probeLateChange = decisionChange != null && (decisionChange >= policy.newViewChangedFraction ||
             decisionChange < policy.quietViewChangedFraction)
         if (probeLateChange) {
-            waitMillis(policy.lateChangeProbeMs)
+            // The decision comparison also observes the screen after verification.
+            waitMillis(remainingWaitMs(policy.lateChangeProbeMs, verifiedAt, elapsedMillis()))
             coroutineContext.ensureActive()
             val late = verifyFrame(frame)?.takeIf { it.available }
             if (late != null && ObservationPixelComparator.exceedsChangeFraction(late, policy.changedFraction)) {

@@ -1146,12 +1146,12 @@ class VirtualSpaceSidecarBridge @Inject constructor(
             ?.let { decodeTransferJpeg(it, displayId) }
     }
 
-    fun captureLatestPngFrame(
+    fun captureReadinessPreview(
         displayId: Int,
         timeoutMs: Long = frameInspector.sidecarCaptureTimeoutMs(),
         mode: RuntimeMode? = null,
         expectedBackendSessionId: String? = null
-    ): FrameSnapshot? {
+    ): VirtualSpaceFrameFreshness.FrameSample? {
         val resolvedMode = mode ?: displayModes[displayId] ?: return null
         val service = serviceOrNull(resolvedMode)
             ?: return null
@@ -1164,10 +1164,10 @@ class VirtualSpaceSidecarBridge @Inject constructor(
             suspectService = service
         ) { service.capturePreviewFrame(displayId) }.getOrNull() ?: return null
         val jpeg = frame.getByteArray("jpeg") ?: return null
-        val png = decodeTransferJpeg(jpeg, displayId) ?: return null
+        if (!jpeg.looksLikeJpeg()) return null
         val producedAtMs = frame.getLong("frameAtMs")
         if (producedAtMs <= 0L) return null
-        return FrameSnapshot(png = png, producedAtMs = producedAtMs)
+        return VirtualSpaceFrameFreshness.FrameSample(jpeg, producedAtMs)
     }
 
     fun captureLatestPreviewJpeg(

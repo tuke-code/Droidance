@@ -29,7 +29,6 @@ import com.droidance.core.model.llm.models.ChatMessage
 import com.droidance.core.model.llm.models.Role
 import com.droidance.core.model.llm.models.ToolCall
 import com.droidance.core.model.llm.models.ToolDefinition
-import com.droidance.core.model.llm.models.toJsonSchema
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
@@ -894,20 +893,18 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         taskWorkspaceContext = listOf(taskWorkspaceContext, workspaceContent).filter(String::isNotBlank).joinToString("\n"),
         screenUnchanged = false
     ) + ChatMessage(Role.SYSTEM, titleContext)
-    run {
-        fun capacity(request: List<ChatMessage>) = durableContextCheckpointCoordinator.requestCapacity(
+    val schemaParameters = run {
+        val budget = durableContextCheckpointCoordinator.requestCapacity(
             activeTurn = durableTurn, systemPrompt = systemPrompt, tools = toolsForRound,
-            messages = request, providerContextWindowTokens = llmRouter.currentContextWindowTokens(),
+            messages = messagesForLLM, providerContextWindowTokens = llmRouter.currentContextWindowTokens(),
             compressionTriggerPercent = thresholds.contextBudgetPercent,
             recentScreenshotLimit = thresholds.contextRecentImageLimit, maxOutputTokens = modelOutputBudget)
-        val sourceRequest = messagesForLLM
-        var actualCapacity = capacity(sourceRequest)
+        var actualCapacity = budget.capacity()
         // Include the capacity footer itself; repeated estimation converges once its
         // decimal token counts stop changing length. No request content is truncated.
         do {
             contextCapacityText = actualCapacity.render()
-            messagesForLLM = sourceRequest + ChatMessage(Role.USER, contextCapacityText)
-            val next = capacity(messagesForLLM)
+            val next = budget.capacity(contextCapacityText)
             val changed = next != actualCapacity
             actualCapacity = next
         } while (changed)
@@ -923,6 +920,11 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 rounds = rounds - 1, failureReason = TurnFailureReason.MODEL_PROTOCOL_ERROR,
                 terminal = TurnTerminal.SYSTEM_ERROR))
         }
+        messagesForLLM = messagesForLLM + ChatMessage(Role.USER, contextCapacityText)
+        budget.request.parameters
+    }
+    val schemaLengths = toolsForRound.mapIndexed { i, tool ->
+        tool.description.length + schemaParameters[i].toString().length
     }
     val observationPreparationNanos = observationPreparedNs - preparationStartedNs
     val loadedReviewRefs = activeLoadedRefs + restoredReviewSources.refs
@@ -944,15 +946,9 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         "capability_context_chars" to capabilityContext.length.toString(),
         // Stable prefix size facts: provider-independent JSON schema text, not provider tokens.
         "system_prompt_chars" to systemPrompt.length.toString(),
-        "tool_schema_chars" to toolsForRound.sumOf { tool ->
-            tool.name.length + tool.description.length + buildJsonObject {
-                tool.parameters.forEach { (name, parameter) -> put(name, parameter.toJsonSchema()) }
-            }.toString().length
-        }.toString(),
-        "tool_schema_chars_by_name" to toolsForRound.joinToString(",") { tool ->
-            tool.name + ":" + (tool.description.length + buildJsonObject {
-                tool.parameters.forEach { (name, parameter) -> put(name, parameter.toJsonSchema()) }
-            }.toString().length)
+        "tool_schema_chars" to (toolsForRound.sumOf { it.name.length } + schemaLengths.sum()).toString(),
+        "tool_schema_chars_by_name" to toolsForRound.indices.joinToString(",") { i ->
+            toolsForRound[i].name + ":" + schemaLengths[i]
         },
         "capability_context_target" to listOf("package_name", "app_name").mapNotNull { key ->
             (capabilityTarget?.get(key) as? JsonPrimitive)?.contentOrNull
@@ -1063,9 +1059,9 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         debugLogManager.appendEvent("LLM(operator) call started: hasImage=$canAttachScreenshot, imageBase64Chars=${imageBytes}, msgCount=${messagesForLLM.size}, toolDefs=${toolsForRound.size}")
         // The exact schema text behind tool_schema_chars, once per turn, for prefix reviews.
         if (rounds == 1) debugLogManager.appendEvent("operator tool schemas: " + buildJsonObject {
-            toolsForRound.forEach { tool -> put(tool.name, buildJsonObject {
+            toolsForRound.forEachIndexed { i, tool -> put(tool.name, buildJsonObject {
                 put("description", JsonPrimitive(tool.description))
-                tool.parameters.forEach { (name, parameter) -> put(name, parameter.toJsonSchema()) }
+                tool.parameters.keys.forEach { name -> put(name, schemaParameters[i].getValue(name)) }
             }) }
         })
         val elevateReasoning = when {

@@ -22,14 +22,22 @@ class DurableContextCheckpointCoordinator @Inject constructor(
 ) {
     /** Isolated source requests do not send the durable execution history or its summary.
      * Reuse the checkpoint policy and estimator without mutating the checkpoint chain. */
-    fun requestCapacity(activeTurn: ContextCheckpointSession, systemPrompt: String,
+    internal fun requestCapacity(activeTurn: ContextCheckpointSession, systemPrompt: String,
         tools: List<ToolDefinition>, messages: List<ChatMessage>, providerContextWindowTokens: Int,
-        compressionTriggerPercent: Int, recentScreenshotLimit: Int, maxOutputTokens: Int): ContextCapacity {
+        compressionTriggerPercent: Int, recentScreenshotLimit: Int, maxOutputTokens: Int): RequestBudget {
         val policy = policy(activeTurn, providerContextWindowTokens, compressionTriggerPercent,
             recentScreenshotLimit, maxOutputTokens)
-        val tokens = StructuralContextTokenEstimator(policy.tokenEstimatorIdentity)
-            .estimateRequest(systemPrompt, tools, messages)
-        return ContextCapacity(tokens, policy.providerContextWindowTokens, policy.hardInputTokens, policy.triggerTokens)
+        val request = StructuralContextTokenEstimator(policy.tokenEstimatorIdentity)
+            .prepareRequest(systemPrompt, tools, messages)
+        return RequestBudget(request, policy)
+    }
+
+    internal class RequestBudget(
+        val request: StructuralContextTokenEstimator.PreparedRequest,
+        private val policy: ContextPolicySnapshot
+    ) {
+        fun capacity(footer: String? = null) = ContextCapacity(request.tokens(footer),
+            policy.providerContextWindowTokens, policy.hardInputTokens, policy.triggerTokens)
     }
 
     suspend fun evaluateAndCommit(

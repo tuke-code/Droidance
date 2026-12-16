@@ -133,7 +133,12 @@ internal class ToolObservationSession(
         val physicalFrameSize: Pair<Int, Int>?,
         val reference: ObservationPixelReference?,
         val foregroundComponent: String?
-    )
+    ) {
+        // Cache coordinates only. Each check obtains its own fresh colors from the backend.
+        private val points by lazy { reference?.samples?.map { it.physicalX to it.physicalY } }
+        fun pointsFor(grid: ObservationPixelReference): List<Pair<Int, Int>> =
+            if (grid === reference) checkNotNull(points) else grid.samples.map { it.physicalX to it.physicalY }
+    }
 
     fun currentPendingObservation(): ObservationEnvelope? {
         val execution = executionContextStore.current() ?: return null
@@ -260,8 +265,9 @@ internal class ToolObservationSession(
 
         val lease = currentModelObservationLease ?: return unavailable("lease_missing")
         val reference = scrollCheckpoint?.reference ?: lease.reference ?: return unavailable("decision_frame_sampling_failed")
+        val points = lease.pointsFor(reference)
         val currentSample = try {
-            deviceBackend.samplePixels(reference.samples.map { it.physicalX to it.physicalY })
+            deviceBackend.samplePixels(points)
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (_: Exception) { null } ?: return unavailable("execution_sample_capture_failed")
         if (currentSample.displayId != execution.displayId ||
@@ -274,9 +280,7 @@ internal class ToolObservationSession(
             return unavailable("execution_sample_size_mismatch")
         if (currentSample.colors.size != reference.samples.size)
             return unavailable("execution_sample_count_mismatch")
-        val colors = reference.samples.mapIndexed { index, point ->
-            (point.physicalX to point.physicalY) to currentSample.colors[index]
-        }.toMap()
+        val colors = points.indices.associate { index -> points[index] to currentSample.colors[index] }
         val comparison = ObservationPixelComparator.compare(reference, currentSample.width, currentSample.height,
             pixelAt = { x, y -> colors.getValue(x to y) }, channelDelta = policy.preActionObservationPixelDelta)
 
@@ -356,7 +360,7 @@ internal class ToolObservationSession(
             // Video changes its samples whatever the Agent decided. Read the same samples again and
             // repeat the decision on those that held still; a page that really changed still differs
             // there, and a screen that is almost entirely moving keeps the rejection.
-            val motion = motionTolerantDecision(execution, reference, currentSample, policy, ::decide)
+            val motion = motionTolerantDecision(execution, reference, points, currentSample, policy, ::decide)
             targetMetrics = targetMetrics + motion.metrics
             if (motion.allowed) {
                 return PreActionObservationCheck(null, targetMetrics, SystemClock.elapsedRealtime())
@@ -460,24 +464,37 @@ internal class ToolObservationSession(
         val policy = ruleConfigManager.harnessPolicy().runtimeThresholds
         val reference = lease.reference ?: return
         val foreground = lease.foregroundComponent ?: return
-        if (policy.preActionSurfaceSamplingIntervalMs <= 0) return
+        val size = lease.physicalFrameSize ?: return
+        val interval = policy.preActionSurfaceSamplingIntervalMs
+        if (interval <= 0) return
+        val started = SystemClock.elapsedRealtime()
         surfaceSampling = samplingScope.launch {
-            val points = reference.samples.map { it.physicalX to it.physicalY }
-            val started = SystemClock.elapsedRealtime()
-            while (currentModelObservationLease === lease &&
-                SystemClock.elapsedRealtime() - started < policy.preActionStableHistoryWindowMs) {
-                kotlinx.coroutines.delay(policy.preActionSurfaceSamplingIntervalMs)
+            val points = lease.pointsFor(reference)
+            // Count sampling and foreground lookup against the interval. Skip missed ticks
+            // instead of queuing captures behind a slow backend or delaying the next action.
+            while (currentModelObservationLease === lease) {
+                val elapsed = SystemClock.elapsedRealtime() - started
+                val wait = interval - elapsed % interval
+                if (elapsed + wait > policy.preActionStableHistoryWindowMs) break
+                kotlinx.coroutines.delay(wait)
+                val requested = SystemClock.elapsedRealtime()
+                if (requested - started > policy.preActionStableHistoryWindowMs) break
                 val execution = executionContextStore.current() ?: break
                 if (execution.executionId != lease.executionId || execution.displayId != lease.displayId ||
-                    currentModelObservationLease !== lease) break
+                    execution.backendSessionId != lease.backendSessionId || currentModelObservationLease !== lease) break
                 val sample = try { deviceBackend.samplePixels(points) } catch (cancelled: CancellationException) { throw cancelled
                 } catch (_: Exception) { null } ?: continue
-                if (sample.displayId != lease.displayId || sample.backendSessionId != lease.backendSessionId ||
-                    sample.rotationDegrees != lease.rotationDegrees || sample.colors.size != points.size) continue
+                coroutineContext.ensureActive()
+                if (currentModelObservationLease !== lease || sample.displayId != lease.displayId ||
+                    sample.backendSessionId != lease.backendSessionId || sample.rotationDegrees != lease.rotationDegrees ||
+                    sample.width != size.first || sample.height != size.second) break
+                if (sample.capturedElapsedMs < requested || sample.colors.size != points.size) continue
                 val current = try { localActionVerifier.currentForegroundComponentForContext(execution) }
                     catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
                 // Another surface ends this history; its frames must never vouch for the decided one.
                 if (current != foreground) break
+                coroutineContext.ensureActive()
+                if (currentModelObservationLease !== lease || executionContextStore.current() != execution) break
                 rememberSurfaceFrame(ObservationPixelReference(reference.samples, sample.colors), current, sample.capturedElapsedMs)
             }
         }
@@ -491,13 +508,13 @@ internal class ToolObservationSession(
     private suspend fun motionTolerantDecision(
         execution: ExecutionContext,
         reference: ObservationPixelReference,
+        points: List<Pair<Int, Int>>,
         first: com.droidance.core.device.agent.device.FreshPixelSample,
         policy: com.droidance.core.agent.config.RuntimeThresholds,
         decide: (ObservationPixelReference, (Int, Int) -> Int) -> PreActionFreshness.Decision
     ): MotionDecision {
         if (policy.preActionMotionReadings <= 0) return MotionDecision(false, emptyMap())
         val started = SystemClock.elapsedRealtime()
-        val points = reference.samples.map { it.physicalX to it.physicalY }
         val readings = mutableListOf(first.colors)
         repeat(policy.preActionMotionReadings) {
             kotlinx.coroutines.delay(policy.preActionMotionIntervalMs)
@@ -513,7 +530,7 @@ internal class ToolObservationSession(
         val still = PreActionFreshness.stillReference(reference, readings, policy.preActionObservationPixelDelta)
         val stillFraction = still.samples.size.toDouble() / reference.samples.size.coerceAtLeast(1)
         val latest = readings.last()
-        val latestColors = reference.samples.mapIndexed { index, point -> (point.physicalX to point.physicalY) to latest[index] }.toMap()
+        val latestColors = points.indices.associate { index -> points[index] to latest[index] }
         val enoughStill = stillFraction >= policy.preActionMotionMinStillFraction
         val decision = if (enoughStill) decide(still) { px, py -> latestColors.getValue(px to py) } else null
         return MotionDecision(decision?.allowed == true, mapOf(

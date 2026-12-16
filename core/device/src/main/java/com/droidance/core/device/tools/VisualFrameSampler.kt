@@ -60,9 +60,11 @@ class VisualFrameSampler(
                 "deadline_exhausted" to if (elapsed >= timeoutMs) 1L else 0L))
         while (true) {
             coroutineContext.ensureActive()
-            val captureBudget = timeoutMs - (elapsedMillis() - started)
+            val captureStarted = elapsedMillis()
+            val captureBudget = timeoutMs - (captureStarted - started)
             val current = if (captureBudget > 0) kotlinx.coroutines.withTimeoutOrNull(captureBudget) { capture() } else null
             val capturedAt = elapsedMillis()
+            val priorId = previous?.id
             count++
             when {
                 current == null || current.pixels.isEmpty() -> unavailableReads++
@@ -140,7 +142,13 @@ class VisualFrameSampler(
                 return finish(false, elapsed, localized = true)
             val remaining = timeoutMs - elapsed
             if (remaining <= 0 || current == null) return finish(false, elapsed)
-            waitMillis(pollMs.coerceAtLeast(1).coerceAtMost(remaining))
+            // With a measured stability window, the capture itself consumes part of the
+            // polling interval. Keep a full gap for count-only policies and cached reads.
+            val spent = if (minStableMs > 0 && current.id != priorId) elapsedMillis() - captureStarted else 0L
+            val intervalLeft = (pollMs - spent).coerceAtLeast(1L)
+            val spanLeft = if (stableCount >= requiredSamples && current.id != priorId)
+                (minStableMs - (lastSimilarAt - runStartedAt)).coerceAtLeast(1L) else intervalLeft
+            waitMillis(minOf(intervalLeft, spanLeft, remaining))
         }
     }
 
