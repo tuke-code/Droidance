@@ -84,11 +84,10 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     private static final int INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH = 2;
     private static final int PREVIEW_MAX_WIDTH = 720;
     private static final int PREVIEW_JPEG_QUALITY = 72;
-    public static final int SIDECAR_PROTOCOL_VERSION = 75;
+    public static final int SIDECAR_PROTOCOL_VERSION = 76;
     private static final long MAIN_DIRECT_CAPTURE_TIMEOUT_MS = 1_500L;
     private static final long SHELL_EXEC_TIMEOUT_MS = 8_000L;
     private static final long LIFECYCLE_FRAME_TIMEOUT_MS = 1_500L;
-    private static final long LIFECYCLE_FRAME_POLL_MS = 50L;
 
     private Context context;
     private final SidecarPackageIdentity packageIdentity;
@@ -1286,12 +1285,15 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     }
 
     private boolean waitForFreshFrame(long previousFrameAtMs, long timeoutMs) {
-        long deadline = SystemClock.elapsedRealtime() + Math.max(timeoutMs, 1L);
-        while (SystemClock.elapsedRealtime() < deadline) {
-            if (latestFrameAtMs > previousFrameAtMs && isFrameReady()) return true;
-            SystemClock.sleep(LIFECYCLE_FRAME_POLL_MS);
-        }
-        return latestFrameAtMs > previousFrameAtMs && isFrameReady();
+        FrameLeaseStore<CapturedFrame> stream = frames;
+        return stream.awaitFrame(frame -> frame.atMs > previousFrameAtMs, timeoutMs) && stream == frames;
+    }
+
+    @Override
+    public boolean awaitPreviewAfter(int targetDisplayId, long producedAtMs, long timeoutMs) {
+        if (targetDisplayId <= 0 || targetDisplayId != displayId || timeoutMs <= 0) return false;
+        return waitForFreshFrame(producedAtMs, Math.min(timeoutMs, LIFECYCLE_FRAME_TIMEOUT_MS))
+                && targetDisplayId == displayId;
     }
 
     @Override

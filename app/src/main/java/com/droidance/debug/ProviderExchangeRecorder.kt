@@ -34,8 +34,30 @@ internal class ProviderExchangeRecorder(private val root: File) {
             // Keep only references to this request's data URLs, never the decoded screenshots.
             val imageRefs = mutableMapOf<String, JsonPrimitive>()
             fun retain(value: JsonElement): JsonElement = when (value) {
-                is JsonObject -> JsonObject(value.mapValues { retain(it.value) })
-                is JsonArray -> JsonArray(value.map { retain(it) })
+                // Most of a request (especially tool schemas) has no images. Copy only
+                // the path to replaced URLs, preserving order and the original wire body.
+                is JsonObject -> {
+                    var copy: MutableMap<String, JsonElement>? = null
+                    for ((key, child) in value) {
+                        val retained = retain(child)
+                        if (retained !== child) {
+                            val target = copy ?: value.toMutableMap().also { copy = it }
+                            target[key] = retained
+                        }
+                    }
+                    copy?.let(::JsonObject) ?: value
+                }
+                is JsonArray -> {
+                    var copy: MutableList<JsonElement>? = null
+                    value.forEachIndexed { index, child ->
+                        val retained = retain(child)
+                        if (retained !== child) {
+                            val target = copy ?: value.toMutableList().also { copy = it }
+                            target[index] = retained
+                        }
+                    }
+                    copy?.let(::JsonArray) ?: value
+                }
                 is JsonPrimitive -> {
                     val raw = value.contentOrNull.orEmpty()
                     if (value.isString && raw.startsWith("data:image/") && raw.contains(";base64,")) imageRefs.getOrPut(raw) {
@@ -45,8 +67,10 @@ internal class ProviderExchangeRecorder(private val root: File) {
                         val extension = when (mime) { "image/png" -> "png"; "image/jpeg" -> "jpg"; "image/webp" -> "webp"; else -> "bin" }
                         val path = "../images/$hash.$extension"
                         val file = File(directory, path)
-                        file.parentFile!!.mkdirs()
-                        if (!file.exists()) file.writeBytes(bytes)
+                        if (!file.exists()) {
+                            if (images.isEmpty()) file.parentFile!!.mkdirs()
+                            file.writeBytes(bytes)
+                        }
                         images += buildJsonObject {
                             put("content_ref", "sha256:$hash"); put("path", path)
                             put("mime_type", mime); put("size_bytes", bytes.size)
@@ -166,23 +190,31 @@ internal class ProviderExchangeRecorder(private val root: File) {
             lastPruneAtMs = now
             try {
                 val scopes = root.listFiles { file -> file.isDirectory && !Files.isSymbolicLink(file.toPath()) }
-                    ?.sortedBy { it.lastModified() } ?: return
-                val survivors = mutableListOf<File>()
+                    ?: return
+                // Stat each directory once. Avoid sorting unless the retained set is over budget.
+                val survivors = mutableListOf<RetainedScope>()
+                var total = 0L
                 for (scope in scopes) {
-                    if (scope.name != keep && now - scope.lastModified() > RETENTION_MS) scope.deleteRecursively()
-                    else survivors += scope
+                    val modified = scope.lastModified()
+                    if (scope.name != keep && now - modified > RETENTION_MS) {
+                        scope.deleteRecursively()
+                        continue
+                    }
+                    val size = directorySize(scope)
+                    total += size
+                    if (scope.name != keep) survivors += RetainedScope(scope, modified, size)
                 }
-                var total = survivors.sumOf { directorySize(it) }
-                for (scope in survivors) {
+                if (total <= MAX_TOTAL_BYTES) return
+                for (scope in survivors.sortedBy { it.modified }) {
+                    if (scope.directory.deleteRecursively()) total -= scope.size
                     if (total <= MAX_TOTAL_BYTES) break
-                    if (scope.name == keep) continue
-                    total -= directorySize(scope)
-                    scope.deleteRecursively()
                 }
             } catch (_: Exception) {
                 // Retention is best effort and must never fail a model call.
             }
         }
+
+        private data class RetainedScope(val directory: File, val modified: Long, val size: Long)
 
         private fun directorySize(directory: File): Long =
             directory.walkTopDown().filter { it.isFile }.sumOf { it.length() }

@@ -733,6 +733,12 @@ class VirtualSpaceManager @Inject constructor(
             },
             isBlack = { virtualSpaceRuntimePolicy.inspectEncodedFrame(it)?.isBlack != false },
             nowMs = ::monotonicNowMs,
+            awaitPreview = { producedAt, timeout ->
+                sidecarSession?.takeIf { it.displayId == displayId }?.let { session ->
+                    sidecarBridge.awaitPreviewAfter(
+                        SidecarSessionBinding(session.mode, displayId, session.backendSessionId), producedAt, timeout)
+                } == true
+            },
             sleep = Thread::sleep
         )
         if (waitResult.fresh) return true

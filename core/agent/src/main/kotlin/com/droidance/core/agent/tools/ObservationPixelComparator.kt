@@ -189,6 +189,20 @@ object ObservationPixelComparator {
         pixelAt: (Int, Int) -> Int,
         channelDelta: Int
     ): ObservationPixelComparison {
+        return compareSamples(reference, width, height, channelDelta) { _, sample ->
+            pixelAt(sample.physicalX, sample.physicalY)
+        }
+    }
+
+    /** The backend returns one color per requested point in exactly the same order. */
+    fun compareOrdered(reference: ObservationPixelReference, width: Int, height: Int,
+        colors: IntArray, channelDelta: Int): ObservationPixelComparison {
+        require(colors.size == reference.samples.size)
+        return compareSamples(reference, width, height, channelDelta) { index, _ -> colors[index] }
+    }
+
+    private inline fun compareSamples(reference: ObservationPixelReference, width: Int, height: Int,
+        channelDelta: Int, read: (Int, ObservationMappedSample) -> Int): ObservationPixelComparison {
         require(channelDelta in 0..255)
         require(width > 0 && height > 0)
         var sampled = 0
@@ -201,7 +215,7 @@ object ObservationPixelComparator {
                 sample.physicalY !in 0 until height
             ) return@forEachIndexed
             val before = reference.colors[index]
-            val after = pixelAt(sample.physicalX, sample.physicalY)
+            val after = read(index, sample)
             val delta = channelDelta(before, after)
             sampled++
             totalDelta += delta.toLong()

@@ -44,6 +44,7 @@ object VirtualSpaceFrameFreshness {
         capture: (remainingMs: Long) -> FrameSample?,
         isBlack: (ByteArray) -> Boolean,
         nowMs: () -> Long,
+        awaitPreview: (producedAtMs: Long, timeoutMs: Long) -> Boolean,
         sleep: (Long) -> Unit
     ): WaitResult {
         val startedMs = nowMs()
@@ -85,11 +86,20 @@ object VirtualSpaceFrameFreshness {
 
             val remainingAfterCaptureMs = boundedTimeoutMs - (nowMs() - startedMs).coerceAtLeast(0L)
             val sleepMs = minOf(pollMs.coerceAtLeast(1L), remainingAfterCaptureMs)
-            if (sleepMs > 0L) sleep(sleepMs)
+            if (sleepMs <= 0L) break
+            // A new publication can end a stale wait early. Keep the full interval
+            // between two good reads, even when the display continuously animates.
+            val beforeWait = nowMs()
+            val published = consecutiveFreshPolls == 0 && candidateFrame != null &&
+                awaitPreview(candidateFrame.producedAtMs, sleepMs)
+            if (!published) {
+                val remaining = sleepMs - (nowMs() - beforeWait).coerceAtLeast(0L)
+                if (remaining > 0) sleep(remaining)
+            }
         }
         return result(false)
     }
 
-    // 连续两次可读即可；不能要求 PNG 字节相同，否则含动画/时钟的正常页面永远无法就绪。
+    // 连续两次可读即可；不能要求 预览字节相同，否则含动画/时钟的正常页面永远无法就绪。
     private const val REQUIRED_FRESH_POLLS = 2
 }

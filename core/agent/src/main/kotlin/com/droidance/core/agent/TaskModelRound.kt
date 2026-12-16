@@ -18,7 +18,7 @@ import com.droidance.core.agent.workspace.WorkspaceBrowsingProgress
 import com.droidance.core.agent.harness.RepairPurpose
 import com.droidance.core.agent.context.ContextCheckpointDecision
 import com.droidance.core.agent.context.DurableContextMessageProjector
-import com.droidance.core.agent.context.DurableContextProjector
+import com.droidance.core.agent.context.DurableContextCheckpointCoordinator
 import com.droidance.core.agent.event.ToolExecutionStatus
 import com.droidance.core.agent.event.DetailAttachmentAddedEventPayload
 import com.droidance.core.agent.event.MemoryContextLoadedEventPayload
@@ -628,6 +628,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         ).toString() else ""
     // Source projections discard execution history and summaries. Budget their real
     // request below; ordinary decisions retain the durable checkpoint lifecycle.
+    var preparedHistory: DurableContextCheckpointCoordinator.History? = null
     val durableContextDecision = if (focusedReview || focusedRecovery) null else runCatching {
         checkpointContext(ContextRoundInput(
             workingMemory = modelRoundWorkingMemory,
@@ -638,7 +639,11 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 requestMemoryText + reviewSourceIndex + taskRequirements + titleContext,
             systemPrompt = systemPrompt,
             tools = toolsForRound
-        )) { capacity ->
+        ), onHistory = { events, history ->
+            // The request was built at turnEventsForContext. Never mix a newer steering
+            // message or attachment into just the projected part of that request.
+            if (events == turnEventsForContext) preparedHistory = history
+        }) { capacity ->
             contextCapacityText = capacity.render()
             debugLogManager.appendEvent(contextCapacityText)
         }
@@ -728,18 +733,9 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     } else {
         turnEventsForContext
     }
-    val parentCheckpoint = postCheckpointEvents.lastOrNull {
-        it.eventKind == AgentEventKind.CONTEXT_CHECKPOINT
-    }?.let { event ->
-        com.droidance.core.agent.context.ContextCheckpointRecord(
-            eventId = event.eventId,
-            payload = Json.decodeFromString(event.payloadJson)
-        )
-    }
-    val durableProjection = DurableContextProjector.project(
-        events = postCheckpointEvents,
-        parentCheckpoint = parentCheckpoint
-    )
+    // A committed checkpoint changes the projection boundary, including retained sources.
+    val durableProjection = (preparedHistory?.takeUnless { durableContextDecision is ContextCheckpointDecision.CheckpointReady }
+        ?: DurableContextCheckpointCoordinator.History(postCheckpointEvents)).projection
     val retainedImagesStartedNs = System.nanoTime()
     val historicalImages = if (durableProjection != null && streamRequestPlan.imageIncluded) {
         withContext(Dispatchers.IO) {

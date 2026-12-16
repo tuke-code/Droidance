@@ -27,7 +27,26 @@ public final class FrameLeaseStore<T extends AutoCloseable> implements AutoClose
         if (closed) { closeValue(value); return; }
         Entry<T> previous = latest;
         latest = new Entry<>(value);
+        notifyAll();
         retire(previous);
+    }
+
+    /** Wait for a publication without holding a lease or blocking the producer. */
+    public synchronized boolean awaitFrame(java.util.function.Predicate<T> ready, long timeoutMs) {
+        long budget = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        long start = System.nanoTime();
+        while (!closed) {
+            if (latest != null && ready.test(latest.value)) return true;
+            long remaining = budget - (System.nanoTime() - start);
+            if (remaining <= 0) break;
+            try {
+                java.util.concurrent.TimeUnit.NANOSECONDS.timedWait(this, remaining);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
     }
 
     public synchronized Lease<T> acquire() {
@@ -42,6 +61,7 @@ public final class FrameLeaseStore<T extends AutoCloseable> implements AutoClose
     @Override public synchronized void close() {
         if (closed) return;
         closed = true;
+        notifyAll();
         retire(latest);
         latest = null;
         drain();

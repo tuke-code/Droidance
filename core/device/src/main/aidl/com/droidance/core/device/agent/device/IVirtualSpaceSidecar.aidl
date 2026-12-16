@@ -74,4 +74,5 @@ interface IVirtualSpaceSidecar {
     IBinder getPlatformDriver();
     void setPlatformDriver(IBinder driver);
     boolean requestPlatformDriver();
+    boolean awaitPreviewAfter(int displayId, long producedAtMs, long timeoutMs);
 }

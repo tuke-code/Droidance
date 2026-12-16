@@ -3,7 +3,11 @@
 
 package com.droidance.core.agent.context
 
+import com.droidance.core.agent.event.AgentEventConflictException
+import com.droidance.core.agent.event.AgentEventEnvelope
+import com.droidance.core.agent.event.AgentEventKind
 import com.droidance.core.agent.event.AgentEventStore
+import kotlinx.serialization.json.Json
 import com.droidance.core.model.llm.models.ChatMessage
 import com.droidance.core.model.llm.models.ToolDefinition
 import javax.inject.Inject
@@ -40,7 +44,19 @@ class DurableContextCheckpointCoordinator @Inject constructor(
             policy.providerContextWindowTokens, policy.hardInputTokens, policy.triggerTokens)
     }
 
-    suspend fun evaluateAndCommit(
+    /** The parent and its source must come from one ordered read, even during concurrent appends. */
+    internal class History(events: List<AgentEventEnvelope>) {
+        val parent = events.lastOrNull { it.eventKind == AgentEventKind.CONTEXT_CHECKPOINT }?.let { event ->
+            try {
+                ContextCheckpointRecord(event.eventId, Json.decodeFromString(event.payloadJson))
+            } catch (error: IllegalArgumentException) {
+                throw AgentEventConflictException("${event.eventKind} ${event.eventId} has an invalid typed payload", error)
+            }
+        }
+        val projection = DurableContextProjector.project(events, parent)
+    }
+
+    internal suspend fun evaluateAndCommit(
         activeTurn: ContextCheckpointSession,
         taskAnchorPrompt: String,
         taskGoal: String,
@@ -56,14 +72,15 @@ class DurableContextCheckpointCoordinator @Inject constructor(
         onCapacity: (ContextCapacity) -> Unit,
         requiredImageCount: Int = 0,
         retainedRequestContext: List<ChatMessage> = emptyList(),
+        onHistory: (List<AgentEventEnvelope>, History) -> Unit,
         beforeCompact: (ContextCapacity) -> Boolean = { true },
         compact: suspend (DurableContextProjection, ContextPolicySnapshot) -> String
     ): ContextCheckpointDecision? {
-        val parent = eventStore.latestContextCheckpointForTurn(activeTurn.scope.turnId)
-        val projection = DurableContextProjector.project(
-            events = eventStore.eventsForTurn(activeTurn.scope.turnId),
-            parentCheckpoint = parent
-        ) ?: return null
+        val events = eventStore.eventsForTurn(activeTurn.scope.turnId)
+        val history = History(events)
+        onHistory(events, history)
+        val projection = history.projection ?: return null
+        val parent = history.parent
 
         val dynamicSuffix = ContextDynamicRequestSuffix(
             listOf(

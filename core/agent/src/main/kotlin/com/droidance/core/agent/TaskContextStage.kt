@@ -4,6 +4,8 @@
 package com.droidance.core.agent
 
 import com.droidance.core.agent.context.ContextCheckpointDecision
+import com.droidance.core.agent.context.DurableContextCheckpointCoordinator
+import com.droidance.core.agent.event.AgentEventEnvelope
 import com.droidance.core.agent.context.DurableContextMessageProjector
 import com.droidance.core.model.llm.models.ChatMessage
 import com.droidance.core.model.llm.models.Role
@@ -23,6 +25,7 @@ internal data class ContextRoundInput(
 /** Computes and commits the durable context checkpoint before model dispatch. */
 internal suspend fun TaskTurnSession.checkpointContext(
     input: ContextRoundInput,
+    onHistory: (List<AgentEventEnvelope>, DurableContextCheckpointCoordinator.History) -> Unit,
     onCapacity: (com.droidance.core.agent.context.ContextCapacity) -> Unit
 ): ContextCheckpointDecision? =
     durableContextCheckpointCoordinator.evaluateAndCommit(
@@ -43,6 +46,7 @@ internal suspend fun TaskTurnSession.checkpointContext(
             additionalRequestContext = input.additionalContext,
             compactionRecovery = compactionRecovery,
             onCapacity = onCapacity,
+            onHistory = onHistory,
             beforeCompact = { capacity ->
                 if (!memoryCheckpointOffered && capacity.estimatedInputTokens.toLong() +
                     compactionPolicy.deferralHeadroomTokens < capacity.usableInputTokens) {

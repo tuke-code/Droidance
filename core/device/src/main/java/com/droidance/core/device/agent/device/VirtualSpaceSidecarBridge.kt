@@ -1146,6 +1146,11 @@ class VirtualSpaceSidecarBridge @Inject constructor(
             ?.let { decodeTransferJpeg(it, displayId) }
     }
 
+    fun awaitPreviewAfter(binding: SidecarSessionBinding, producedAtMs: Long, timeoutMs: Long): Boolean =
+        callBoundValue(binding, timeoutMs, markSidecarSuspectOnFailure = false) { service ->
+            service.awaitPreviewAfter(binding.displayId, producedAtMs, timeoutMs)
+        }.getOrDefault(false)
+
     fun captureReadinessPreview(
         displayId: Int,
         timeoutMs: Long = frameInspector.sidecarCaptureTimeoutMs(),
@@ -1227,7 +1232,11 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         }.getOrElse { invalid(it.message ?: "display insets unavailable") }
 
     fun samplePixels(binding: SidecarSessionBinding, points: List<Pair<Int, Int>>): FreshPixelSample? {
-        val coordinates = points.flatMap { listOf(it.first, it.second) }.toIntArray()
+        val coordinates = IntArray(points.size * 2)
+        points.forEachIndexed { index, point ->
+            coordinates[index * 2] = point.first
+            coordinates[index * 2 + 1] = point.second
+        }
         val sample = callBoundValue(binding, markSidecarSuspectOnFailure = false) {
             it.captureFreshSample(binding.displayId, coordinates)
         }.getOrNull() ?: return null

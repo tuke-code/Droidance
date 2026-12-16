@@ -280,9 +280,8 @@ internal class ToolObservationSession(
             return unavailable("execution_sample_size_mismatch")
         if (currentSample.colors.size != reference.samples.size)
             return unavailable("execution_sample_count_mismatch")
-        val colors = points.indices.associate { index -> points[index] to currentSample.colors[index] }
-        val comparison = ObservationPixelComparator.compare(reference, currentSample.width, currentSample.height,
-            pixelAt = { x, y -> colors.getValue(x to y) }, channelDelta = policy.preActionObservationPixelDelta)
+        val comparison = ObservationPixelComparator.compareOrdered(reference, currentSample.width, currentSample.height,
+            currentSample.colors, policy.preActionObservationPixelDelta)
 
         if (!comparison.available) return unavailable("pixel_sampling_failed")
 
@@ -300,6 +299,7 @@ internal class ToolObservationSession(
             "pre_action_batch_scroll_captured_elapsed_ms" to scrollCheckpoint.capturedAtElapsedMs
         ) else emptyMap()
         if (measureOnly) return PreActionObservationCheck(null, metrics, finishedAtElapsedMs)
+        val colors = points.indices.associate { index -> points[index] to currentSample.colors[index] }
         if (targetRegion != null) {
             val component = lease.foregroundComponent ?: return unavailable("decision_foreground_missing")
             val current = localActionVerifier.currentForegroundComponentForContext(execution)
@@ -766,13 +766,8 @@ internal class ToolObservationSession(
                         sample.backendSessionId != snapshot.backendSessionId || sample.capturedElapsedMs < started ||
                         sample.width != snapshot.width || sample.height != snapshot.height ||
                         sample.colors.size != reference.samples.size) null
-                    else {
-                        val colors = reference.samples.mapIndexed { index, point ->
-                            (point.physicalX to point.physicalY) to sample.colors[index]
-                        }.toMap()
-                        ObservationPixelComparator.compare(reference, sample.width, sample.height,
-                            pixelAt = { x, y -> colors.getValue(x to y) }, channelDelta = policy.pixelDelta)
-                    }
+                    else ObservationPixelComparator.compareOrdered(reference, sample.width, sample.height,
+                        sample.colors, policy.pixelDelta)
                 }
             }) {
             localActionVerifier.captureDisplaySnapshot(preferLastFrame = false, forceFresh = true).also { onCapture() }
