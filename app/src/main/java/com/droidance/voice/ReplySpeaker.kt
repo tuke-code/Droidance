@@ -30,7 +30,17 @@ class ReplySpeaker(private val context: Context) : AutoCloseable {
         if (output != null) {
             playback = CoroutineScope(Dispatchers.Main).launch {
                 try {
-                    CloudSpeech.speak(output, text)
+                    if (output.tts == TtsProvider.COMPATIBLE) {
+                        CloudSpeech.speak(output, text)
+                    } else withContext(Dispatchers.IO) {
+                        val audio = LiveAudio()
+                        launch { audio.play(android.media.AudioAttributes.USAGE_MEDIA) }
+                        try {
+                            StreamSpeaker(context, output, audio).speak(kotlinx.coroutines.flow.flowOf(text))
+                        } finally {
+                            audio.finish()
+                        }
+                    }
                 } catch (failure: CancellationException) {
                     throw failure
                 } catch (_: Exception) {

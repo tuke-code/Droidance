@@ -24,6 +24,7 @@ import com.droidance.voice.AsrProvider
 import com.droidance.voice.ComboSettings
 import com.droidance.voice.LiveEndpoint
 import com.droidance.voice.SpeechEndpoint
+import com.droidance.voice.TtsProvider
 import com.droidance.voice.VoiceSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -70,8 +71,8 @@ internal fun VoiceSettingsDialog(initialTab: Int = 0, close: () -> Unit) {
                 else key(tab) {
                     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         when (tab) {
-                            0 -> SpeechEditor(settings.input, false) { settings = settings.copy(input = it) }
-                            1 -> SpeechEditor(settings.output, true) { settings = settings.copy(output = it) }
+                            0 -> SpeechEditor(settings, false) { settings = it }
+                            1 -> SpeechEditor(settings, true) { settings = it }
                             3 -> ComboEditor(settings.combo) { settings = settings.copy(combo = it) }
                             else -> LiveEditor(settings.live) { settings = settings.copy(live = it) }
                         }
@@ -105,25 +106,47 @@ internal fun VoiceSettingsDialog(initialTab: Int = 0, close: () -> Unit) {
 }
 
 @Composable
-private fun SpeechEditor(value: SpeechEndpoint?, read: Boolean, change: (SpeechEndpoint?) -> Unit) {
+private fun SpeechEditor(settings: VoiceSettings, read: Boolean, update: (VoiceSettings) -> Unit) {
     val system = stringResource(R.string.speech_models_system)
     val custom = stringResource(R.string.speech_models_custom)
-    ProviderMenu(if (value == null) system else custom, listOf(system, custom)) {
-        change(when {
-            it == 0 -> null
-            value != null -> value
-            read -> SpeechEndpoint("https://api.openai.com/v1/audio/speech", "", "gpt-4o-mini-tts", "alloy")
-            else -> SpeechEndpoint("https://api.openai.com/v1/audio/transcriptions", "", "gpt-4o-mini-transcribe")
-        })
+    val value = if (read) settings.output else settings.input
+    if (read) {
+        val labels = listOf(system) + TtsProvider.entries.map {
+            when (it) {
+                TtsProvider.COMPATIBLE -> custom
+                TtsProvider.QWEN -> stringResource(R.string.tts_qwen)
+                TtsProvider.DOUBAO -> stringResource(R.string.tts_doubao)
+            }
+        }
+        ProviderMenu(labels[(value?.tts?.ordinal ?: -1) + 1], labels) {
+            update(settings.selectOutput(TtsProvider.entries.getOrNull(it - 1)))
+        }
+    } else {
+        ProviderMenu(if (value == null) system else custom, listOf(system, custom)) {
+            val input = if (it == 0) null else value ?: SpeechEndpoint(
+                "https://api.openai.com/v1/audio/transcriptions", "", "gpt-4o-mini-transcribe")
+            update(settings.copy(input = input))
+        }
     }
     if (value == null) return
-    Hint(if (read) R.string.speech_models_output_hint else R.string.speech_models_input_hint)
-    Field(value.url, stringResource(R.string.speech_models_url, "HTTPS")) {
-        change(value.copy(url = it, key = ""))
+    fun change(next: SpeechEndpoint) {
+        update(if (read) settings.copy(output = next) else settings.copy(input = next))
     }
-    Field(value.model, stringResource(R.string.speech_models_id)) { change(value.copy(model = it)) }
-    if (read) Field(value.voice, stringResource(R.string.speech_models_voice)) { change(value.copy(voice = it)) }
-    Field(value.key, stringResource(R.string.speech_models_key), secret = true) { change(value.copy(key = it)) }
+    key(value.tts) {
+        Hint(if (read) R.string.speech_models_output_hint else R.string.speech_models_input_hint)
+        when (value.tts) {
+            TtsProvider.QWEN -> Hint(R.string.tts_qwen_hint)
+            TtsProvider.DOUBAO -> Hint(R.string.tts_doubao_hint)
+            TtsProvider.COMPATIBLE -> if (read) Hint(R.string.tts_compatible_hint)
+        }
+        Field(value.url, stringResource(R.string.speech_models_url, value.tts.scheme.uppercase())) {
+            change(value.copy(url = it, key = ""))
+        }
+        val modelLabel = if (value.tts == TtsProvider.DOUBAO) R.string.asr_resource else R.string.speech_models_id
+        Field(value.model, stringResource(modelLabel)) { change(value.copy(model = it)) }
+        if (read) Field(value.voice, stringResource(R.string.speech_models_voice)) { change(value.copy(voice = it)) }
+        Field(value.key, stringResource(R.string.speech_models_key), secret = true) { change(value.copy(key = it)) }
+    }
 }
 
 @Composable

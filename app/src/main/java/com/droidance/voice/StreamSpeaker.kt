@@ -8,6 +8,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
@@ -22,20 +23,16 @@ internal class StreamSpeaker(
     private val endpoint: SpeechEndpoint?,
     private val audio: LiveAudio
 ) {
-    suspend fun speak(text: String) {
-        if (text.isBlank()) return
-        if (endpoint == null) return systemSpeech(text)
-        var start = 0
-        while (start < text.length) {
-            currentCoroutineContext().ensureActive()
-            var end = minOf(start + 1024, text.length)
-            if (end < text.length && text[end - 1].isHighSurrogate()) end--
-            stream(request(endpoint, text.substring(start, end)))
-            start = end
+    suspend fun speak(text: Flow<String>) {
+        val sink = audio.sink()
+        when (endpoint?.tts) {
+            null -> systemSpeech(phrases(text))
+            TtsProvider.COMPATIBLE -> phrases(text).collect { stream(request(endpoint, it), sink) }
+            TtsProvider.QWEN, TtsProvider.DOUBAO -> SynthesisSocket.stream(endpoint, text, sink)
         }
     }
 
-    private suspend fun stream(request: Request) = coroutineScope {
+    private suspend fun stream(request: Request, sink: suspend (String) -> Unit) = coroutineScope {
         val call = http.newCall(request)
         try {
             async(Dispatchers.IO) {
@@ -43,7 +40,7 @@ internal class StreamSpeaker(
                     check(response.isSuccessful)
                     val body = checkNotNull(response.body)
                     check(body.contentType()?.type != "text" && body.contentType()?.subtype != "json")
-                    packets(body.source()) { audio.enqueuePcm(it) }
+                    packets(body.source(), sink)
                 }
             }.await()
         } finally {
@@ -51,24 +48,26 @@ internal class StreamSpeaker(
         }
     }
 
-    private suspend fun systemSpeech(text: String) = withContext(Dispatchers.Main.immediate) {
+    private suspend fun systemSpeech(phrases: Flow<String>) = withContext(Dispatchers.Main.immediate) {
         val init = CompletableDeferred<Int>()
         val tts = TextToSpeech(context.applicationContext) { init.complete(it) }
         try {
             check(withTimeoutOrNull(10_000) { init.await() } == TextToSpeech.SUCCESS)
             check(tts.setLanguage(context.resources.configuration.locales[0]) >= 0)
-            val done = CompletableDeferred<Boolean>()
-            val id = java.util.UUID.randomUUID().toString()
-            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) { if (utteranceId == id) done.complete(true) }
-                @Deprecated("Android calls this callback for older engines")
-                override fun onError(utteranceId: String?) { done.complete(false) }
-                override fun onStop(utteranceId: String?, interrupted: Boolean) { done.complete(false) }
-            })
-            currentCoroutineContext().ensureActive()
-            check(tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
-            check(withTimeoutOrNull(120_000) { done.await() } == true)
+            phrases.collect { text ->
+                val done = CompletableDeferred<Boolean>()
+                val id = java.util.UUID.randomUUID().toString()
+                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) { if (utteranceId == id) done.complete(true) }
+                    @Deprecated("Android calls this callback for older engines")
+                    override fun onError(utteranceId: String?) { done.complete(false) }
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) { done.complete(false) }
+                })
+                currentCoroutineContext().ensureActive()
+                check(tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
+                check(withTimeoutOrNull(120_000) { done.await() } == true)
+            }
         } finally {
             runCatching { tts.stop() }
             tts.shutdown()
@@ -79,6 +78,25 @@ internal class StreamSpeaker(
         private val http by lazy {
             OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
                 .retryOnConnectionFailure(false).readTimeout(30, TimeUnit.SECONDS).build()
+        }
+
+        // One-shot engines accept complete phrases. Bound the wait on unpunctuated text.
+        internal fun phrases(text: Flow<String>) = flow {
+            val pending = StringBuilder()
+            suspend fun flush() {
+                if (pending.isNotBlank()) emit(pending.toString().trim())
+                pending.clear()
+            }
+            text.collect { delta ->
+                for (ch in delta) {
+                    pending.append(ch)
+                    if (ch in "。！？!?；;\n" ||
+                        (pending.length >= 12 && ch in "，,、") ||
+                        (pending.length >= 48 && ch.isWhitespace()) ||
+                        (pending.length >= 96 && !ch.isHighSurrogate())) flush()
+                }
+            }
+            flush()
         }
 
         internal fun request(endpoint: SpeechEndpoint, text: String): Request {

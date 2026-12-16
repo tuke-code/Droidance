@@ -17,9 +17,16 @@ internal class LiveAudio {
     private val playbackLock = Any()
     private var player: AudioTrack? = null
 
-    suspend fun enqueuePcm(base64: String) {
-        packets.send(generation.get() to base64)
+    // Bind packets to the turn that started synthesis, including late network callbacks.
+    fun sink(): suspend (String) -> Unit {
+        val epoch = generation.get()
+        return { data ->
+            currentCoroutineContext().ensureActive()
+            if (generation.get() == epoch) packets.send(epoch to data)
+        }
     }
+
+    fun finish() { packets.close() }
 
     fun enqueue(base64: String) {
         check(packets.trySend(generation.get() to base64).isSuccess)
@@ -30,9 +37,9 @@ internal class LiveAudio {
         player?.apply { pause(); flush(); play() }
     }
 
-    suspend fun play() {
+    suspend fun play(usage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION) {
         val track = AudioTrack.Builder()
-            .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(usage)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             .setAudioFormat(AudioFormat.Builder().setSampleRate(24000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
@@ -41,6 +48,7 @@ internal class LiveAudio {
         try {
             track.play()
             synchronized(playbackLock) { player = track }
+            var written = 0L
             for ((epoch, data) in packets) {
                 if (generation.get() != epoch) continue
                 val bytes = Base64.decode(data, Base64.DEFAULT)
@@ -52,8 +60,13 @@ internal class LiveAudio {
                         if (generation.get() != epoch) 0 else track.write(bytes, offset, bytes.size - offset, AudioTrack.WRITE_NON_BLOCKING)
                     }
                     check(wrote >= 0)
+                    written += wrote
                     if (wrote == 0) delay(8) else offset += wrote
                 }
+            }
+            // Only standalone playback closes the queue. Drain its last hardware buffer.
+            withTimeoutOrNull(3000) {
+                while (track.playbackHeadPosition.toLong() < written / 2) delay(10)
             }
         } finally {
             synchronized(playbackLock) { player = null; track.release() }

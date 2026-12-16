@@ -57,7 +57,7 @@ internal class ComboModel(private val endpoint: SpeechEndpoint, private val inst
             .post(body.toString().toRequestBody("application/json".toMediaType())).build()
     }
 
-    suspend fun decide(utterance: String, frame: ByteArray, history: List<Pair<String, String>>): ComboDecision =
+    suspend fun decide(utterance: String, frame: ByteArray, history: List<Pair<String, String>>, onText: (String) -> Unit): ComboDecision =
         withContext(Dispatchers.IO) {
             val call = http.newCall(request(utterance, frame, history))
             suspendCancellableCoroutine { result ->
@@ -72,7 +72,7 @@ internal class ComboModel(private val endpoint: SpeechEndpoint, private val inst
                         val decision = try {
                             response.use {
                                 check(it.isSuccessful)
-                                read(checkNotNull(it.body).source())
+                                read(checkNotNull(it.body).source(), onText)
                             }
                         } catch (_: Exception) {
                             result.resumeWith(Result.failure(IOException("Invalid decision stream (${response.code})")))
@@ -92,7 +92,7 @@ internal class ComboModel(private val endpoint: SpeechEndpoint, private val inst
 
     /** Tool argument deltas can split at any character and interleave across indices.
      * A terminal finish reason commits the entire batch, never an individual prefix. */
-    internal fun read(source: BufferedSource): ComboDecision {
+    internal fun read(source: BufferedSource, onText: (String) -> Unit = {}): ComboDecision {
         val fragments = mutableMapOf<Int, Fragment>()
         val text = StringBuilder()
         var remaining = 1_048_576
@@ -111,7 +111,14 @@ internal class ComboModel(private val endpoint: SpeechEndpoint, private val inst
             val choice = choices.getJSONObject(0)
             check(choice.optInt("index", 0) == 0)
             val delta = choice.getJSONObject("delta")
-            if (!delta.isNull("content")) text.append(delta.get("content") as String)
+            if (!delta.isNull("content")) {
+                val part = delta.get("content") as String
+                check(text.length + part.length <= 16384)
+                text.append(part)
+                if (part.isNotEmpty() && fragments.isEmpty() && delta.optJSONArray("tool_calls").let { it == null || it.length() == 0 }) {
+                    onText(part)
+                }
+            }
             if (!delta.isNull("tool_calls")) {
                 val calls = delta.getJSONArray("tool_calls")
                 for (i in 0 until calls.length()) {

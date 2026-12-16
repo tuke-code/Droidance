@@ -18,7 +18,26 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
-data class SpeechEndpoint(val url: String, val key: String, val model: String, val voice: String = "") {
+enum class TtsProvider(val scheme: String) {
+    COMPATIBLE("https"), QWEN("wss"), DOUBAO("wss");
+
+    fun preset(): SpeechEndpoint = when (this) {
+        COMPATIBLE -> SpeechEndpoint("https://api.openai.com/v1/audio/speech", "", "gpt-4o-mini-tts", "alloy", this)
+        QWEN -> SpeechEndpoint("wss://dashscope.aliyuncs.com/api-ws/v1/realtime",
+            "", "qwen3-tts-flash-realtime", "Cherry", this)
+        DOUBAO -> SpeechEndpoint("wss://openspeech.bytedance.com/api/v3/tts/bidirection",
+            "", "seed-tts-2.0", "zh_female_vv_uranus_bigtts", this)
+    }
+}
+
+@Serializable
+data class SpeechEndpoint(
+    val url: String,
+    val key: String,
+    val model: String,
+    val voice: String = "",
+    val tts: TtsProvider = TtsProvider.COMPATIBLE
+) {
     override fun toString() = "SpeechEndpoint(redacted)"
 }
 
@@ -66,13 +85,27 @@ data class ComboSettings(
         (provider != AsrProvider.DOUBAO || asr.model.all { it.code in 33..126 })
 }
 
+private fun SpeechEndpoint.validOutput() =
+    validEndpoint(url, tts.scheme, key, model) && voice.isNotBlank() &&
+        (tts != TtsProvider.DOUBAO || model.all { it.code in 33..126 })
+
 @Serializable
 data class VoiceSettings(
     val input: SpeechEndpoint? = null,
     val output: SpeechEndpoint? = null,
     val live: LiveEndpoint? = null,
-    val combo: ComboSettings? = null
+    val combo: ComboSettings? = null,
+    private val savedOutputs: Map<TtsProvider, SpeechEndpoint> = emptyMap()
 ) {
+    internal fun selectOutput(next: TtsProvider?): VoiceSettings {
+        if (output?.tts == next) return this
+        val others = if (next == null) savedOutputs else savedOutputs - next
+        return copy(
+            output = next?.let { savedOutputs[it] ?: it.preset() },
+            savedOutputs = if (output != null && output.validOutput()) others + (output.tts to output) else others
+        )
+    }
+
     // Bind the permission dialog to the exact destinations, without including credentials.
     internal fun route(combined: Boolean): String {
         if (!combined) return Json.encodeToString(checkNotNull(live).copy(key = ""))
@@ -81,8 +114,8 @@ data class VoiceSettings(
     }
 
     internal fun valid() =
-        combo?.valid() != false && listOfNotNull(input, output).all { validEndpoint(it.url, "https", it.key, it.model) } &&
-            (output == null || output.voice.isNotBlank()) &&
+        combo?.valid() != false && output?.validOutput() != false &&
+            (input == null || validEndpoint(input.url, "https", input.key, input.model)) &&
             (live == null || validEndpoint(live.url, "wss", live.key, live.model) &&
                 live.voice.isNotBlank())
 

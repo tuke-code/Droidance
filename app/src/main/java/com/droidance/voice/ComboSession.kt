@@ -7,6 +7,7 @@ import android.os.SystemClock
 import com.droidance.runtime.RuntimeProcessClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
 
 internal class ComboSession(
     context: Context,
@@ -25,8 +26,11 @@ internal class ComboSession(
     suspend fun run(instructions: String, ready: suspend () -> Unit) = coroutineScope {
         val model = ComboModel(settings.chat, instructions)
         val turns = ComboTurns(execution, model::decide) { reply ->
-            caption(reply)
-            speaker.speak(reply)
+            val preview = StringBuilder()
+            speaker.speak(reply.onEach {
+                preview.append(it)
+                caption(preview.takeLast(90).toString())
+            })
         }
         val input = StreamSpeech(settings.provider, settings.asr,
             onPartial = { text ->
@@ -60,15 +64,20 @@ internal class ComboSession(
  * decision request at a time, and its result is bound to both transcript and frame. */
 internal class ComboTurns(
     private val execution: LiveExecution,
-    private val decide: suspend (String, ByteArray, List<Pair<String, String>>) -> ComboDecision,
-    private val speak: suspend (String) -> Unit
+    private val decide: suspend (String, ByteArray, List<Pair<String, String>>, (String) -> Unit) -> ComboDecision,
+    private val speak: suspend (Flow<String>) -> Unit
 ) {
     private sealed interface Input {
         data object Cut : Input
         data class Prefix(val text: String) : Input
         data class Final(val text: String, val epoch: Long) : Input
     }
-    private data class Plan(val text: String, val frame: ByteArray, val decision: ComboDecision)
+    // No consumer is attached to speculative text until the transcript and frame match.
+    private class Plan {
+        val frame = CompletableDeferred<ByteArray?>()
+        val parts = Channel<String>(16384)
+        lateinit var result: Deferred<ComboDecision?>
+    }
     private val inbox = Channel<Input>(64)
     private val history = mutableListOf<Pair<String, String>>()
     @Volatile private var finishedAt = 0L
@@ -94,7 +103,7 @@ internal class ComboTurns(
 
     suspend fun process(): Unit = coroutineScope {
         var task: Job? = null
-        var draft: Deferred<Plan?>? = null
+        var draft: Plan? = null
         val earlyCalls = java.util.concurrent.atomic.AtomicInteger()
         var draftText = ""
         var started = false
@@ -110,30 +119,26 @@ internal class ComboTurns(
         for (input in inbox) {
             when (input) {
                 Input.Cut -> {
-                    draft?.cancel()
+                    draft?.result?.cancel()
                     draft = null
                     begin()
                 }
                 is Input.Prefix -> {
                     begin()
-                    draft?.cancel()
+                    draft?.result?.cancel()
                     draft = null
                     if (input.text.length < 3 || earlyCalls.get() >= 2) continue
                     draftText = input.text
                     val context = history.toList()
-                    draft = async {
+                    draft = startPlan(input.text, context, early = true) {
                         delay(180)
                         earlyCalls.incrementAndGet()
-                        val frame = frames.latest()
-                        try {
-                            Plan(input.text, frame, request(input.text, frame, context, true))
-                        } catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { null }
+                        frames.latest()
                     }
                 }
                 is Input.Final -> {
                     begin()
-                    if (draftText != input.text) draft?.cancel()
+                    if (draftText != input.text) draft?.result?.cancel()
                     val pending = draft.takeIf { draftText == input.text }
                     draft = null
                     started = false
@@ -146,7 +151,7 @@ internal class ComboTurns(
                                 } != true || !execution.valid(token)) return@launch
                             runTurn(input.text, token, pending)
                         } finally {
-                            pending?.cancel()
+                            pending?.result?.cancel()
                             finishedAt = SystemClock.elapsedRealtime()
                         }
                     }
@@ -155,28 +160,74 @@ internal class ComboTurns(
         }
     }
 
-    private suspend fun request(text: String, frame: ByteArray, context: List<Pair<String, String>>, early: Boolean): ComboDecision {
-        stats.images.incrementAndGet()
-        if (early) stats.speculative.incrementAndGet()
-        return decide(text, frame, context)
+    private fun CoroutineScope.startPlan(
+        text: String, context: List<Pair<String, String>>, early: Boolean, capture: suspend () -> ByteArray
+    ): Plan {
+        val plan = Plan()
+        plan.result = async {
+            try {
+                val frame = capture()
+                plan.frame.complete(frame)
+                stats.images.incrementAndGet()
+                if (early) stats.speculative.incrementAndGet()
+                decide(text, frame, context) { check(plan.parts.trySend(it).isSuccess) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!early) throw e
+                null
+            } finally {
+                plan.parts.close()
+                plan.frame.complete(null)
+            }
+        }
+        return plan
     }
 
-    private suspend fun runTurn(text: String, token: Long, pending: Deferred<Plan?>?) {
-        val plan = pending?.await()
+    private suspend fun respond(plan: Plan, text: String, token: Long): ComboDecision? = coroutineScope {
+        val first = plan.parts.receiveCatching().getOrNull() ?: return@coroutineScope plan.result.await()
+        val committed = CompletableDeferred<Unit>()
+        val playback = launch {
+            if (!execution.valid(token)) return@launch
+            speak(flow {
+                emit(first)
+                for (part in plan.parts) emit(part)
+                committed.await()
+            }.onEach { if (!execution.valid(token)) throw CancellationException() })
+        }
+        val decision = plan.result.await()
+        if (decision == null || decision.calls.isNotEmpty()) {
+            playback.cancelAndJoin()
+            execution.audio.interrupt()
+            // Never replay a partially spoken answer on a failed speculative connection.
+            checkNotNull(decision)
+        } else {
+            // Keep completed replies in context even when the next turn cuts off playback.
+            remember(text, decision.reply)
+            committed.complete(Unit)
+        }
+        decision
+    }
+
+    private suspend fun runTurn(text: String, token: Long, pending: Plan?) {
         val seen = mutableSetOf<String>()
         repeat(24) { step ->
             if (!execution.valid(token)) return
+            val early = pending.takeIf { step == 0 }
+            val expected = early?.frame?.await()
             val frame = frames.latest()
-            val decision = if (step == 0 && plan != null && plan.text == text && frame.contentEquals(plan.frame)) {
-                stats.reused.incrementAndGet()
-                plan.decision
-            } else request(text, frame, history.toList(), false)
             if (!execution.valid(token)) return
-            if (decision.calls.isEmpty()) {
-                remember(text, decision.reply)
-                speak(decision.reply)
-                return
+            val reused = if (early != null && frame.contentEquals(expected)) {
+                respond(early, text, token)?.also { stats.reused.incrementAndGet() }
+            } else {
+                early?.result?.cancel()
+                null
             }
+            val decision = reused ?: coroutineScope {
+                checkNotNull(respond(startPlan(text, history.toList(), early = false) { frame }, text, token))
+            }
+            if (!execution.valid(token)) return
+            if (decision.calls.isEmpty()) return
             check(decision.calls.all { seen.add(it.id) })
             val receipts = execution.execute(decision.calls, frame, token)
             if (!execution.valid(token)) return
