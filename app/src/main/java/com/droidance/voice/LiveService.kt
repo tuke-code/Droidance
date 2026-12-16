@@ -178,6 +178,7 @@ class LiveService : Service() {
             "back" -> getString(R.string.live_back)
             else -> getString(R.string.live_text, args.getString("text"))
         }
+        val review = getString(R.string.live_review, description, args.getString("reason"))
         val preview = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inMutable = true })
         try {
             if (args.has("x")) {
@@ -194,8 +195,8 @@ class LiveService : Service() {
             prompt.addView(ImageView(this@LiveService).apply { setImageBitmap(preview) },
                 dp(240), minOf(dp(250), resources.displayMetrics.heightPixels / 4))
             prompt.addView(ScrollView(this@LiveService).apply {
-                addView(TextView(this@LiveService).apply { text = description; setTextColor(Color.WHITE); gravity = Gravity.CENTER })
-            }, dp(220), dp(45))
+                addView(TextView(this@LiveService).apply { text = review; setTextColor(Color.WHITE); gravity = Gravity.CENTER })
+            }, dp(220), dp(72))
             val buttons = LinearLayout(this@LiveService)
             buttons.addView(button(R.string.live_reject) { answer.complete(false) })
             buttons.addView(button(R.string.live_accept) { answer.complete(true) })

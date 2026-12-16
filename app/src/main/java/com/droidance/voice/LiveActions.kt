@@ -17,21 +17,31 @@ internal object LiveActions {
             keys.forEach { key ->
                 props.put(key, JSONObject().put("type", if (key == "text") "string" else "integer"))
             }
+            props.put("risk", JSONObject().put("type", "string")
+                .put("enum", JSONArray(listOf("routine", "high", "uncertain"))))
+            props.put("reason", JSONObject().put("type", "string"))
             val schema = JSONObject().put("type", "object").put("properties", props)
-            if (keys.isNotEmpty()) schema.put("required", JSONArray(keys))
+            schema.put("required", JSONArray(keys + "risk"))
             put(JSONObject().put("name", name).put("description", "Android $name").put("parameters", schema))
         }
     }
 
     fun validate(call: LiveEvent.Call): Boolean {
         val keys = fields[call.name] ?: return false
-        if (call.id.isBlank() || call.arguments.length() != keys.size) return false
+        val args = call.arguments
+        if (call.id.isBlank() || args.opt("risk") !in setOf("routine", "high", "uncertain")) return false
+        if (args.length() != keys.size + (if (args.has("reason")) 2 else 1)) return false
+        val reason = args.opt("reason")
+        if (args.has("reason") && (reason !is String || reason.length > 160 || reason.any(Char::isISOControl))) return false
+        if (requiresConfirmation(call) && (reason !is String || reason.isBlank())) return false
         return keys.all { key ->
             val value = call.arguments.opt(key)
             if (key == "text") value is String && value.isNotBlank() && value.length <= 256 && value.none(Char::isISOControl)
             else value is Int && value in 0..1000
         }
     }
+
+    fun requiresConfirmation(call: LiveEvent.Call) = call.arguments.opt("risk") != "routine"
 
     fun payload(id: String, call: LiveEvent.Call): Bundle {
         require(validate(call))

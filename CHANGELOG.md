@@ -10,7 +10,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Added
 
-- Set dictation and read-aloud services independently of your chat model. Start a Live audio and screen session with Qwen, OpenAI, Gemini or Doubao and review each proposed action before it runs.
+- Set dictation and read-aloud services independently of your chat model. Start a Live audio and screen session with Qwen, OpenAI, Gemini or Doubao with automatic routine steps and individual approval for actions the model flags as high-risk or uncertain.
 - Choose main-screen control for a single task with explicit confirmation. Use the floating controls to pause, redirect or stop. Virtual space remains the default.
 - Dictate a message or a correction using the system speech service and optionally listen to replies.
 
