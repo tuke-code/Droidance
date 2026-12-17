@@ -26,7 +26,8 @@ data class ToolSchemaContextPolicy(
      * required fields stay binding, and workspace help returns the full documentation, so
      * rarely used tools stay available without resending their prose each round.
      */
-    val helpOnlyParameterTools: Set<String> = emptySet()
+    val helpOnlyParameterTools: Set<String> = emptySet(),
+    val sharedParameterDescriptions: Set<String> = emptySet()
 ) {
     init {
         require(turnMetadataTools == null || turnMetadataTools.none(String::isBlank))
@@ -40,22 +41,25 @@ data class ToolSchemaContextPolicy(
 }
 
 object ToolSchemaContext {
-    /** Applied to a tool's own parameters, before shared protocol parameters are added. */
-    fun omitParameterDocumentation(tools: List<ToolDefinition>, policy: ToolSchemaContextPolicy): List<ToolDefinition> {
-        fun undocumented(parameter: ToolParameter): ToolParameter = parameter.copy(
+    private fun undocumented(parameter: ToolParameter): ToolParameter = parameter.copy(
             description = "",
             items = parameter.items?.let(::undocumented),
             properties = parameter.properties?.mapValues { undocumented(it.value) },
             additionalPropertySchema = parameter.additionalPropertySchema?.let(::undocumented)
         )
+
+    /** Applied to a tool's own parameters, before shared protocol parameters are added. */
+    fun omitParameterDocumentation(tools: List<ToolDefinition>, policy: ToolSchemaContextPolicy): List<ToolDefinition> {
         return tools.map { tool ->
             if (tool.name in policy.helpOnlyParameterTools) tool.copy(parameters = tool.parameters.mapValues { undocumented(it.value) })
             else tool
         }
     }
 
-    fun compact(tools: List<ToolDefinition>, policy: ToolSchemaContextPolicy): List<ToolDefinition> =
-        tools.map { tool ->
+    fun compact(tools: List<ToolDefinition>, policy: ToolSchemaContextPolicy): List<ToolDefinition> {
+        // Keep one full description per identical parameter within this request.
+        val documented = mutableSetOf<Pair<String, ToolParameter>>()
+        return tools.map { tool ->
             val descriptions = policy.parameterDescriptions[tool.name].orEmpty()
             val visited = mutableSetOf<String>()
             fun compactParameter(path: String, parameter: ToolParameter): ToolParameter {
@@ -75,6 +79,11 @@ object ToolSchemaContext {
                 compactParameter(name, parameter)
             }
             require(descriptions.keys.all { it in visited }) { "Unknown parameter documentation path for ${tool.name}" }
-            tool.copy(description = policy.toolDescriptions[tool.name] ?: tool.description, parameters = parameters)
+            tool.copy(description = policy.toolDescriptions[tool.name] ?: tool.description, parameters =
+                parameters.mapValues { (name, param) ->
+                    if (name in policy.sharedParameterDescriptions && !documented.add(name to param))
+                        undocumented(param) else param
+                })
         }
+    }
 }

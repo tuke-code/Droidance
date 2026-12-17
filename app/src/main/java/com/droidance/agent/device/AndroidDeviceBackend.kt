@@ -61,11 +61,7 @@ class AndroidDeviceBackend @Inject constructor(
 
 
     override suspend fun tap(x: Int, y: Int, precision: TapPrecision): DeviceInputResult =
-        when (precision) {
-            TapPrecision.NORMAL -> sidecarInput.tap(x, y)
-            TapPrecision.PRECISE -> sidecarInput.preciseTap(x, y)
-            TapPrecision.EXACT -> sidecarInput.exactTap(x, y)
-        }
+        sidecarInput.exactTap(x, y)
 
     override suspend fun swipe(
         x1: Int,

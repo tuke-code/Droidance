@@ -17,6 +17,8 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Use exact tap coordinates, guard against near-identical taps on an unchanged screen and send shared tool descriptions once per request.
+
 - Send new screens once and retrieve older screenshots and marked taps on demand. Check text after paste and detect repeated actions on unchanged screens earlier.
 - Live can point to controls with temporary highlights and arrows. Combo supports on-device Chinese recognition when available.
 

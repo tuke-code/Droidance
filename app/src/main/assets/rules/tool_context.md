@@ -1,14 +1,14 @@
 # Tool request documentation
 
 ## contract
-Tool summaries and parameter descriptions are concise request documentation; their types and constraints remain binding. Emit JSON numbers and booleans with their declared types, without quotes; keep objects and arrays structured. workspace(op="help", ref="tool_name") supplies full declaring documentation and method knowledge when a detail is missing, including parameter documentation for tools listed without it. Completion tools accept one fixed content shape. Candidate versions, stored proposals and publication state are runtime facts.
+Identical shared fields are documented on their first tool. Tool summaries and parameter descriptions are concise request documentation; their types and constraints remain binding. Emit JSON numbers and booleans with their declared types, without quotes; keep objects and arrays structured. workspace(op="help", ref="tool_name") supplies full declaring documentation and method knowledge when a detail is missing, including parameter documentation for tools listed without it. Completion tools accept one fixed content shape. Candidate versions, stored proposals and publication state are runtime facts.
 
 ## schema_context_policy
 {
   "toolDescriptions": {
     "android_read": "Use op=device for typed battery percentage, charging state, next alarm-clock trigger, Android version and other covered device facts; no screen capture. Also reads Provider data, apps, capabilities, services, clipboard, bound screen (op=screen) and retained crops. Preserve scope, units and truncation; clipboard text needs source association.",
     "android_act": "Prefer documented native/Provider operations for direct device tasks. Open an installed app or grounded Intent, or mutate a Provider. Intent extras use the contract's string/int/long/boolean map with native JSON values. Returns delivery identities and affected-row counts; verify the actual outcome.",
-    "screen_act": "Act on the bound display with current visible controls and normalized 0..1000 coordinates. Plan the batch from the current frame per batch_contract; a click whose target area changed since that frame is stopped untapped. Read several views in one batch: collect captures views while scrolling, and visit opens an item, captures it and returns with BACK. Each call returns its final frame automatically; screenshots are for intermediate views. Returns partial receipts.",
+    "screen_act": "Aim at the visible center. Normalize x/y separately to 0..1000 across the entire image including blank margins. Never add status bar offsets. After an unchanged tap, inspect a tight android_read crop and use its coordinate_ref with crop-local coordinates, or choose a different observed method. Never nudge and retry blindly. Plan the batch from the current frame per batch_contract; a click whose target area changed since that frame is stopped untapped. Read several views in one batch: collect captures views while scrolling, and visit opens an item, captures it and returns with BACK. Each call returns its final frame automatically; screenshots are for intermediate views. Returns partial receipts.",
     "shell": "Run Android sh on the frozen backend, a fresh device-wide shell per call; no adb prefix. Prefer android_read for covered typed facts. Data-only commands set expect_screen_change=false. Preserve stdout/stderr, status, truncation and partial effects; use bound screen tools for GUI input.",
     "workspace": "Read/write task files, focus working memory, upsert source-linked records, retrieve cumulative objects and their complete paginated index, journal/artifact evidence or full tool help. Updates use inspected expected_ref where required. Completion deliverables attach saved files by result_index; persistence is not semantic proof.",
     "effect_checkpoint": "Inspect or reconcile a declared persistent effect from original calls and current external evidence. Only confirmed not_applied permits retry; never change effect_key to bypass unknown work.",
@@ -31,6 +31,7 @@ Tool summaries and parameter descriptions are concise request documentation; the
     "report_result": "Deliver useful partial findings before substantial remaining work or a human handoff. Preserve scope and unknowns. When the full answer is ready, use a completion tool directly."
   },
   "helpOnlyParameterTools": [
+    "task_memo",
     "automation",
     "experience",
     "manage_app_takeover",
@@ -44,6 +45,9 @@ Tool summaries and parameter descriptions are concise request documentation; the
     "skill_source",
     "update_memory",
     "verify_skill"
+  ],
+  "sharedParameterDescriptions": [
+    "task_title", "conversation_title", "task_deadline", "next_reasoning_effort", "action_title", "screen_evidence"
   ],
   "turnMetadataTools": [
     "android_act",

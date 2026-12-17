@@ -38,7 +38,8 @@ data class ObservationRecoveryPolicy(
     /** Appearances of one state, counting its first, before its return is reported. */
     val revisitMinAppearances: Int = 3,
     val dragHistorySize: Int = 4,
-    val unchangedDragLimit: Int = 2
+    val unchangedDragLimit: Int = 2,
+    val unchangedTapTolerance: Int = 0
 ) {
     fun validate() {
         require(attempts > 0 && historyLimit > 0 && scopeHistoryLimit > 0)
@@ -46,6 +47,7 @@ data class ObservationRecoveryPolicy(
         require(maxCurrentFrameCrops > 0)
         require(maxFingerprintDistance in 0..64 && coordinateTolerance > 0 && maxOscillationCycles > 0)
         require(revisitSameFraction >= 0.0 && revisitSameFraction < effectChangeFraction && revisitMinAppearances >= 2)
+        require(unchangedTapTolerance in 0..coordinateTolerance)
         require(unchangedDragLimit in 2..dragHistorySize && dragHistorySize <= 16)
         require(actions.isNotEmpty() && refreshAfterDiagnostics.isNotEmpty())
         require(observationScopedActions.all { it in actions })
@@ -61,7 +63,8 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         var latestObservationId: String,
         var latestArguments: JsonObject,
         var signature: ScreenChangeSignature?,
-        var count: Int = 0
+        var count: Int = 0,
+        var unchangedTap: Boolean = false
     )
     private data class PendingAttempt(
         val key: String,
@@ -227,6 +230,10 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
                     // effect even when the coarse viewport fingerprint stays the same.
                     val similarViewport = java.lang.Long.bitCount(pending.fingerprint xor fingerprint) <= policy.maxFingerprintDistance
                     val visibleEffect = materiallyChanged(pending.signature, changeSignature)
+                    if (changeSignature == null || pending.signature?.changedFraction(changeSignature,
+                            policy.effectChannelDelta)?.let { delta -> delta <= policy.revisitSameFraction } != true) {
+                        it.unchangedTap = false
+                    }
                     it.count = if (similarViewport && !visibleEffect) it.count + pending.executions else 0
                     it.latestObservationId = observationId
                     it.signature = changeSignature
@@ -477,6 +484,18 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         if (history.fingerprint == null || history.frameHash == null) return false
         val actionKeys = keys(history, tool, arguments)
         if (actionKeys.isEmpty()) return false
+        // A delivered single tap with an unchanged post-frame is stronger evidence
+        // than a coarse viewport match. Only block a near-identical replay, never
+        // an independently grounded crop, target ID or a different display.
+        if (policy.unchangedTapTolerance > 0 && actionKeys.any { action ->
+                val attempt = history.attempts[action.key] ?: return@any false
+                attempt.unchangedTap && attempt.count > 0 && listOf("x", "y").all { axis ->
+                    val before = (attempt.latestArguments[axis] as? JsonPrimitive)?.intOrNull
+                    val next = (action.arguments[axis] as? JsonPrimitive)?.intOrNull
+                    before != null && next != null &&
+                        kotlin.math.abs(before.toLong() - next) <= policy.unchangedTapTolerance
+                }
+            }) return true
         // Only shorten the retry window for a whole repeated batch on two separately
         // sampled, stationary views. Movement, partial overlap and missing samples do not qualify.
         if (history.stationaryPeriod() == 1 &&
@@ -558,6 +577,12 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
             val attempt = history.attempts.getOrPut(action.key) {
                 Attempt(image, observationId, action.arguments, observationId, action.arguments, history.signature)
             }
+            attempt.unchangedTap = actions?.size == 1 &&
+                action.arguments["op"] == JsonPrimitive("click") &&
+                result.actionEvidence?.delivery == com.droidance.core.agent.event.ActionDeliveryEvidence.ACTION_DELIVERED &&
+                result.actionEvidence?.transition == com.droidance.core.agent.event.StateTransitionEvidence.UNCHANGED &&
+                result.actionEvidence?.goalProgress == com.droidance.core.agent.event.GoalProgressEvidence.NOT_PROVEN &&
+                history.signature != null
             attempt.latestArguments = action.arguments
             PendingAttempt(action.key, observationId, image, action.observationScoped, history.signature)
         }

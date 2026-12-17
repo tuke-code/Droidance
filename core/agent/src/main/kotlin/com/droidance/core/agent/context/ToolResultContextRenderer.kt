@@ -55,8 +55,8 @@ object ToolResultContextRenderer {
             result.historicalAttachment != null || result.sourceRef != null ||
             result.validation?.noProgressCount?.let { it > 0 } == true) return render(item)
         return "[completed=$count delivery=${evidence.delivery} transition=${evidence.transition} " +
-            "progress=${evidence.goalProgress} physical_px=" + result.tapCoordinates.joinToString(";") {
-                "${it.injectedPhysicalX},${it.injectedPhysicalY}"
+            "progress=${evidence.goalProgress} taps=" + result.tapCoordinates.joinToString(";") {
+                it.receiptPoint()
             } + " event_ref=${item.itemId}]"
     }
 

@@ -18,7 +18,14 @@ data class TapCoordinates(
     val injectedPhysicalX: Int, val injectedPhysicalY: Int,
     val sourceObservationId: String, val executionId: String, val backendSessionId: String,
     val displayId: Int, val rotationDegrees: Int
-)
+) {
+    fun receiptPoint(): String = when {
+        requestedX == null || requestedY == null -> "target"
+        mappedPhysicalX != injectedPhysicalX || mappedPhysicalY != injectedPhysicalY -> "offset"
+        coordinateRef != null -> "crop($requestedX,$requestedY)"
+        else -> "normalized($requestedX,$requestedY)"
+    }
+}
 
 class TapRequest(
     val x: Int?, val y: Int?, val coordinateRef: String?, val physical: ModelCoordinateMapper.Point?

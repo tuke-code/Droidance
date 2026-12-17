@@ -39,8 +39,6 @@ class SidecarInputController @Inject constructor(
         require(execution.validDisplay)
         return SidecarSessionBinding(execution.mode, execution.displayId, execution.backendSessionId)
     }
-    suspend fun tap(x: Int, y: Int) = exactTap(Humanizer.jitterXY(x, sigma = 3), Humanizer.jitterXY(y, sigma = 3))
-    suspend fun preciseTap(x: Int, y: Int) = tap(x, y)
     suspend fun exactTap(x: Int, y: Int) = inject("tap $x $y", ExecutedActionEvent.Tap(x, y))
     suspend fun longPress(x: Int, y: Int, durationMs: Int = 500) =
         inject("longpress $x $y $durationMs", ExecutedActionEvent.Tap(x, y))

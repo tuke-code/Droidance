@@ -77,8 +77,8 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
         }
         return result.copy(tapCoordinates = coordinates, actionFeedback = listOfNotNull(feedback),
             // The full typed coordinate mapping and marked image remain in the event store.
-            outputText = result.outputText + "\n[tap_coordinates physical_px submitted=" +
-                coordinates.joinToString(";") { "${it.tapIndex}@${it.injectedPhysicalX},${it.injectedPhysicalY}" } +
+            outputText = result.outputText + "\n[tap_coordinates submitted=" +
+                coordinates.joinToString(";") { "${it.tapIndex}@${it.receiptPoint()}" } +
                 (feedback?.let { " tap_feedback image_ref=${it.contentRef}" } ?: "") + "]",
             metrics = result.metrics + mapOf("tap_feedback_images" to if (feedback == null) 0L else 1L))
     }
