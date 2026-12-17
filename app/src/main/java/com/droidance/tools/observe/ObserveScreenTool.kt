@@ -18,7 +18,6 @@ import com.droidance.core.agent.debug.recordRuntimeFailure
 import com.droidance.core.device.debug.DiagnosticsCollector
 import com.droidance.core.agent.tools.ModelCoordinateMapper
 import com.droidance.core.agent.tools.ToolProtocolResult
-import com.droidance.core.device.tools.ObservedTargetCache
 import kotlinx.coroutines.delay
 import java.util.Locale
 import javax.inject.Inject
@@ -63,7 +62,6 @@ class ObserveScreenTool @Inject constructor(
         val readableText: String? = null,
         val screenText: String? = null,
         val producedAtMs: Long? = null,
-        val targets: List<ObservedTargetCache.TargetEntry> = emptyList(),
         val pixelReference: com.droidance.core.agent.tools.ObservationPixelReference? = null,
         val nativeImagePng: ByteArray? = null,
         val nativeFrameSha256: String? = null,
@@ -86,11 +84,6 @@ class ObserveScreenTool @Inject constructor(
     /** 图像与坐标元数据必须作为同一帧原子发布。 */
     var setPendingVisionFrame: (suspend (PublishedVisionFrame) -> Unit)? = null
 
-    @Volatile
-    private var latestFrameTargets: List<ObservedTargetCache.TargetEntry> = emptyList()
-
-    fun latestTargets(): List<ObservedTargetCache.TargetEntry> = latestFrameTargets
-
     private data class ObserveCacheEntry(
         val fingerprint: String,
         val mode: String,
@@ -102,7 +95,6 @@ class ObserveScreenTool @Inject constructor(
         val frameOrigin: Pair<Int, Int>,
         val readableText: String?,
         val screenText: String? = null,
-        val targets: List<ObservedTargetCache.TargetEntry> = emptyList(),
         val modelImageBytes: ByteArray? = null
     )
 
@@ -132,7 +124,6 @@ class ObserveScreenTool @Inject constructor(
         readableText: String? = null,
         screenText: String? = null,
         producedAtMs: Long? = null,
-        targets: List<ObservedTargetCache.TargetEntry> = emptyList(),
         pixelReference: com.droidance.core.agent.tools.ObservationPixelReference? = null,
         nativeImagePng: ByteArray? = null,
         nativeFrameSha256: String? = null,
@@ -150,7 +141,6 @@ class ObserveScreenTool @Inject constructor(
             readableText = readableText,
             screenText = screenText,
             producedAtMs = producedAtMs,
-            targets = targets,
             pixelReference = pixelReference,
             nativeImagePng = nativeImagePng,
             nativeFrameSha256 = nativeFrameSha256,
@@ -171,7 +161,6 @@ class ObserveScreenTool @Inject constructor(
         readableText: String? = null,
         screenText: String? = null,
         producedAtMs: Long? = null,
-        targets: List<ObservedTargetCache.TargetEntry> = emptyList(),
         pixelReference: com.droidance.core.agent.tools.ObservationPixelReference? = null,
         nativeImagePng: ByteArray? = null,
         nativeFrameSha256: String? = null,
@@ -180,7 +169,6 @@ class ObserveScreenTool @Inject constructor(
         modelImageBytes: ByteArray? = null,
         nativeChangeSignature: com.droidance.core.agent.ScreenChangeSignature? = null
     ) {
-        latestFrameTargets = targets
         setPendingVisionFrame?.invoke(
             PublishedVisionFrame(
                 imageBase64 = base64,
@@ -192,7 +180,6 @@ class ObserveScreenTool @Inject constructor(
                 readableText = readableText,
                 screenText = screenText,
                 producedAtMs = producedAtMs,
-                targets = targets,
                 pixelReference = pixelReference,
                 nativeImagePng = nativeImagePng,
                 nativeFrameSha256 = nativeFrameSha256,
@@ -321,7 +308,6 @@ class ObserveScreenTool @Inject constructor(
                 cached.screenText,
                 pixelReference = frame.pixelReference,
                 producedAtMs = frame.producedAtMs,
-                targets = cached.targets,
                 nativeImagePng = bytes.takeIf { cached.mode == MODE_PURE_VLM },
                 nativeFrameSha256 = frame.sha256,
                 nativeVisualFingerprint = if (cached.mode == MODE_PURE_VLM) frame.visualFingerprint else null,
@@ -352,7 +338,6 @@ class ObserveScreenTool @Inject constructor(
                 screenText = null,
                 pixelReference = frame.pixelReference,
                 producedAtMs = frame.producedAtMs,
-                targets = emptyList(),
                 nativeImagePng = bytes,
                 nativeFrameSha256 = frame.sha256,
                 nativeVisualFingerprint = frame.visualFingerprint,
@@ -384,7 +369,6 @@ class ObserveScreenTool @Inject constructor(
                     frameOrigin = 0 to 0,
                     readableText = null,
                     screenText = null,
-                    targets = emptyList(),
                     modelImageBytes = modelFrame?.jpegBytes
                 )
             )
@@ -420,7 +404,6 @@ class ObserveScreenTool @Inject constructor(
                 physicalFrameSize = null,
                 frameOrigin = 0 to 0,
                 readableText = null,
-                targets = emptyList()
             )
         )
         return ToolProtocolResult.failed("VISION_PROVIDER_UNAVAILABLE", false)

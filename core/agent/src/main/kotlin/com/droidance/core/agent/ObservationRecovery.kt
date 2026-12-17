@@ -134,11 +134,6 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     private var sessionIdentity: String? = null
     private var scope: String? = null
     private val current: ScopeHistory? get() = scopes[scope]
-    private var targets: com.droidance.core.agent.tools.FrameTargets? = null
-    fun bindTargets(value: com.droidance.core.agent.tools.FrameTargets?) { targets = value }
-    var missedTap: Pair<Int, Int>? = null
-        private set
-
     private var coordinateResolver: ((String, Int, Int) -> com.droidance.core.agent.tools.ModelCoordinateMapper.Point?)? = null
 
     fun bindCoordinateSources(observationId: String, contentRef: String,
@@ -149,8 +144,6 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     }
 
     fun reset() {
-        targets = null
-        missedTap = null
         coordinateResolver = null
         sessionIdentity = null
         scope = null
@@ -166,8 +159,6 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         frameHash: String?,
         changeSignature: ScreenChangeSignature? = null
     ) {
-        targets = null
-        missedTap = null
         coordinateResolver = null
         if (this.sessionIdentity != sessionIdentity) reset()
         this.sessionIdentity = sessionIdentity
@@ -250,7 +241,6 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
                         x != null && y != null && changeSignature != null &&
                         pending.signature?.unchangedAround(changeSignature, x, y, policy.coordinateTolerance,
                             policy.effectChannelDelta) == true
-                    if (it.unchangedTap) missedTap = checkNotNull(x) to checkNotNull(y)
                     it.count = if (similarViewport && !visibleEffect) it.count + pending.executions else 0
                     it.latestObservationId = observationId
                     it.signature = changeSignature
@@ -348,16 +338,10 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         return (root["actions"] as? JsonArray).orEmpty().mapNotNull { element ->
             val action = element as? JsonObject ?: return@mapNotNull null
             val primitive = com.droidance.core.agent.tools.ScreenActionBatchProtocol.primitive(action) ?: return@mapNotNull null
-            val id = (primitive["target_id"] as? JsonPrimitive)?.content
-            if (id != null) targets?.points?.get(id)?.let { point ->
-                return@mapNotNull JsonObject(primitive.filterKeys { it != "target_id" } + mapOf(
-                    "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y)))
-            }
             val ref = (primitive["coordinate_ref"] as? JsonPrimitive)?.content ?: return@mapNotNull primitive
             val x = (primitive["x"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
             val y = (primitive["y"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
-            val point = targets?.detail?.takeIf { it.ref == ref }?.resolve(x, y)
-                ?: coordinateResolver?.invoke(ref, x, y) ?: return@mapNotNull null
+            val point = coordinateResolver?.invoke(ref, x, y) ?: return@mapNotNull null
             JsonObject(primitive.filterKeys { it != "coordinate_ref" } + mapOf(
                 "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y)))
         }
@@ -484,19 +468,6 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         return true
     }
 
-    // With no visible response to successive taps, require a new coordinate source.
-    // A numbered target, a clean crop, and other navigation methods remain available.
-    private fun requiresGrounding(tool: String, arguments: String): Boolean {
-        if (tool != DeviceToolNames.SCREEN_ACT || stationaryTaps < policy.stationaryTapLimit ||
-            targets?.markedImage == null) return false
-        val root = runCatching { Json.parseToJsonElement(arguments) as? JsonObject }.getOrNull()
-        return (root?.get("actions") as? JsonArray).orEmpty().any { element ->
-            val action = element as? JsonObject ?: return@any false
-            (action["op"] as? JsonPrimitive)?.content in setOf("click", "visit", "type_text") &&
-                "x" in action && "target_id" !in action && "coordinate_ref" !in action
-        }
-    }
-
     /** Revisited views do not establish semantic stagnation or an exhausted device method. */
     fun navigationFacts(): JsonObject {
         val history = current ?: return JsonObject(emptyMap())
@@ -505,8 +476,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         val stationaryPeriod = history.stationaryPeriod()
         if (stationaryTaps < policy.stationaryTapLimit && stationaryPeriod == null && !oscillating && revisited == null && history.drags.isEmpty()) return JsonObject(emptyMap())
         return buildJsonObject {
-            put("restriction_scope", if (stationaryTaps >= policy.stationaryTapLimit && targets?.markedImage != null)
-                "raw_taps" else "none")
+            put("restriction_scope", "none")
             if (stationaryTaps >= policy.stationaryTapLimit) put("stationary_taps", stationaryTaps)
             stationaryPeriod?.let { put("stationary_sequence_period", it) }
             if (history.drags.isNotEmpty()) put("recent_drags", JsonArray(history.drags.map { drag ->
@@ -538,14 +508,14 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     }
 
     fun blocked(tool: String, arguments: String): Boolean {
-        if (requiresGrounding(tool, arguments) || blockedFailure(tool, arguments) != null || stalledDrag(tool, arguments) != null) return true
+        if (blockedFailure(tool, arguments) != null || stalledDrag(tool, arguments) != null) return true
         val history = current ?: return false
         if (history.fingerprint == null || history.frameHash == null) return false
         val actionKeys = keys(history, tool, arguments)
         if (actionKeys.isEmpty()) return false
         // A delivered single tap with an unchanged post-frame is stronger evidence
         // than a coarse viewport match. Only block a near-identical replay, never
-        // an independently grounded crop, target ID or a different display.
+        // an independently grounded crop or a different display.
         if (policy.unchangedTapTolerance > 0 && actionKeys.any { action ->
                 val attempt = history.attempts[action.key] ?: return@any false
                 attempt.unchangedTap && attempt.count > 0 && listOf("x", "y").all { axis ->
@@ -566,11 +536,6 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     }
 
     fun recoveryFacts(tool: String, arguments: String): JsonObject {
-        if (requiresGrounding(tool, arguments)) return buildJsonObject {
-            put("restriction_scope", "raw_taps")
-            put("stationary_taps", stationaryTaps)
-            put("recovery_condition", "target_id_or_crop_or_different_method")
-        }
         stalledDrag(tool, arguments)?.let {
             return buildJsonObject {
                 put("restriction_scope", "method")
@@ -672,7 +637,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         val effectiveTool = tool
         val effectiveArgs = args
         val op = (effectiveArgs["op"] as? JsonPrimitive)?.content
-        if (op == "type_text" && effectiveArgs["target_id"] == null && effectiveArgs["x"] == null && effectiveArgs["y"] == null) {
+        if (op == "type_text" && effectiveArgs["x"] == null && effectiveArgs["y"] == null) {
             return null
         }
         val selector = if ("$effectiveTool:$op" in policy.actions) "$effectiveTool:$op" else effectiveTool

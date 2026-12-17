@@ -44,7 +44,6 @@ interface ToolExecutorPort {
     fun consumePendingObservation(): ObservationEnvelope?
     /** Optional one-shot validation of late content on the exact bound frame. */
     fun inferenceCheck(frame: ObservationEnvelope): (suspend () -> Boolean)? = null
-    suspend fun locateTargets(observation: ObservationEnvelope, image: ByteArray, miss: Pair<Int, Int>?): com.droidance.core.agent.tools.FrameTargets? = null
     fun bindModelFrame(observation: ObservationEnvelope)
     fun invalidateModelFrameBinding()
     fun invalidatePendingObservation()

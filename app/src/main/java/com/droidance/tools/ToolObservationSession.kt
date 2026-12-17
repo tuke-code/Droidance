@@ -42,11 +42,6 @@ internal class ToolObservationSession(
     private val timingRecorder: ToolTimingRecorder
 ) {
     val observationEnvelopeStore = ObservationEnvelopeStore()
-    val observedTargetCache = ObservedTargetCache()
-    @Volatile var frameTargets: com.droidance.core.agent.tools.FrameTargets? = null
-    @Synchronized
-    fun resolvePoint(id: String): Pair<Int, Int>? = frameTargets?.points?.get(id)?.let { it.x to it.y }
-        ?: observedTargetCache.resolveModelPoint(id)
     @Volatile var currentModelCoordinateMapper = ModelCoordinateMapper.identity()
     @Volatile private var currentModelObservationLease: ObservationLease? = null
 
@@ -88,8 +83,8 @@ internal class ToolObservationSession(
 
     val modelObservationSequence: Long? get() = currentModelObservationLease?.sequence
 
-    fun setActionTarget(targetId: String?, targetX: Int?, targetY: Int?) {
-        pendingActionTarget = ActionTarget(targetId, targetX, targetY)
+    fun setActionTarget(targetX: Int?, targetY: Int?) {
+        pendingActionTarget = ActionTarget(targetX, targetY)
     }
 
     suspend fun release() {
@@ -112,14 +107,12 @@ internal class ToolObservationSession(
         invalidateModelFrameBinding()
         pendingScreenStateText = null
         pendingActionTarget = null
-        observedTargetCache.clear()
         observeScreenTool.invalidateCache()
         deviceBackend.invalidateScreenCache()
         localActionVerifier.reset()
     }
 
     private data class ActionTarget(
-        val targetId: String? = null,
         val targetX: Int? = null,
         val targetY: Int? = null
     )
@@ -170,7 +163,6 @@ internal class ToolObservationSession(
         )
     }
 
-    @Synchronized
     fun bindModelFrame(observation: ObservationEnvelope) {
         val execution = executionContextStore.requireCurrent()
         require(
@@ -178,7 +170,6 @@ internal class ToolObservationSession(
                 observation.backendSessionId == execution.backendSessionId &&
                 observation.displayId == execution.displayId
         ) { "Observation binding does not match the current execution context" }
-        if (decisionObservation !== observation) frameTargets = null
         decisionObservation = observation
         bindCurrentModelFrame(
             scale = observation.frameScale,
@@ -216,14 +207,13 @@ internal class ToolObservationSession(
     /** Checks fresh pixels from the frozen backend; pixels establish freshness, not semantic identity. */
     suspend fun checkPreActionObservation(
         execution: ExecutionContext,
-        targetId: String? = null,
         targetX: Int? = null,
         targetY: Int? = null,
         usePendingTarget: Boolean = true,
         scrollCheckpoint: ScreenBatchScrollCheckpoint? = null,
         surfaceGesture: Boolean = false,
         targetRegion: ModelCoordinateMapper.Bounds? = null
-    ): PreActionObservationCheck = compareObservation(execution, targetId, targetX, targetY, usePendingTarget,
+    ): PreActionObservationCheck = compareObservation(execution, targetX, targetY, usePendingTarget,
         scrollCheckpoint, surfaceGesture, targetRegion, measureOnly = false)
 
     /** Reports the first validated sample only. Motion retries decide input eligibility,
@@ -236,7 +226,6 @@ internal class ToolObservationSession(
 
     private suspend fun compareObservation(
         execution: ExecutionContext,
-        targetId: String? = null,
         targetX: Int? = null,
         targetY: Int? = null,
         usePendingTarget: Boolean = true,
@@ -336,11 +325,9 @@ internal class ToolObservationSession(
         }
         if (policy.preActionObservationMode == "enforce") {
             val pending = pendingActionTarget.takeIf { usePendingTarget }
-            val effectiveTargetId = targetId ?: pending?.targetId
             val x = targetX ?: pending?.targetX
             val y = targetY ?: pending?.targetY
-            val target = effectiveTargetId?.let(::resolvePoint)
-                ?: if (x != null && y != null) x to y else null
+            val target = if (x != null && y != null) x to y else null
             // Both a single action and every group member use the same target check. Samples come
             // from the original uncompressed frame, not a second observation or a decoded JPEG.
             fun targetBounds(point: Pair<Int, Int>, multiplier: Int): IntArray {
@@ -589,10 +576,8 @@ internal class ToolObservationSession(
     private fun captureObservationPixelReference(observation: ObservationEnvelope): ObservationPixelReference? =
         observation.pixelReference
 
-    @Synchronized
     fun invalidateModelFrameBinding() {
         stopSurfaceSampling()
-        frameTargets = null
         decisionObservation = null
         currentModelCoordinateMapper = ModelCoordinateMapper.identity()
         currentModelObservationLease = null

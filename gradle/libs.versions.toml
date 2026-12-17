@@ -2,7 +2,6 @@
 # SPDX-License-Identifier: Apache-2.0
 
 [versions]
-mlkitTextChinese = "16.0.1"
 agp = "8.13.2"
 kotlin = "2.1.0"
 ksp = "2.1.0-1.0.29"
@@ -35,7 +34,6 @@ shizuku = "13.1.5"
 conscrypt = "2.10.0"
 
 [libraries]
-mlkit-text-chinese = { module = "com.google.mlkit:text-recognition-chinese", version.ref = "mlkitTextChinese" }
 conscrypt-android = { module = "org.conscrypt:conscrypt-android", version.ref = "conscrypt" }
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }

@@ -17,9 +17,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
-- Number visible targets in model screenshots, check for a local response before replacing text, and shorten routine tool lists and older navigation receipts. Live sessions also reject stale target IDs and repeated taps on unchanged frames.
-- Use on-device text and shape detection for screen targets. A missed tap can trigger a local close-up. Reduce repeated tool metadata and history refreshes during navigation.
-
+- Send unmarked screenshots directly to the model for screen actions and Live sessions. Skip local text and contour recognition, shorten navigation history and routine tool lists, and guard against repeated taps on unchanged frames.
 - Use exact tap coordinates, guard against near-identical taps on an unchanged screen and send shared tool descriptions once per request.
 
 - Send new screens once and retrieve older screenshots and marked taps on demand. Check text after paste and detect repeated actions on unchanged screens earlier.

@@ -26,7 +26,6 @@ class TouchInputService(
     private val planScroll: (String, Float, HumanGesturePlanner.SwipeRegion?) -> IntArray,
     private val preflightScrollTarget: suspend (ModelCoordinateMapper.Point) -> ToolExecutionResult,
     private val scrollDuration: (String) -> Int,
-    private val describeTarget: (Int, Int) -> String?,
     private val performVerifiedTap: suspend (String, String, String, Int, Int, TapPrecision) -> ToolExecutionResult,
     private val captureObservation: suspend (forceFresh: Boolean) -> LocalActionEvidence.ObservationLite,
     private val captureSettledObservation: suspend () -> LocalActionEvidence.ObservationLite,
@@ -35,25 +34,12 @@ class TouchInputService(
     private val appendValidation: (ToolExecutionResult, LocalActionEvidence.ValidationResult?) -> ToolExecutionResult,
     private val recordExecutedActionResult: suspend (DeviceInputResult) -> Unit,
     private val coordinateMapper: () -> ModelCoordinateMapper = { ModelCoordinateMapper.identity() },
-    private val resolveTarget: (String) -> Pair<Int, Int>? = { null }
 ) {
     suspend fun click(arguments: String, observeAfter: Boolean = true): ToolExecutionResult {
         return try {
             val json = arguments.json()
-            val targetId = json.string("target_id")?.trim()?.takeIf(String::isNotBlank)
-            val resolvedPoint = targetId?.let(resolveTarget)
-            if (targetId != null && resolvedPoint == null) {
-                return ToolProtocolResult.failed(
-                    code = "TARGET_NOT_FOUND",
-                    retryable = false,
-                    details = buildJsonObject {
-                        put("target_id", JsonPrimitive(targetId))
-                        put("reason", JsonPrimitive("Target ID was not found in the latest observation frame. Provide valid coordinates (x, y) or an active target_id."))
-                    }
-                )
-            }
-            val x = resolvedPoint?.first ?: json.int("x") ?: return ToolProtocolResult.missingArgument("x")
-            val y = resolvedPoint?.second ?: json.int("y") ?: return ToolProtocolResult.missingArgument("y")
+            val x = json.int("x") ?: return ToolProtocolResult.missingArgument("x")
+            val y = json.int("y") ?: return ToolProtocolResult.missingArgument("y")
             val point = when (val mapped = mapPointOrBoundsFail(x, y)) {
                 is ModelCoordinateMapper.MappingResult.Valid -> mapped.point
                 is ModelCoordinateMapper.MappingResult.Invalid -> return mapped.result
@@ -67,7 +53,7 @@ class TouchInputService(
             performVerifiedTap(
                 "click",
                 arguments,
-                describeTarget(point.x, point.y) ?: "requested point",
+                "requested point",
                 point.x,
                 point.y,
                 TapPrecision.NORMAL

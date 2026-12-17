@@ -70,7 +70,6 @@ runtime_thresholds:
   context_budget_percent: 90
   # Send the current frame plus requested sources/collection pages. Superseded navigation
   # frames stay retrievable, without an automatic previous-frame attachment on every round.
-  local_ocr_timeout_ms: 400
   context_recent_image_limit: 0
   context_receipt_block_size: 4
   # Deliver each new collection in full once. Older pages remain explicitly readable.

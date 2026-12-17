@@ -110,7 +110,7 @@ internal class ComboTurns(
     }
     // No consumer is attached to speculative text until the transcript and frame match.
     private class Plan {
-        val frame = CompletableDeferred<LiveView?>()
+        val frame = CompletableDeferred<ByteArray?>()
         val parts = Channel<String>(16384)
         lateinit var result: Deferred<ComboDecision?>
     }
@@ -206,11 +206,11 @@ internal class ComboTurns(
         val plan = Plan()
         plan.result = async {
             try {
-                val frame = frames.view(capture())
+                val frame = capture()
                 plan.frame.complete(frame)
                 stats.images.incrementAndGet()
                 if (early) stats.speculative.incrementAndGet()
-                decide(text, frame.image, context) { check(plan.parts.trySend(it).isSuccess) }
+                decide(text, frame, context) { check(plan.parts.trySend(it).isSuccess) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -257,20 +257,19 @@ internal class ComboTurns(
             val expected = early?.frame?.await()
             val frame = frames.latest()
             if (!execution.valid(token)) return
-            val reused = if (early != null && frame.contentEquals(expected?.raw)) {
+            val reused = if (early != null && frame.contentEquals(expected)) {
                 respond(early, text, token)?.also { stats.reused.incrementAndGet() }
             } else {
                 early?.result?.cancel()
                 null
             }
-            val (decision, view) = if (reused != null) reused to checkNotNull(expected) else coroutineScope {
-                val plan = startPlan(text, history.toList(), early = false) { frame }
-                checkNotNull(respond(plan, text, token)) to checkNotNull(plan.frame.await())
+            val decision = reused ?: coroutineScope {
+                checkNotNull(respond(startPlan(text, history.toList(), early = false) { frame }, text, token))
             }
             if (!execution.valid(token)) return
             if (decision.calls.isEmpty()) return
             check(decision.calls.all { seen.add(it.id) })
-            val receipts = execution.execute(decision.calls, view, token)
+            val receipts = execution.execute(decision.calls, frame, token)
             if (!execution.valid(token)) return
             remember(text, decision.calls.zip(receipts).joinToString { (call, receipt) -> "${call.name} $receipt" })
             if (receipts.any { it == "rejected" || it == "input failed" } || receipts.all { it == "withheld" }) return

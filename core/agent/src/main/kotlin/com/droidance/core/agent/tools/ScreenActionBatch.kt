@@ -34,7 +34,6 @@ data class MappedScreenAction(
     val operation: ScreenBatchOperation,
     val argumentsJson: String,
     val waitMs: Long? = null,
-    val targetId: String? = null,
     val targetX: Int? = null,
     val targetY: Int? = null,
     val actionIndex: Int = 0,
@@ -223,7 +222,7 @@ object ScreenActionBatchPlanner {
             return rejected("batch requests $captureCount captures; max_capture_images=${policy.maxCaptureImages}")
         }
         val bound = mapped.mapIndexed { index, action ->
-            if (action.operation == ScreenBatchOperation.TYPE_TEXT && action.targetId == null &&
+            if (action.operation == ScreenBatchOperation.TYPE_TEXT &&
                 action.targetX == null && index > 0 && mapped[index - 1].operation == ScreenBatchOperation.CLICK)
                 action.copy(focusFrom = index) else action
         }
@@ -290,8 +289,8 @@ object ScreenActionBatchPlanner {
             val screenshot = buildJsonObject { put("op", "screenshot") }
             when (operations[index]) {
                 "visit" -> {
-                    if ("target_id" !in action && ("x" !in action || "y" !in action))
-                        invalid("action[$index] op=visit requires x and y or target_id")
+                    if ("x" !in action || "y" !in action)
+                        invalid("action[$index] op=visit requires x and y")
                     listOf(
                         "$label.click" to JsonObject(action + ("op" to JsonPrimitive("click"))),
                         "$label.screenshot" to screenshot,
@@ -342,25 +341,20 @@ object ScreenActionBatchPlanner {
     ): MappedScreenAction {
         return when (type) {
         "click" -> {
-            val targetId = action.string("target_id")?.trim()?.takeIf(String::isNotBlank)
             val coordinateRef = action["coordinate_ref"]?.let {
                 (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.takeIf(String::isNotBlank)
                     ?: invalid("coordinate_ref must be a non-empty crop_ref string")
             }
-            if (coordinateRef != null && targetId != null) invalid("coordinate_ref cannot be combined with target_id")
             val (x, y) = action.targetPoint()
-            if (targetId != null && x != null) invalid("target_id cannot be combined with coordinates")
-            if (targetId == null && (x == null || y == null)) invalid("requires target_id or both x and y")
+            if (x == null || y == null) invalid("requires both x and y")
             MappedScreenAction(
                 sourceOperation = type,
                 operation = ScreenBatchOperation.CLICK,
                 argumentsJson = buildJsonObject {
-                    targetId?.let { put("target_id", it) }
                     coordinateRef?.let { put("coordinate_ref", it) }
                     x?.let { put("x", it) }
                     y?.let { put("y", it) }
                 }.toString(),
-                targetId = targetId,
                 targetX = x,
                 targetY = y
             )
@@ -374,21 +368,17 @@ object ScreenActionBatchPlanner {
             val method = if ("method" in action) action.string("method")?.let(TextInputMethod::parse)
                     ?: invalid("method must be one of " + TextInputMethod.entries.joinToString("|") { it.wireName })
                 else TextInputMethod.SHORTCUT
-            val targetId = action.string("target_id")?.trim()?.takeIf(String::isNotBlank)
             val (x, y) = action.targetPoint()
-            if (targetId != null && x != null) invalid("target_id cannot be combined with coordinates")
             MappedScreenAction(
                 sourceOperation = type,
                 operation = ScreenBatchOperation.TYPE_TEXT,
                 argumentsJson = buildJsonObject {
-                    targetId?.let { put("target_id", it) }
                     x?.let { put("x", it) }
                     y?.let { put("y", it) }
                     put("text", text)
                     put("clear", clear)
                     put("method", method.wireName)
                 }.toString(),
-                targetId = targetId,
                 targetX = x,
                 targetY = y
             )
@@ -768,7 +758,7 @@ class ScreenActionBatchExecutor(
         executionStatus = result.executionStatus,
         effectUnknown = effectUnknown,
         outputPreview = resultForBatchReceipt(result.outputText),
-        targetRef = action.targetId ?: if (action.targetX != null && action.targetY != null) "(${action.targetX},${action.targetY})" else null
+        targetRef = if (action.targetX != null && action.targetY != null) "(${action.targetX},${action.targetY})" else null
     )
 
     private fun attemptedReceipt(
@@ -783,7 +773,7 @@ class ScreenActionBatchExecutor(
         executionStatus = status,
         effectUnknown = effectUnknown,
         outputPreview = outputPreview,
-        targetRef = action.targetId ?: if (action.targetX != null && action.targetY != null) "(${action.targetX},${action.targetY})" else null
+        targetRef = if (action.targetX != null && action.targetY != null) "(${action.targetX},${action.targetY})" else null
     )
 
     private fun notExecutedReceipt(
@@ -793,7 +783,7 @@ class ScreenActionBatchExecutor(
         index = offset + 1,
         sourceOperation = action.sourceOperation,
         executionStatus = ToolExecutionStatus.NOT_EXECUTED,
-        targetRef = action.targetId ?: if (action.targetX != null && action.targetY != null) "(${action.targetX},${action.targetY})" else null
+        targetRef = if (action.targetX != null && action.targetY != null) "(${action.targetX},${action.targetY})" else null
     )
 
     private fun progressDetails(

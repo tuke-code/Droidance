@@ -25,9 +25,6 @@ class TextInputService(
     private val captureObservation: suspend (forceFresh: Boolean) -> LocalActionEvidence.ObservationLite,
     private val captureSettledObservation: suspend () -> LocalActionEvidence.ObservationLite,
     private val stagePostActionObservation: (LocalActionEvidence.ObservationLite) -> Unit,
-    // null means that no preceding tap or explicit field needs to be bound.
-    private val attestFocus: suspend (ModelCoordinateMapper.Point?, String?) -> Boolean?,
-    private val verifyTextDelivery: suspend (String, LocalActionEvidence.ObservationLite, ModelCoordinateMapper.Point, Boolean, Boolean) -> Boolean,
     private val inputFocusProbeTimeoutMs: () -> Long,
     private val resolveSemanticTarget: (String) -> ModelCoordinateMapper.Point?,
     private val wasTextInputVerified: (String, String, String) -> Boolean,
@@ -37,7 +34,6 @@ class TextInputService(
     private val appendValidation: (ToolExecutionResult, LocalActionEvidence.ValidationResult?) -> ToolExecutionResult,
     private val recordExecutedActionResult: suspend (DeviceInputResult) -> Unit,
     private val coordinateMapper: () -> ModelCoordinateMapper = { ModelCoordinateMapper.identity() },
-    private val resolveTarget: (String) -> Pair<Int, Int>? = { null },
     private val deviceLocked: () -> Boolean = { false }
 ) {
     suspend fun typeText(
@@ -77,20 +73,8 @@ class TextInputService(
             }
         val method = if ("method" in json) json.string("method")?.let(TextInputMethod::parse)
             ?: return ToolProtocolResult.invalidArgument("method", "unsupported_value") else TextInputMethod.SHORTCUT
-        val targetId = json.string("target_id")?.trim()?.takeIf(String::isNotBlank)
-        val resolvedPoint = targetId?.let(resolveTarget)
-        if (targetId != null && resolvedPoint == null) {
-            return ToolProtocolResult.failed(
-                code = "TARGET_NOT_FOUND",
-                retryable = false,
-                details = buildJsonObject {
-                    put("target_id", JsonPrimitive(targetId))
-                    put("reason", JsonPrimitive("Target ID was not found in the latest observation frame. Provide valid coordinates (x, y) or an active target_id."))
-                }
-            )
-        }
-        val focusX = resolvedPoint?.first ?: json.int("x")
-        val focusY = resolvedPoint?.second ?: json.int("y")
+        val focusX = json.int("x")
+        val focusY = json.int("y")
         if (method == TextInputMethod.IME && (focusX == null || focusY == null)) {
             return ToolProtocolResult.invalidArgument("x,y", "ime_requires_observed_editor_coordinates_after_driver_binding")
         }
@@ -205,12 +189,6 @@ class TextInputService(
             )
         }
 
-        val fieldFocus = if (method == TextInputMethod.IME) null else attestFocus(focusPoint, targetId)
-        if (fieldFocus == false || (method != TextInputMethod.IME && focusPoint != null && fieldFocus == null)) {
-            return targetFocusUnverified(text, focusAvailable = true, detail = "INPUT_FIELD_FOCUS_UNVERIFIED",
-                focusTapDelivered = focusPoint != null, focusWaitMs = focusWaitMs,
-                startedAt = startedAt, readiness = readiness)
-        }
         val targetField = transactionTargetKey
         val boundTargetKey = "field:$targetField"
         if (clear && focusPoint != null && wasTextInputVerified(pageKey, boundTargetKey, text)) {
@@ -233,8 +211,7 @@ class TextInputService(
             if (rebound != null && rebound != focusAfter && focusTargetId(rebound) != null &&
                 (deviceBackend.activeDisplayId ?: 0) == before.displayId &&
                 before.foregroundPackage != null &&
-                windowPackage(handoff.focusedWindowName) == before.foregroundPackage &&
-                (fieldFocus != true || attestFocus(focusPoint, targetId) == true)) {
+                windowPackage(handoff.focusedWindowName) == before.foregroundPackage) {
                 focusAfter = rebound
                 focusRebinds = 1L
                 result = deviceBackend.typeText(text, clear, rebound, method, imePoint)
@@ -268,23 +245,16 @@ class TextInputService(
                 focusWaitMs = focusWaitMs, startedAt = startedAt, readiness = readiness)
         }
         if (batchObservation != null) {
-            // The editor readback is window-scoped. For a targeted replacement,
-            // corroborate it in fresh pixels at the original point before continuing.
+            // No fresh pixels exist yet. Never attach the grounding frame as post-action evidence.
+            // The editor readback on the same execution display still attests delivery to the
+            // current input window; it cannot attest an explicitly targeted visual field.
             val delivered = baseEvidence.accepted && baseEvidence.eventInjected
-            val editorMatches = delivered && baseEvidence.readback?.matches(
-                text, before.displayId, before.backendSessionId, focusAfter, clear) == true
-            val checkStarted = System.nanoTime()
-            val checkedFrame = if (editorMatches && focusPoint != null && fieldFocus == true && clear) {
-                captureSettledObservation().also(stagePostActionObservation)
-            } else null
-            val currentEditorReadback = editorMatches && (focusPoint == null || (checkedFrame != null &&
-                checkedFrame.displayId == before.displayId && checkedFrame.backendSessionId == before.backendSessionId &&
-                verifyTextDelivery(text, checkedFrame, focusPoint, clear, true)))
-            val checkMs = (System.nanoTime() - checkStarted) / 1_000_000
+            val currentEditorReadback = delivered && focusPoint == null &&
+                baseEvidence.readback?.matches(text, before.displayId, before.backendSessionId, focusAfter, clear) == true
             val receipt = "[TEXT_INPUT] method=${method.wireName}; accepted=${baseEvidence.accepted}; " +
                 "injected=${baseEvidence.eventInjected}; delivery_verified=$currentEditorReadback; " +
                 "target_focus_bound=$currentEditorReadback; current_editor_readback_verified=$currentEditorReadback; " +
-                "observation_deferred=${checkedFrame == null}; " +
+                "observation_deferred=true; " +
                 "focus_ms=$focusDurationMs; injection_ms=${baseEvidence.injectionDurationMs}; " +
                 "total_ms=${(System.nanoTime() - startedAt) / 1_000_000}; driver_message=${result.message.take(300)}"
             // A verified receipt keeps its delivery evidence so the batch continues in order.
@@ -304,7 +274,7 @@ class TextInputService(
                 "text_input_query_selected_chars" to readiness.querySelectedChars,
                 "text_input_injection_ms" to (baseEvidence.injectionDurationMs ?: 0L),
                 "text_input_readback_ms" to (baseEvidence.readbackDurationMs ?: 0L),
-                "text_input_observation_ms" to checkMs,
+                "text_input_observation_ms" to 0L,
                 "text_input_injected" to if (baseEvidence.eventInjected) 1L else 0L,
                 "text_input_delivery_verified" to if (currentEditorReadback) 1L else 0L,
                 "text_input_current_editor_readback_verified" to if (currentEditorReadback) 1L else 0L,
@@ -319,11 +289,7 @@ class TextInputService(
         val currentEditorReadback = before.displayId == after.displayId &&
             before.backendSessionId == after.backendSessionId &&
             baseEvidence.readback?.matches(text, after.displayId, after.backendSessionId, focusAfter, clear) == true
-        val visualDestinationConfirmed = focusPoint != null && baseEvidence.accepted && baseEvidence.eventInjected &&
-            before.displayId == after.displayId && before.backendSessionId == after.backendSessionId && verifyTextDelivery(
-            text, after, focusPoint, clear, fieldFocus == true
-        )
-        val targetVerified = visualDestinationConfirmed || (focusPoint == null && currentEditorReadback)
+        val targetVerified = focusPoint == null && currentEditorReadback
         val evidence = baseEvidence.withPostObservation(
             screenChanged = before.screenHash != null && after.screenHash != null && before.screenHash != after.screenHash,
             observationId = after.observationId,
@@ -375,7 +341,6 @@ class TextInputService(
             "text_input_readback_ms" to baseEvidence.readbackDurationMs,
             "text_input_observation_ms" to observationDurationMs,
             "text_input_total_ms" to (System.nanoTime() - startedAt) / 1_000_000,
-            "text_input_visual_destination_confirmed" to if (visualDestinationConfirmed) 1L else 0L,
             "text_input_explicit_target" to if (requestedFocusPoint != null) 1L else 0L,
             "text_input_injected" to if (evidence.eventInjected) 1L else 0L,
             "text_input_delivery_verified" to if (evidence.deliveryVerified) 1L else 0L,

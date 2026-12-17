@@ -27,12 +27,12 @@ internal class LiveSession(
     private val execution = LiveExecution(client, id, visible, confirm, stats)
     private val audio = execution.audio
     private val frames = execution.frames
-    private data class Inbound(val epoch: Long, val events: List<LiveEvent>, val image: LiveView?)
+    private data class Inbound(val epoch: Long, val events: List<LiveEvent>, val image: ByteArray?)
     private val events = Channel<Inbound>(128)
     private val upload = Mutex()
-    @Volatile private var lastImage: LiveView? = null
+    @Volatile private var lastImage: ByteArray? = null
     @Volatile private var disconnected = false
-    private var responseFrame: LiveView? = null
+    private var responseFrame: ByteArray? = null
     private var responseStarted = false
     private var sentAt = 0L
     private lateinit var socket: WebSocket
@@ -81,19 +81,17 @@ internal class LiveSession(
     private suspend fun publish(priority: Boolean) = upload.withLock {
         if (execution.reviewing) return@withLock
         var latest = frames.latest()
-        if (latest.contentEquals(lastImage?.raw)) return@withLock
+        if (latest.contentEquals(lastImage)) return@withLock
         val wait = sentAt + protocol.frameIntervalMs - SystemClock.elapsedRealtime()
         if (wait > 0) {
             if (!priority) return@withLock
             delay(wait)
             latest = frames.latest()
         }
-        if (!execution.reviewing && !latest.contentEquals(lastImage?.raw)) {
-            val view = frames.view(latest)
-            if (execution.reviewing || disconnected) return@withLock
-            send(protocol.image(Base64.encodeToString(view.image, Base64.NO_WRAP)))
+        if (!execution.reviewing && !disconnected && !latest.contentEquals(lastImage)) {
+            send(protocol.image(Base64.encodeToString(latest, Base64.NO_WRAP)))
             sentAt = SystemClock.elapsedRealtime()
-            lastImage = view
+            lastImage = latest
             stats.images.incrementAndGet()
         }
     }

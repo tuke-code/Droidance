@@ -110,8 +110,8 @@ object ModelToolCallArgumentsNormalizer {
             val op = (action["op"] as? JsonPrimitive)?.contentOrNull
             val ime = op == "type_text" && (action["method"] as? JsonPrimitive)?.contentOrNull == "ime"
             val click = previous?.takeIf { (it["op"] as? JsonPrimitive)?.contentOrNull == "click" &&
-                it["x"] != null && it["y"] != null && it["coordinate_ref"] == null && it["target_id"] == null }
-            val result = if (ime && click != null && listOf("x", "y", "target_id").none(action::containsKey)) {
+                it["x"] != null && it["y"] != null && it["coordinate_ref"] == null }
+            val result = if (ime && click != null && listOf("x", "y").none(action::containsKey)) {
                 onChange()
                 JsonObject(action + mapOf("x" to click.getValue("x"), "y" to click.getValue("y")))
             } else action

@@ -11,8 +11,8 @@ import kotlinx.serialization.json.*
 /** One primitive shape for a screen action group of any length. */
 object ScreenActionBatchProtocol {
     val actionFields = linkedMapOf(
-        "click" to setOf("op", "x", "y", "target_id", "coordinate_ref"),
-        "type_text" to setOf("op", "text", "clear", "method", "x", "y", "target_id"),
+        "click" to setOf("op", "x", "y", "coordinate_ref"),
+        "type_text" to setOf("op", "text", "clear", "method", "x", "y"),
         "press_key" to setOf("op", "key"),
         "scroll" to setOf("op", "direction", "amount", "speed", "region"),
         "swipe" to setOf("op", "startX", "startY", "endX", "endY", "duration"),
@@ -21,15 +21,14 @@ object ScreenActionBatchProtocol {
         "wait" to setOf("op", "ms", "until"),
         "screenshot" to setOf("op"),
         // High-level actions that the planner expands into the primitives above.
-        "visit" to setOf("op", "x", "y", "target_id"),
+        "visit" to setOf("op", "x", "y"),
         "collect" to setOf("op", "direction", "amount", "region", "pages")
     )
     val operations: List<String> get() = actionFields.keys.toList()
 
     fun parameters(clearDescription: String) = linkedMapOf(
         "op" to ToolParameter("string", "Screen operation. visit opens the target, captures it and returns with BACK. collect captures the current view, then scrolls and captures for each further page.", true, operations),
-        "target_id" to ToolParameter("string", "Exact target ID from the current observation. Never invent an ID; otherwise use visible x/y coordinates.", false),
-        "coordinate_ref" to ToolParameter("string", "For click only: exact crop_ref from android_read(crop). x/y then use that crop's normalized 0..1000 space. Runtime maps to the original and rejects a stale source. Omit for current full-screen coordinates; cannot combine with target_id.", false),
+        "coordinate_ref" to ToolParameter("string", "For click only: exact crop_ref from android_read(crop). x/y then use that crop's normalized 0..1000 space. Runtime maps to the original and rejects a stale source. Omit for current full-screen coordinates.", false),
         "x" to ToolParameter("integer", "Normalized target X, 0..1000; pair with y.", false, minimum = 0, maximum = 1000),
         "y" to ToolParameter("integer", "Normalized target Y, 0..1000; pair with x.", false, minimum = 0, maximum = 1000),
         "text" to ToolParameter("string", "Exact input text.", false, requiredWhen = mapOf("op" to listOf("type_text"))),

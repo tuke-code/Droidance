@@ -56,21 +56,20 @@ internal class LiveExecution(
     private val delivered = mutableSetOf<Point>()
 
     /** Only one complete model turn at a time. A changed view invalidates the rest of a batch. */
-    suspend fun execute(calls: List<LiveEvent.Call>, view: LiveView, token: Long): List<String> {
+    suspend fun execute(calls: List<LiveEvent.Call>, expected: ByteArray, token: Long): List<String> {
         val results = MutableList(calls.size) { "withheld" }
         if (calls.size !in 1..4 || !valid(token) ||
             calls.map { it.id }.distinct().size != calls.size ||
             (calls.size > 1 && calls.any { it.name != "tap" || LiveActions.requiresConfirmation(it) })) {
             return results
         }
-        val resolved = calls.map { LiveActions.resolve(it, view.points) ?: return results }
-        val expected = view.raw
+        if (calls.any { !LiveActions.validate(it) }) return results
         if (tapEpoch != token || !expected.contentEquals(tapFrame)) {
             tapEpoch = token
             tapFrame = expected
             delivered.clear()
         }
-        for ((index, call) in resolved.withIndex()) {
+        for ((index, call) in calls.withIndex()) {
             currentCoroutineContext().ensureActive()
             if (!valid(token)) break
             val point = if (call.name == "tap") Point(call.arguments.getInt("x"), call.arguments.getInt("y")) else null

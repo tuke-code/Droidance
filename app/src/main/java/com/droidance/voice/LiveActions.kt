@@ -3,7 +3,6 @@
 package com.droidance.voice
 
 import android.os.Bundle
-import com.droidance.core.agent.tools.ModelCoordinateMapper.Point
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,20 +18,18 @@ internal object LiveActions {
             keys.forEach { key ->
                 props.put(key, JSONObject().put("type", if (key == "text") "string" else "integer"))
             }
-            if (name == "tap") props.put("target_id", JSONObject().put("type", "string"))
             props.put("risk", JSONObject().put("type", "string")
                 .put("enum", JSONArray(listOf("routine", "high", "uncertain"))))
             props.put("reason", JSONObject().put("type", "string"))
             val schema = JSONObject().put("type", "object").put("properties", props)
-            schema.put("required", JSONArray(if (name == "tap") listOf("risk") else keys + "risk"))
+            schema.put("required", JSONArray(keys + "risk"))
             put(JSONObject().put("name", name).put("description", "Android $name").put("parameters", schema))
         }
     }
 
     fun validate(call: LiveEvent.Call): Boolean {
+        val keys = fields[call.name] ?: return false
         val args = call.arguments
-        val keys = if (call.name == "tap" && args.has("target_id")) listOf("target_id")
-            else fields[call.name] ?: return false
         if (call.id.isBlank() || args.opt("risk") !in setOf("routine", "high", "uncertain")) return false
         if (args.length() != keys.size + (if (args.has("reason")) 2 else 1)) return false
         val reason = args.opt("reason")
@@ -42,25 +39,15 @@ internal object LiveActions {
         if (call.name in setOf("highlight", "arrow") && requiresConfirmation(call)) return false
         return keys.all { key ->
             val value = call.arguments.opt(key)
-            if (key == "target_id") value is String && value.length in 1..19 && value.all { it in '0'..'9' }
-            else if (key == "text") value is String && value.isNotBlank() && value.length <= 256 && value.none(Char::isISOControl)
+            if (key == "text") value is String && value.isNotBlank() && value.length <= 256 && value.none(Char::isISOControl)
             else value is Int && value in 0..1000
         }
-    }
-
-    fun resolve(call: LiveEvent.Call, points: Map<String, Point>): LiveEvent.Call? {
-        if (!validate(call)) return null
-        if (!call.arguments.has("target_id")) return call
-        val point = points[call.arguments.getString("target_id")] ?: return null
-        val args = JSONObject(call.arguments.toString())
-        args.remove("target_id")
-        return call.copy(arguments = args.put("x", point.x).put("y", point.y)).takeIf(::validate)
     }
 
     fun requiresConfirmation(call: LiveEvent.Call) = call.arguments.opt("risk") != "routine"
 
     fun payload(id: String, call: LiveEvent.Call): Bundle {
-        require(validate(call) && !call.arguments.has("target_id"))
+        require(validate(call))
         return Bundle().apply {
             putString("id", id)
             putString("op", call.name)
