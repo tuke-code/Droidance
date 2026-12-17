@@ -14,6 +14,20 @@ class ScreenChangeSignature(val width: Int, val height: Int, private val luminan
         require(width > 0 && height > 0 && luminance.size == width * height)
     }
 
+    /** Check every sample near a tap independently of motion elsewhere in the viewport. */
+    fun unchangedAround(other: ScreenChangeSignature, x: Int, y: Int, radius: Int, delta: Int): Boolean {
+        if (width != other.width || height != other.height || x !in 0..1000 || y !in 0..1000) return false
+        fun range(center: Int, size: Int) =
+            (center - radius).coerceAtLeast(0) * (size-1) / 1000..
+                ((center + radius).coerceAtMost(1000) * (size-1) + 999) / 1000
+        for (row in range(y, height)) for (column in range(x, width)) {
+            val i = row * width + column
+            if (kotlin.math.abs((luminance[i].toInt() and 255) -
+                    (other.luminance[i].toInt() and 255)) > delta) return false
+        }
+        return true
+    }
+
     /** Fraction of samples whose luminance moved by more than [channelDelta]; null for another geometry. */
     fun changedFraction(other: ScreenChangeSignature, channelDelta: Int): Double? {
         if (other.width != width || other.height != height) return null

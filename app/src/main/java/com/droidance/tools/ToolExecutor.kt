@@ -715,6 +715,19 @@ class ToolExecutor @Inject constructor(
                                            inventoryQuery: String?, maxChars: Int): String =
         capabilityDiscovery.context(packageName, appName, inventoryPackageName, inventoryQuery, maxChars)
 
+    override suspend fun locateTargets(observation: ObservationEnvelope, image: ByteArray, miss: Pair<Int, Int>?): FrameTargets? {
+        val session = observationSession
+        session.frameTargets = null
+        if (session.decisionObservation !== observation) return null
+        val result = try {
+            FrameLocator.locate(image, miss, ruleConfigManager.harnessPolicy().runtimeThresholds.localOcrTimeoutMs)
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { null }
+        if (session.decisionObservation !== observation) return null
+        session.frameTargets = result
+        return result
+    }
+
     override fun screenVisualFingerprint(imagePng: ByteArray): Long? = com.droidance.core.device.agent.ScreenVisualFingerprint.fromBytes(imagePng)
 
     override fun screenChangeSignature(imagePng: ByteArray): com.droidance.core.agent.ScreenChangeSignature? =
@@ -957,7 +970,7 @@ class ToolExecutor @Inject constructor(
             appendValidation = ::appendLocalValidation,
             recordExecutedActionResult = { result -> recordExecutedActionResult(result) },
             coordinateMapper = { currentModelCoordinateMapper },
-            resolveTarget = { id -> observedTargets().resolveModelPoint(id) }
+            resolveTarget = { id -> observationSession.resolvePoint(id) }
         )
         val textInput = TextInputService(
             deviceBackend = deviceBackend,
@@ -1002,7 +1015,7 @@ class ToolExecutor @Inject constructor(
             appendValidation = ::appendLocalValidation,
             recordExecutedActionResult = { result -> recordExecutedActionResult(result) },
             coordinateMapper = { currentModelCoordinateMapper },
-            resolveTarget = { id -> observedTargets().resolveModelPoint(id) },
+            resolveTarget = { id -> observationSession.resolvePoint(id) },
             deviceLocked = {
                 if (executionContextStore.current()?.isVirtualSpace == true) {
                     false
@@ -1160,7 +1173,16 @@ class ToolExecutor @Inject constructor(
         val x = input["x"]?.jsonPrimitive?.intOrNull
         val y = input["y"]?.jsonPrimitive?.intOrNull
         val ref = input["coordinate_ref"]?.jsonPrimitive?.content
-        val point = if (ref == null) x?.let { px -> y?.let { ModelCoordinateMapper.Point(px, it) } } else {
+        val id = input["target_id"]?.jsonPrimitive?.content
+        val detail = observationSession.frameTargets?.detail
+        val point = if (id != null) {
+            if (ref != null) return null
+            val target = observationSession.resolvePoint(id) ?: return null
+            ModelCoordinateMapper.Point(target.first, target.second)
+        } else if (ref == null) x?.let { px -> y?.let { ModelCoordinateMapper.Point(px, it) } }
+        else if (detail != null && detail.ref == ref) {
+            detail.resolve(x ?: return null, y ?: return null) ?: return null
+        } else {
             if (input["target_id"] != null || x == null || y == null) return null
             val frame = observationSession.decisionObservation ?: return null
             val hash = frame.nativeFrameSha256 ?: frame.nativeImagePng?.let {
@@ -1175,7 +1197,7 @@ class ToolExecutor @Inject constructor(
         val physical = point?.let { currentModelCoordinateMapper.toPhysical(it.x, it.y) }
         val mapped = if (ref == null) arguments else JsonObject(input.filterKeys { it != "coordinate_ref" } + mapOf(
             "x" to JsonPrimitive(checkNotNull(point).x), "y" to JsonPrimitive(point.y))).toString()
-        return GroundedClick(mapped, TapRequest(x, y, ref, physical), point?.x, point?.y)
+        return GroundedClick(mapped, TapRequest(if (id == null) x else point?.x, if (id == null) y else point?.y, ref, physical), point?.x, point?.y)
     }
 
     private suspend fun executeGroundedClick(arguments: String, touchInput: TouchInputService, observeAfter: Boolean): ToolExecutionResult {

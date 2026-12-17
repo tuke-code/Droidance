@@ -210,6 +210,8 @@ data class RuntimeThresholds(
     val postActionReusableFrameTtlMs: Long,
     @SerialName("context_budget_percent")
     val contextBudgetPercent: Int,
+    @SerialName("local_ocr_timeout_ms")
+    val localOcrTimeoutMs: Long = 400,
     @SerialName("context_recent_image_limit")
     val contextRecentImageLimit: Int,
     @SerialName("context_receipt_block_size")
@@ -292,6 +294,7 @@ data class RuntimeThresholds(
         require(appFirstOpenLaunchMode in setOf("resume", "reset_task", "fresh"))
         require(postActionReusableFrameTtlMs >= 0)
         require(contextBudgetPercent in 1..100)
+        require(localOcrTimeoutMs in 1L..2000L)
         require(contextRecentImageLimit >= 0)
         require(contextReceiptBlockSize in 1..200)
         require(contextCaptureHistoryMaxImages >= 0)

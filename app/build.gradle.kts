@@ -183,6 +183,7 @@ dependencies {
 
     // 图片加载
     implementation(libs.coil.compose)
+    implementation(libs.mlkit.text.chinese)
 
     // 协程
     implementation(libs.kotlinx.coroutines.android)

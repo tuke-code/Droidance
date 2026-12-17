@@ -43,6 +43,9 @@ internal class ToolObservationSession(
 ) {
     val observationEnvelopeStore = ObservationEnvelopeStore()
     val observedTargetCache = ObservedTargetCache()
+    var frameTargets: com.droidance.core.agent.tools.FrameTargets? = null
+    fun resolvePoint(id: String): Pair<Int, Int>? = frameTargets?.points?.get(id)?.let { it.x to it.y }
+        ?: observedTargetCache.resolveModelPoint(id)
     @Volatile var currentModelCoordinateMapper = ModelCoordinateMapper.identity()
     @Volatile private var currentModelObservationLease: ObservationLease? = null
 
@@ -173,6 +176,7 @@ internal class ToolObservationSession(
                 observation.backendSessionId == execution.backendSessionId &&
                 observation.displayId == execution.displayId
         ) { "Observation binding does not match the current execution context" }
+        if (decisionObservation !== observation) frameTargets = null
         decisionObservation = observation
         bindCurrentModelFrame(
             scale = observation.frameScale,
@@ -333,7 +337,7 @@ internal class ToolObservationSession(
             val effectiveTargetId = targetId ?: pending?.targetId
             val x = targetX ?: pending?.targetX
             val y = targetY ?: pending?.targetY
-            val target = effectiveTargetId?.let { observedTargetCache.resolveModelPoint(it) }
+            val target = effectiveTargetId?.let(::resolvePoint)
                 ?: if (x != null && y != null) x to y else null
             // Both a single action and every group member use the same target check. Samples come
             // from the original uncompressed frame, not a second observation or a decoded JPEG.
@@ -585,6 +589,7 @@ internal class ToolObservationSession(
 
     fun invalidateModelFrameBinding() {
         stopSurfaceSampling()
+        frameTargets = null
         decisionObservation = null
         currentModelCoordinateMapper = ModelCoordinateMapper.identity()
         currentModelObservationLease = null

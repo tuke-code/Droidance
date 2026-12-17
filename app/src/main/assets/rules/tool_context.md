@@ -8,7 +8,7 @@ Identical shared fields are documented on their first tool. Tool summaries and p
   "toolDescriptions": {
     "android_read": "Use op=device for typed battery percentage, charging state, next alarm-clock trigger, Android version and other covered device facts; no screen capture. Also reads Provider data, apps, capabilities, services, clipboard, bound screen (op=screen) and retained crops. Preserve scope, units and truncation; clipboard text needs source association.",
     "android_act": "Prefer documented native/Provider operations for direct device tasks. Open an installed app or grounded Intent, or mutate a Provider. Intent extras use the contract's string/int/long/boolean map with native JSON values. Returns delivery identities and affected-row counts; verify the actual outcome.",
-    "screen_act": "Aim at the visible center. Normalize x/y separately to 0..1000 across the entire image including blank margins. Never add status bar offsets. After an unchanged tap, inspect a tight android_read crop and use its coordinate_ref with crop-local coordinates, or choose a different observed method. Never nudge and retry blindly. Plan the batch from the current frame per batch_contract; a click whose target area changed since that frame is stopped untapped. Read several views in one batch: collect captures views while scrolling, and visit opens an item, captures it and returns with BACK. Each call returns its final frame automatically; screenshots are for intermediate views. Returns partial receipts.",
+    "screen_act": "Use current visual_targets via target_id alone when visually matched. Otherwise normalize the center across the full image including margins (0..1000). After a miss use the supplied detail or request a crop. Never nudge and retry blindly. Plan the batch from the current frame per batch_contract; a click whose target area changed since that frame is stopped untapped. Read several views in one batch: collect captures views while scrolling, and visit opens an item, captures it and returns with BACK. Each call returns its final frame automatically; screenshots are for intermediate views. Returns partial receipts.",
     "shell": "Run Android sh on the frozen backend, a fresh device-wide shell per call; no adb prefix. Prefer android_read for covered typed facts. Data-only commands set expect_screen_change=false. Preserve stdout/stderr, status, truncation and partial effects; use bound screen tools for GUI input.",
     "workspace": "Read/write task files, focus working memory, upsert source-linked records, retrieve cumulative objects and their complete paginated index, journal/artifact evidence or full tool help. Updates use inspected expected_ref where required. Completion deliverables attach saved files by result_index; persistence is not semantic proof.",
     "effect_checkpoint": "Inspect or reconcile a declared persistent effect from original calls and current external evidence. Only confirmed not_applied permits retry; never change effect_key to bypass unknown work.",
@@ -24,7 +24,7 @@ Identical shared fields are documented on their first tool. Tool summaries and p
     "run_skill": "Run a selected skill with its declared inputs and bindings. Inspect execution receipts and actual outcomes; the skill does not expand authorization.",
     "save_skill": "Create or update a reusable skill with its declared files and revision preconditions. Preserve provenance; use source-linked observations, not unverified success claims.",
     "session_read": "Read paginated retained task events, receipts or original artifacts by exact reference; historical images never bind current controls.",
-    "session_search": "Search retained task history for relevant events or artifacts; inspect returned originals when needed.",
+    "session_search": "Search history only for missing prior evidence or explicit recall. Skip for self-contained requests.",
     "skill_source": "Inspect or manage a versioned skill source using the declared operations and revision preconditions.",
     "update_memory": "Save or revise user-authorized memory; keep source scope and existing restrictions.",
     "verify_skill": "Validate a reusable skill version and return actual validation findings; validation does not establish a real device business outcome.",
@@ -47,7 +47,8 @@ Identical shared fields are documented on their first tool. Tool summaries and p
     "verify_skill"
   ],
   "sharedParameterDescriptions": [
-    "task_title", "conversation_title", "task_deadline", "next_reasoning_effort", "action_title", "screen_evidence"
+    "task_title", "conversation_title", "task_deadline", "next_reasoning_effort", "action_title", "screen_evidence",
+    "requirement_checks", "unresolved_requirements", "checkpoint", "notify_user", "goal_complete", "next_check_seconds"
   ],
   "turnMetadataTools": [
     "android_act",
@@ -56,14 +57,7 @@ Identical shared fields are documented on their first tool. Tool summaries and p
     "shell",
     "workspace",
     "task_memo",
-    "effect_checkpoint",
-    "program",
-    "automation",
-    "manage_app_takeover",
-    "run_skill",
     "ask_human",
-    "report_result",
-    "present_result_card",
     "done"
   ],
   "parameterDescriptions": {
@@ -71,6 +65,8 @@ Identical shared fields are documented on their first tool. Tool summaries and p
       "effect_key": "Only for a persistent effect being committed; omit for opening apps or other navigation. Preserve the same key across recovery of that effect."
     },
     "screen_act": {
+      "actions[].coordinate_ref": "Click within supplied detail or android_read crop using its exact crop_ref and local x/y. Omit for full image.",
+      "actions[].target_id": "Exact matching current visual ID. Omit x/y and coordinate_ref.",
       "effect_key": "Only for one persistent commit after its prepared values are verified; omit for navigation, focus and reversible input batches. Preserve the same key across recovery of that commit.",
       "actions[].op": "Screen operation. Prefer collect for consecutive views when further movement needs no new decision. scroll navigates one view. visit opens, captures and returns with BACK. swipe flicks with inertia; drag moves precisely. Follow batch_contract for calibration, correction and decision boundaries. Receipts labeled physical_pixels use device pixels.",
       "actions[].until": "Use change for a standalone visual wait bounded by ms. Omit for fixed pauses.",

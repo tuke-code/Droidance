@@ -42,7 +42,7 @@ class TouchInputService(
             val json = arguments.json()
             val targetId = json.string("target_id")?.trim()?.takeIf(String::isNotBlank)
             val resolvedPoint = targetId?.let(resolveTarget)
-            if (targetId != null && resolvedPoint == null && json.int("x") == null) {
+            if (targetId != null && resolvedPoint == null) {
                 return ToolProtocolResult.failed(
                     code = "TARGET_NOT_FOUND",
                     retryable = false,

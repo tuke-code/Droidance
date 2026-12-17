@@ -627,6 +627,17 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     // A pending computer call always needs the current frame, even if its pixels are unchanged.
     val requestImageMode = if (canAttachScreenshot) pendingScreenshotMode
         else com.droidance.core.agent.tools.ObservationModes.NONE
+    val targetingStart = System.nanoTime()
+    val targets = if (canAttachScreenshot && pendingObservation != null && decisionFrameBytes != null &&
+        !focusedReview && !finalizationRepair && pendingObservation.frameOrigin == (0 to 0)) {
+        toolExecutor.locateTargets(pendingObservation, decisionFrameBytes, observationRecovery.missedTap)
+    } else null
+    val targetingMs = (System.nanoTime() - targetingStart) / 1_000_000L
+    observationRecovery.bindTargets(targets)
+    val targetingFacts = buildString {
+        targets?.description?.takeIf { it.isNotBlank() }?.let { append("[visual_targets $it]") }
+        targets?.detail?.let { append("\n[image_2 crop_ref=${it.ref} source=image_1 local_space=0..1000]") }
+    }
     val freshScreenStateForRound = textObservationForRound
     var contextCapacityText = ""
     val taskRequirements = com.droidance.core.agent.event.TaskRequirementPlan.modelContext(
@@ -894,7 +905,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         taskGoal = taskGoal,
         userUpdates = steerEvents.map { Json.decodeFromString<com.droidance.core.agent.event.UserTextEventPayload>(it.payloadJson).text },
         imageBase64 = pendingScreenshot.takeIf { canAttachScreenshot },
-        imageBase64List = emptyList(),
+        imageBase64List = targets?.detail?.let { listOf(checkNotNull(pendingScreenshot), it.image) }.orEmpty(),
         imageMode = requestImageMode,
         frameSize = pendingFrameSize.takeIf { canAttachScreenshot },
         frameOrigin = pendingFrameOrigin.takeIf { canAttachScreenshot } ?: (0 to 0),
@@ -904,7 +915,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         // findings without requiring a file write. Candidate review uses originals.
         taskResearchNote = null,
         rawObservationId = decisionFrameObservation?.id,
-        taskExecutionFacts = listOf(taskExecutionFacts.takeUnless { focusedReview }.orEmpty(), liveRoundContext)
+        taskExecutionFacts = listOf(taskExecutionFacts.takeUnless { focusedReview }.orEmpty(), liveRoundContext, targetingFacts)
             .filter(String::isNotBlank).joinToString("\n"),
         taskWorkspaceContext = listOf(taskWorkspaceContext, workspaceContent).filter(String::isNotBlank).joinToString("\n"),
         screenUnchanged = false
@@ -983,6 +994,10 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             it.content.toByteArray(Charsets.UTF_8).size +
                 it.toolCalls.orEmpty().sumOf { call -> call.arguments.toByteArray(Charsets.UTF_8).size }
         }.toString(),
+        "local_targeting_ms" to targetingMs.toString(),
+        "local_target_context_chars" to targetingFacts.length.toString(),
+        "local_target_count" to (targets?.points?.size ?: 0).toString(),
+        "local_detail_attached" to (targets?.detail != null).toString(),
         "automatic_history_images" to captureHistory.images.size.toString(),
         "feedback_bytes_retained_locally" to latestResults.flatMap { it.actionFeedback }.filterNot {
             it.contentRef in requestedHistoricalRefs

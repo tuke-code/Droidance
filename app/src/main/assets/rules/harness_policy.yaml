@@ -70,8 +70,9 @@ runtime_thresholds:
   context_budget_percent: 90
   # Send the current frame plus requested sources/collection pages. Superseded navigation
   # frames stay retrievable, without an automatic previous-frame attachment on every round.
+  local_ocr_timeout_ms: 400
   context_recent_image_limit: 0
-  context_receipt_block_size: 12
+  context_receipt_block_size: 4
   # Deliver each new collection in full once. Older pages remain explicitly readable.
   context_capture_history_max_images: 0
   context_capture_history_max_bytes: 0
@@ -154,8 +155,8 @@ memory_context:
   experience_max_updates: 3
   experience_max_chars: 12000
   experience_context_items: 3
-  # Re-query methods when the observed foreground App changes; each recorded refresh replaces the memory context once.
-  experience_refresh_max: 2
+  # Keep the initial memory prefix stable across navigation. Explicit recall remains available.
+  experience_refresh_max: 0
   # Lexical candidates reordered by query overlap plus recent Agent assessments (success adds, failure subtracts per use).
   experience_rank_candidates: 50
   experience_rank_success_weight: 2

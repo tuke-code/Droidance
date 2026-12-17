@@ -51,7 +51,7 @@ class RuntimeProcessClient @Inject constructor(
     val storageTransferred get() = transferMarker.isFile
     fun file(operation: String, path: String, arguments: Bundle = Bundle()): Bundle =
         command("file", Bundle(arguments).apply { putString("operation", operation); putString("path", path) })
-    private val presence = android.os.Binder()
+    private val presence = LocalVisionClient.Endpoint()
     private val connectionLock = Any()
     @Volatile private var connection: IAgentRuntimeOwner? = null
     private val pollStarted = java.util.concurrent.atomic.AtomicBoolean()

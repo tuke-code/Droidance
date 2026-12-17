@@ -131,6 +131,11 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     private var sessionIdentity: String? = null
     private var scope: String? = null
     private val current: ScopeHistory? get() = scopes[scope]
+    private var targets: com.droidance.core.agent.tools.FrameTargets? = null
+    fun bindTargets(value: com.droidance.core.agent.tools.FrameTargets?) { targets = value }
+    var missedTap: Pair<Int, Int>? = null
+        private set
+
     private var coordinateResolver: ((String, Int, Int) -> com.droidance.core.agent.tools.ModelCoordinateMapper.Point?)? = null
 
     fun bindCoordinateSources(observationId: String, contentRef: String,
@@ -141,6 +146,8 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     }
 
     fun reset() {
+        targets = null
+        missedTap = null
         coordinateResolver = null
         sessionIdentity = null
         scope = null
@@ -156,6 +163,8 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         frameHash: String?,
         changeSignature: ScreenChangeSignature? = null
     ) {
+        targets = null
+        missedTap = null
         coordinateResolver = null
         if (this.sessionIdentity != sessionIdentity) reset()
         this.sessionIdentity = sessionIdentity
@@ -230,10 +239,13 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
                     // effect even when the coarse viewport fingerprint stays the same.
                     val similarViewport = java.lang.Long.bitCount(pending.fingerprint xor fingerprint) <= policy.maxFingerprintDistance
                     val visibleEffect = materiallyChanged(pending.signature, changeSignature)
-                    if (changeSignature == null || pending.signature?.changedFraction(changeSignature,
-                            policy.effectChannelDelta)?.let { delta -> delta <= policy.revisitSameFraction } != true) {
-                        it.unchangedTap = false
-                    }
+                    val x = (it.latestArguments["x"] as? JsonPrimitive)?.intOrNull
+                    val y = (it.latestArguments["y"] as? JsonPrimitive)?.intOrNull
+                    it.unchangedTap = it.unchangedTap && similarViewport && !visibleEffect &&
+                        x != null && y != null && changeSignature != null &&
+                        pending.signature?.unchangedAround(changeSignature, x, y, policy.coordinateTolerance,
+                            policy.effectChannelDelta) == true
+                    if (it.unchangedTap) missedTap = checkNotNull(x) to checkNotNull(y)
                     it.count = if (similarViewport && !visibleEffect) it.count + pending.executions else 0
                     it.latestObservationId = observationId
                     it.signature = changeSignature
@@ -245,7 +257,15 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         // An exhausted method applies to the view it was exhausted on. Once that view changed
         // materially, through another action or by itself, the method is available again.
         history.attempts.forEach { (key, attempt) ->
-            if (key !in settledKeys && attempt.count > 0 && materiallyChanged(attempt.signature, changeSignature)) {
+            if (key in settledKeys || attempt.count == 0) return@forEach
+            if (attempt.unchangedTap) {
+                val x = (attempt.latestArguments["x"] as? JsonPrimitive)?.intOrNull
+                val y = (attempt.latestArguments["y"] as? JsonPrimitive)?.intOrNull
+                if (x == null || y == null || changeSignature == null ||
+                    attempt.signature?.unchangedAround(changeSignature, x, y, policy.coordinateTolerance,
+                        policy.effectChannelDelta) != true) attempt.unchangedTap = false
+            }
+            if (materiallyChanged(attempt.signature, changeSignature)) {
                 attempt.count = 0
                 attempt.signature = changeSignature
             }
@@ -323,10 +343,16 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         return (root["actions"] as? JsonArray).orEmpty().mapNotNull { element ->
             val action = element as? JsonObject ?: return@mapNotNull null
             val primitive = com.droidance.core.agent.tools.ScreenActionBatchProtocol.primitive(action) ?: return@mapNotNull null
+            val id = (primitive["target_id"] as? JsonPrimitive)?.content
+            if (id != null) targets?.points?.get(id)?.let { point ->
+                return@mapNotNull JsonObject(primitive.filterKeys { it != "target_id" } + mapOf(
+                    "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y)))
+            }
             val ref = (primitive["coordinate_ref"] as? JsonPrimitive)?.content ?: return@mapNotNull primitive
             val x = (primitive["x"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
             val y = (primitive["y"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
-            val point = coordinateResolver?.invoke(ref, x, y) ?: return@mapNotNull null
+            val point = targets?.detail?.takeIf { it.ref == ref }?.resolve(x, y)
+                ?: coordinateResolver?.invoke(ref, x, y) ?: return@mapNotNull null
             JsonObject(primitive.filterKeys { it != "coordinate_ref" } + mapOf(
                 "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y)))
         }
@@ -580,7 +606,8 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
             attempt.unchangedTap = actions?.size == 1 &&
                 action.arguments["op"] == JsonPrimitive("click") &&
                 result.actionEvidence?.delivery == com.droidance.core.agent.event.ActionDeliveryEvidence.ACTION_DELIVERED &&
-                result.actionEvidence?.transition == com.droidance.core.agent.event.StateTransitionEvidence.UNCHANGED &&
+                result.actionEvidence?.transition in setOf(com.droidance.core.agent.event.StateTransitionEvidence.UNCHANGED,
+                    com.droidance.core.agent.event.StateTransitionEvidence.RAW_CHANGED) &&
                 result.actionEvidence?.goalProgress == com.droidance.core.agent.event.GoalProgressEvidence.NOT_PROVEN &&
                 history.signature != null
             attempt.latestArguments = action.arguments

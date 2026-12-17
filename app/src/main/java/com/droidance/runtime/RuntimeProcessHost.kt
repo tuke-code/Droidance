@@ -241,8 +241,10 @@ object RuntimeProcessHost {
                 "attach" -> {
                     val client = requireNotNull(arguments.getBinder("client"))
                     presentation = client
+                    LocalVisionClient.peer = client
                     client.linkToDeath({ if (presentation == client) {
                         presentation = null
+                        LocalVisionClient.peer = null
                         entry.foreground().update(false)
                         entry.surfaces().setViewerExpanded(false)
                     } }, 0)
