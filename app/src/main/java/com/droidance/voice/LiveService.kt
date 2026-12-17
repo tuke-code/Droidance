@@ -75,8 +75,7 @@ class LiveService : Service() {
         }
         if (running.value) return START_NOT_STICKY
         running.value = true
-        val main = intent.getBooleanExtra("main", false)
-        val title = getString(R.string.live_active, getString(if (main) R.string.voice_main else R.string.voice_virtual))
+        val title = getString(R.string.live_active, getString(R.string.voice_main))
         scope.launch {
             try {
                 foreground(title)
@@ -91,7 +90,7 @@ class LiveService : Service() {
                     check(settings.route(combo) == intent.getStringExtra("route"))
                     val args = Bundle().apply {
                         putBinder("control", control)
-                        putBoolean("main", main)
+                        putBoolean("main", true)
                         putString("id", id)
                     }
                     check(client.transfer("liveStart", args).getBoolean("ready"))
@@ -100,13 +99,11 @@ class LiveService : Service() {
                         withTimeoutOrNull(15 * 60_000L) {
                             val connected: suspend () -> Unit = {
                                 withContext(Dispatchers.Main) {
-                                    if (main) {
-                                        MainControlIsland.started.emit(Unit)
-                                        val foreground = (application as DroidanceApp).foregroundState.foreground
-                                        check(withTimeoutOrNull(3000) { foreground.first { !it } } == false)
-                                        delay(350)
-                                        check(!foreground.value)
-                                    }
+                                    MainControlIsland.started.emit(Unit)
+                                    val foreground = (application as DroidanceApp).foregroundState.foreground
+                                    check(withTimeoutOrNull(3000) { foreground.first { !it } } == false)
+                                    delay(350)
+                                    check(!foreground.value)
                                     updateCaption(title)
                                 }
                             }

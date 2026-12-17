@@ -29,18 +29,15 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -136,10 +133,10 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.first
 
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.focus.onFocusChanged
 
 private val ComposerIconButtonSize = 48.dp
-private val ComposerActionControlSize = 32.dp
 
 /**
  * 底部输入栏
@@ -176,8 +173,6 @@ internal fun ChatInputBar(
     val focusRequester = remember { FocusRequester() }
     val inputInteractionSource = remember { MutableInteractionSource() }
     var isInputFocused by remember { mutableStateOf(false) }
-    // Opening the model menu clears focus to hide the keyboard; keep the controls composed meanwhile.
-    var modelMenuOpen by remember { mutableStateOf(false) }
     var keyboardActivationRequested by remember { mutableStateOf(false) }
     var keyboardFocusAuthorized by remember { mutableStateOf(false) }
     var keyboardActivationId by remember { mutableStateOf(0L) }
@@ -338,34 +333,29 @@ internal fun ChatInputBar(
             if (view.hasWindowFocus()) (view.context as? Activity)?.moveTaskToBack(true)
         }
     }
-    var main by remember { mutableStateOf(false) }
     var speech by remember { mutableStateOf(false) }
-    var confirming by remember { mutableStateOf(false) }
     val liveRunning = com.droidance.voice.LiveService.running.value
     var liveDialog by remember { mutableStateOf(false) }
-    if (liveDialog) LiveEntry(main, isEnabled && !isProcessing && !liveRunning) { liveDialog = false }
     var dictating by remember { mutableStateOf(false) }
-    val mic: @Composable () -> Unit = {
-        IconButton(onClick = { dictating = true }, enabled = isEnabled && !liveRunning) {
-            Icon(painterResource(R.drawable.ic_live_mic), stringResource(R.string.voice_input), Modifier.size(21.dp))
-        }
+    val hasDraft = inputText.isNotBlank() || pendingImageUris.isNotEmpty() || selectedSkills.isNotEmpty()
+    if (liveDialog) LiveEntry(isEnabled && !isProcessing && !liveRunning) { liveDialog = false }
+
+    fun leaveEditor() {
+        keyboardActivationRequested = false
+        keyboardFocusAuthorized = false
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        dismissSkillPicker()
     }
-    if (dictating) VoiceDictation(onDismiss = { dictating = false }) { words ->
-        editorState.edit { replace(selection.min, selection.max, words) }
-        dictating = false
-    }
-    fun submitMessage(confirmed: Boolean = false) {
-        if (liveRunning || !isEnabled ||
-            (inputText.isBlank() && pendingImageUris.isEmpty() && selectedSkills.isEmpty())
-        ) return
-        if (main && !confirmed) { confirming = true; return }
+
+    fun submitMessage() {
+        if (liveRunning || dictating || !isEnabled || !hasDraft) return
         val text = skillSubmissionText(inputText, selectedSkills, draftLabel)
         val requestedSkills = selectedSkills.map { it.requestedSkill() }
         val uris = pendingImageUris
-        val accepted = if (uris.isNotEmpty()) onSendImages(text, uris, ConversationSubmissionMode.QUEUE, requestedSkills, main, speech)
-            else onSendMessage(text, ConversationSubmissionMode.QUEUE, requestedSkills, main, speech)
+        val accepted = if (uris.isNotEmpty()) onSendImages(text, uris, ConversationSubmissionMode.QUEUE, requestedSkills, false, speech)
+            else onSendMessage(text, ConversationSubmissionMode.QUEUE, requestedSkills, false, speech)
         if (!accepted) return
-        main = false
         haptics.confirm()
         keyboardActivationRequested = false
         if (!isProcessing) {
@@ -385,6 +375,7 @@ internal fun ChatInputBar(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color.Transparent)
+            .navigationBarsPadding()
             .padding(bottom = 8.dp)
     ) {
         if (queuedMessages.isNotEmpty()) {
@@ -453,245 +444,192 @@ internal fun ChatInputBar(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {
-                        if (isEnabled) {
+                        if (isEnabled && !dictating) {
                             requestKeyboardActivation()
                         }
                     },
-                shape = AppShapes.Large,
-                isFocused = isInputFocused
+                shape = RoundedCornerShape(28.dp),
+                isFocused = isInputFocused || dictating
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 6.dp)
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
                 ) {
                     ComposerSkillReferences(selectedSkills, isEnabled,
                         onOpen = { skillPreview = it },
                         onRemove = { reference -> selectedSkills = selectedSkills.filterNot { it.selectionKey == reference.selectionKey } })
-                    // Idle and empty: one row with attach, editor and send. Focus or content opens the
-                    // full composer with the model controls; the editor keeps its slot either way.
-                    val compact = !isInputFocused && !modelMenuOpen && inputText.isEmpty() && selectedSkills.isEmpty() &&
-                        pendingImageUris.isEmpty()
-                    val attachButton: @Composable () -> Unit = {
-                        Box {
-                            IconButton(
-                                onClick = {
-                                    keyboardActivationRequested = false
-                                    keyboardFocusAuthorized = false
-                                    focusManager.clearFocus()
-                                    keyboardController?.hide()
-                                    dismissSkillPicker()
-                                    showAttachments = !showAttachments
-                                },
-                                enabled = isEnabled,
-                                modifier = Modifier.size(ComposerIconButtonSize)
-                            ) {
-                                ConversationActionGlyph(
-                                    R.drawable.ic_conversation_add,
-                                    contentDescription = stringResource(R.string.composer_attachment),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
+                    if (dictating) {
+                        VoiceDictation(onDismiss = { dictating = false }) { words ->
+                            editorState.edit {
+                                val start = selection.min
+                                replace(start, selection.max, words)
+                                selection = TextRange(start + words.length)
                             }
-                            DroidanceDropdownMenu(showAttachments && isEnabled,
-                                onDismissRequest = { showAttachments = false }) {
-                                AttachmentPanel(
-                                    onChooseSkill = { showAttachments = false; skillSearch = ""; manualSkillPicker = true },
-                                    onTakePhoto = {
-                                        runCatching { createComposerCameraUri(context) }.onSuccess { uri ->
-                                            pendingCameraUri = uri; cameraLauncher.launch(uri)
-                                        }.onFailure { pendingCameraUri = null; onError(context.getString(R.string.composer_camera_failed)) }
-                                    },
-                                    onPickImage = { imagePicker.launch("image/*") },
-                                    onDismiss = { showAttachments = false }
-                                )
-                            }
+                            dictating = false
                         }
-                    }
-                    val sendButton: @Composable () -> Unit = {
-                        val sendInteractionSource = remember { MutableInteractionSource() }
-                        val isSendPressed by sendInteractionSource.collectIsPressedAsState()
-                        val sendScale by animateFloatAsState(
-                            targetValue = if (isSendPressed) 0.97f else 1f,
-                            animationSpec = tween(
-                                if (isSendPressed) AppMotion.PressMillis else AppMotion.FeedbackMillis,
-                                easing = AppMotion.Settle
-                            ),
-                            label = "sendButtonScale"
-                        )
-                        val canSubmit = isEnabled && !liveRunning &&
-                            (inputText.isNotBlank() || pendingImageUris.isNotEmpty() || selectedSkills.isNotEmpty())
-                        val sendContainerColor by animateColorAsState(
-                            if (canSubmit) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.035f),
-                            tween(AppMotion.FeedbackMillis, easing = AppMotion.Settle),
-                            label = "sendContainerColor"
-                        )
-                        val sendContentColor by animateColorAsState(
-                            if (canSubmit) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.26f),
-                            tween(AppMotion.FeedbackMillis, easing = AppMotion.Settle),
-                            label = "sendContentColor"
-                        )
-                        val sendBorderColor by animateColorAsState(
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = if (canSubmit) 0f else 0.06f),
-                            tween(AppMotion.FeedbackMillis, easing = AppMotion.Settle),
-                            label = "sendBorderColor"
-                        )
-                        IconButton(
-                            onClick = { submitMessage() },
-                            enabled = canSubmit,
-                            interactionSource = sendInteractionSource,
-                            modifier = Modifier.size(ComposerIconButtonSize),
-                        ) {
-                            Surface(
-                                modifier = Modifier
-                                    .size(ComposerActionControlSize)
-                                    .graphicsLayer {
-                                        scaleX = sendScale
-                                        scaleY = sendScale
+                    } else {
+                        val attachButton: @Composable () -> Unit = {
+                            Box {
+                                IconButton(
+                                    onClick = {
+                                        leaveEditor()
+                                        if (modelOptions.isEmpty()) onOpenModelPicker()
+                                        showAttachments = !showAttachments
                                     },
-                                shape = CircleShape,
-                                color = sendContainerColor,
-                                contentColor = sendContentColor,
-                                border = BorderStroke(1.dp, sendBorderColor)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                    enabled = isEnabled,
+                                    modifier = Modifier.size(ComposerIconButtonSize)
+                                ) {
                                     ConversationActionGlyph(
-                                        R.drawable.ic_conversation_send,
-                                        stringResource(R.string.composer_send)
+                                        R.drawable.ic_conversation_add,
+                                        contentDescription = stringResource(R.string.composer_attachment),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                DroidanceDropdownMenu(showAttachments && isEnabled,
+                                    onDismissRequest = { showAttachments = false }) {
+                                    var showModels by remember { mutableStateOf(false) }
+                                    if (showModels) ComposerSelectionControls(
+                                        modelOptions, preferences,
+                                        onModelSelected = { onModelSelected(it); showAttachments = false },
+                                        onDismiss = { showModels = false }
+                                    ) else AttachmentPanel(
+                                        onChooseSkill = { showAttachments = false; skillSearch = ""; manualSkillPicker = true },
+                                        onTakePhoto = {
+                                            runCatching { createComposerCameraUri(context) }.onSuccess { uri ->
+                                                pendingCameraUri = uri; cameraLauncher.launch(uri)
+                                            }.onFailure { pendingCameraUri = null; onError(context.getString(R.string.composer_camera_failed)) }
+                                        },
+                                        onPickImage = { imagePicker.launch("image/*") },
+                                        onDismiss = { showAttachments = false },
+                                        readAloud = speech,
+                                        onToggleRead = { speech = !speech; showAttachments = false },
+                                        modelPicker = {
+                                            val model = preferences.model ?: modelOptions.firstOrNull()
+                                            val auto = stringResource(R.string.composer_model_auto)
+                                            val description = stringResource(R.string.composer_model_description, model?.modelId ?: auto)
+                                            androidx.compose.material3.DropdownMenuItem(
+                                                modifier = Modifier.semantics { contentDescription = description },
+                                                text = { Text(model?.displayName ?: auto, maxLines = 1,
+                                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                                    style = MaterialTheme.typography.bodyMedium) },
+                                                leadingIcon = { Icon(DroidanceIcons.Cpu, null, Modifier.size(AppIconSize.Leading)) },
+                                                trailingIcon = { Icon(DroidanceIcons.ChevronRight, null, Modifier.size(16.dp)) },
+                                                enabled = modelOptions.isNotEmpty(),
+                                                onClick = { onOpenModelPicker(); showModels = true }
+                                            )
+                                        }
                                     )
                                 }
                             }
                         }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 6.dp else 0.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (compact) attachButton()
-                        val editorScroll = rememberScrollState()
-                        BasicTextField(
-                            state = editorState,
-                            enabled = isEnabled,
-                            interactionSource = inputInteractionSource,
-                            modifier = Modifier
-                                .weight(1f)
-                                .focusRequester(focusRequester)
-                                .onFocusChanged { isInputFocused = it.isFocused }
-                                .semantics {
-                                    onClick {
-                                        if (isEnabled) requestKeyboardActivation()
-                                        true
-                                    }
-                                }
-                                .pointerInput(isEnabled) {
-                                    awaitEachGesture {
-                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                        val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                                        if (up != null && isEnabled) requestKeyboardActivation()
-                                    }
-                                }
-                                .onPreviewKeyEvent { event ->
-                                    if (!showMentionPicker || manualSkillPicker || editorState.composition != null ||
-                                        event.type != KeyEventType.KeyDown) false
-                                    else when (event.key) {
-                                        Key.Escape -> { dismissSkillPicker(); true }
-                                        Key.DirectionDown, Key.DirectionUp -> if (suggestions.isEmpty()) false else {
-                                            highlightedSkill = (highlightedSkill + if (event.key == Key.DirectionDown) 1 else -1)
-                                                .mod(suggestions.size)
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            attachButton()
+                            val editorScroll = rememberScrollState()
+                            BasicTextField(
+                                state = editorState,
+                                enabled = isEnabled,
+                                interactionSource = inputInteractionSource,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(focusRequester)
+                                    .onFocusChanged { isInputFocused = it.isFocused }
+                                    .semantics {
+                                        onClick {
+                                            if (isEnabled) requestKeyboardActivation()
                                             true
                                         }
-                                        Key.Enter -> suggestions.getOrNull(highlightedSkill.coerceAtMost(suggestions.lastIndex))
-                                            ?.let { selectSkill(it); true } ?: false
-                                        else -> false
                                     }
-                                },
-                            scrollState = editorScroll,
-                            decorator = { innerTextField ->
-                                OutlinedTextFieldDefaults.DecorationBox(
-                                    value = inputText,
-                                    innerTextField = innerTextField,
-                                    enabled = isEnabled,
-                                    singleLine = false,
-                                    visualTransformation = VisualTransformation.None,
-                                    interactionSource = inputInteractionSource,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                    placeholder = {
-                                        Text(
-                                            text = stringResource(R.string.composer_input_hint),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                                        )
+                                    .pointerInput(isEnabled) {
+                                        awaitEachGesture {
+                                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                            val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                                            if (up != null && isEnabled) requestKeyboardActivation()
+                                        }
+                                    }
+                                    .onPreviewKeyEvent { event ->
+                                        if (!showMentionPicker || manualSkillPicker || editorState.composition != null ||
+                                            event.type != KeyEventType.KeyDown) false
+                                        else when (event.key) {
+                                            Key.Escape -> { dismissSkillPicker(); true }
+                                            Key.DirectionDown, Key.DirectionUp -> if (suggestions.isEmpty()) false else {
+                                                highlightedSkill = (highlightedSkill + if (event.key == Key.DirectionDown) 1 else -1)
+                                                    .mod(suggestions.size)
+                                                true
+                                            }
+                                            Key.Enter -> suggestions.getOrNull(highlightedSkill.coerceAtMost(suggestions.lastIndex))
+                                                ?.let { selectSkill(it); true } ?: false
+                                            else -> false
+                                        }
                                     },
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = Color.Transparent,
-                                        unfocusedBorderColor = Color.Transparent,
-                                        disabledBorderColor = Color.Transparent,
-                                        focusedContainerColor = Color.Transparent,
-                                        unfocusedContainerColor = Color.Transparent,
-                                        disabledContainerColor = Color.Transparent
-                                    ),
-                                    container = {}
-                                )
-                            },
-                            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(
-                                imeAction = ImeAction.Send,
-                                keyboardType = KeyboardType.Text,
-                                showKeyboardOnFocus = keyboardFocusAuthorized
-                            ),
-                            onKeyboardAction = {
-                                if (showMentionPicker && !manualSkillPicker && suggestions.isNotEmpty())
-                                    selectSkill(suggestions[highlightedSkill.coerceIn(0, suggestions.lastIndex)])
-                                else submitMessage()
+                                scrollState = editorScroll,
+                                decorator = { innerTextField ->
+                                    OutlinedTextFieldDefaults.DecorationBox(
+                                        value = inputText,
+                                        innerTextField = innerTextField,
+                                        enabled = isEnabled,
+                                        singleLine = false,
+                                        visualTransformation = VisualTransformation.None,
+                                        interactionSource = inputInteractionSource,
+                                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 8.dp),
+                                        placeholder = {
+                                            Text(
+                                                text = stringResource(R.string.composer_input_hint),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                                            )
+                                        },
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = Color.Transparent,
+                                            unfocusedBorderColor = Color.Transparent,
+                                            disabledBorderColor = Color.Transparent,
+                                            focusedContainerColor = Color.Transparent,
+                                            unfocusedContainerColor = Color.Transparent,
+                                            disabledContainerColor = Color.Transparent
+                                        ),
+                                        container = {}
+                                    )
+                                },
+                                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(
+                                    imeAction = ImeAction.Send,
+                                    keyboardType = KeyboardType.Text,
+                                    showKeyboardOnFocus = keyboardFocusAuthorized
+                                ),
+                                onKeyboardAction = {
+                                    if (showMentionPicker && !manualSkillPicker && suggestions.isNotEmpty())
+                                        selectSkill(suggestions[highlightedSkill.coerceIn(0, suggestions.lastIndex)])
+                                    else submitMessage()
+                                }
+                            )
+
+                            IconButton(onClick = { leaveEditor(); dictating = true },
+                                enabled = isEnabled && !liveRunning, modifier = Modifier.size(ComposerIconButtonSize)) {
+                                Icon(painterResource(R.drawable.ic_live_mic), stringResource(R.string.voice_input),
+                                    Modifier.size(21.dp))
                             }
-                        )
-
-                        if (compact) mic()
-                    }
-
-                    if (!compact) Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 6.dp, end = 6.dp, top = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        attachButton()
-                        ComposerSelectionControls(
-                            modelOptions = modelOptions,
-                            preferences = preferences,
-                            enabled = isEnabled,
-                            onOpenPicker = {
-                                modelMenuOpen = true
-                                keyboardActivationRequested = false
-                                keyboardFocusAuthorized = false
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                            },
-                            onPickerClosed = { modelMenuOpen = false },
-                            onOpenModelPicker = onOpenModelPicker,
-                            onModelSelected = onModelSelected,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = { main = !main }, enabled = isEnabled && !isProcessing,
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
-                            Text(stringResource(if (main) R.string.voice_main else R.string.voice_virtual),
-                                style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            val canAct = isEnabled && !liveRunning && (hasDraft || !isProcessing)
+                            IconButton(
+                                onClick = {
+                                    if (hasDraft) submitMessage()
+                                    else { leaveEditor(); liveDialog = true }
+                                },
+                                modifier = Modifier.size(ComposerIconButtonSize),
+                                enabled = canAct
+                            ) {
+                                val palette = MaterialTheme.colorScheme
+                                Box(Modifier.size(38.dp).background(palette.onSurface.copy(
+                                    alpha = if (canAct) 1f else .24f), CircleShape),
+                                    contentAlignment = Alignment.Center) {
+                                    if (hasDraft) ConversationActionGlyph(R.drawable.ic_conversation_send,
+                                        stringResource(R.string.composer_send), tint = palette.surface)
+                                    else Icon(painterResource(R.drawable.ic_live_wave),
+                                        stringResource(R.string.composer_live), Modifier.size(22.dp), tint = palette.surface)
+                                }
+                            }
                         }
-                        IconButton(onClick = { speech = !speech }, enabled = isEnabled) {
-                            Icon(painterResource(if (speech) R.drawable.ic_live_sound else R.drawable.ic_live_mute),
-                                stringResource(if (speech) R.string.voice_read_off else R.string.voice_read_on), Modifier.size(20.dp))
-                        }
-                        TextButton(onClick = { liveDialog = true }, enabled = isEnabled && !isProcessing && !liveRunning,
-                            modifier = Modifier.width(48.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues()) {
-                            Text(stringResource(R.string.speech_models_live), style = MaterialTheme.typography.labelMedium)
-                        }
-                        mic()
-                        sendButton()
                     }
                 }
             }
@@ -713,10 +651,6 @@ internal fun ChatInputBar(
                 )
             }
         }
-    }
-    if (confirming) MainScreenConfirmation(onDismiss = { confirming = false }) {
-        confirming = false
-        submitMessage(confirmed = true)
     }
     skillPreview?.let { reference -> ComposerSkillDetails(reference) { skillPreview = null } }
 
@@ -806,6 +740,9 @@ private fun AttachmentPanel(
     onChooseSkill: () -> Unit,
     onTakePhoto: () -> Unit,
     onPickImage: () -> Unit,
+    readAloud: Boolean,
+    onToggleRead: () -> Unit,
+    modelPicker: @Composable () -> Unit,
     onDismiss: () -> Unit
 ) {
     Column(Modifier.width(208.dp)) {
@@ -818,6 +755,11 @@ private fun AttachmentPanel(
         AttachmentOption(stringResource(R.string.composer_camera), painterResource(R.drawable.ic_conversation_camera)) {
             onDismiss(); onTakePhoto()
         }
+        androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
+        AttachmentOption(stringResource(if (readAloud) R.string.voice_read_off else R.string.voice_read_on),
+            painterResource(if (readAloud) R.drawable.ic_live_sound else R.drawable.ic_live_mute), onToggleRead)
+        modelPicker()
     }
 }
 

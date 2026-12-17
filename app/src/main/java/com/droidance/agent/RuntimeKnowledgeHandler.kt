@@ -85,7 +85,7 @@ class RuntimeKnowledgeHandler @Inject constructor(
         runCatching {
             if (activeTurn == null) return@runCatching
             val candidate = TurnMemoryCandidateProjector.project(
-                events = eventStore.eventsForThread(activeTurn.scope.threadId),
+                events = eventStore.eventsForTurn(activeTurn.scope.turnId),
                 turnId = activeTurn.scope.turnId
             ) ?: return@runCatching
             sessionIndex.indexCandidate(candidate)

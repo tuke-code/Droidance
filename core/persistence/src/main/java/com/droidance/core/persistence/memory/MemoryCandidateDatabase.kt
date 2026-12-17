@@ -66,6 +66,9 @@ abstract class MemoryCandidateDao {
     @Query("SELECT * FROM memory_candidate_sources WHERE turn_id = :turnId LIMIT 1")
     protected abstract suspend fun sourceForTurn(turnId: String): MemoryCandidateSourceEntity?
 
+    @Query("SELECT * FROM memory_candidate_sources")
+    abstract suspend fun candidateSources(): List<MemoryCandidateSourceEntity>
+
     @Query("SELECT * FROM memory_candidate_sources WHERE candidate_hash = :candidateHash ORDER BY source_through_sequence")
     abstract suspend fun sourcesForCandidate(candidateHash: String): List<MemoryCandidateSourceEntity>
 

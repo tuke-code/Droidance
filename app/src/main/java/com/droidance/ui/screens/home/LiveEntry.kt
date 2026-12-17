@@ -21,7 +21,7 @@ import com.droidance.voice.VoiceSettings
 import kotlinx.coroutines.*
 
 @Composable
-internal fun LiveEntry(main: Boolean, enabled: Boolean, close: () -> Unit) {
+internal fun LiveEntry(enabled: Boolean, close: () -> Unit) {
     val context = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     var config by remember { mutableStateOf(false) }
@@ -33,7 +33,7 @@ internal fun LiveEntry(main: Boolean, enabled: Boolean, close: () -> Unit) {
         else if (selected != null && enabled) {
             runCatching {
                 context.startForegroundService(Intent(context, LiveService::class.java)
-                    .putExtra("main", main).putExtra("combo", combo)
+                    .putExtra("combo", combo)
                     .putExtra("route", selected.route(combo)))
             }.onFailure { Toast.makeText(context, R.string.live_failed, Toast.LENGTH_LONG).show() }
         }
@@ -49,7 +49,7 @@ internal fun LiveEntry(main: Boolean, enabled: Boolean, close: () -> Unit) {
     val saved = settings ?: return
     if (!confirm) return
     val allowed = Settings.canDrawOverlays(context)
-    val screen = stringResource(if (main) R.string.voice_main else R.string.voice_virtual)
+    val screen = stringResource(R.string.voice_main)
     fun dismiss() { close() }
     AlertDialog(onDismissRequest = ::dismiss,
         title = { Text(stringResource(R.string.live_start, screen)) },

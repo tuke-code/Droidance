@@ -10,8 +10,6 @@
     <string name="voice_read_off">Mute replies</string>
     <string name="voice_main">Main screen</string>
     <string name="voice_virtual">Virtual screen</string>
-    <string name="voice_main_confirm">Allow control of this screen?</string>
-    <string name="voice_main_body">For this task, Droidance can send visible screen content to your model and perform actions on this device. Hide sensitive information first. Pause or stop using the floating controls.</string>
     <string name="voice_allow">Allow and start</string>
     <string name="voice_overlay">Allow display over other apps for pause and stop controls. Return here to confirm the task.</string>
     <string name="voice_settings">Open settings</string>

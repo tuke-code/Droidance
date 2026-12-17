@@ -99,6 +99,7 @@ internal class ToolObservationSession(
     }
 
     fun clear() {
+        verifyNextViewLocally = false
         autoCaptureJob?.cancel()
         observationEnvelopeStore.invalidate()
         reusablePostActionFrame = null
@@ -705,6 +706,10 @@ internal class ToolObservationSession(
     )
     @Volatile private var lateProbe: LateProbe? = null
 
+    // After a rejected prediction, settle the next new view locally. Keep doing so
+    // while late content arrives, then resume overlapping verification with inference.
+    @Volatile private var verifyNextViewLocally = false
+
     fun inferenceCheck(frame: ObservationEnvelope): (suspend () -> Boolean)? {
         val probe = lateProbe ?: return null
         if (probe.digest != frame.nativeFrameSha256 || decisionObservation !== frame) {
@@ -720,7 +725,7 @@ internal class ToolObservationSession(
                 localActionVerifier.currentForegroundComponentForContext(execution) != frame.foregroundComponent) return@check false
             val change = changedFractionPpm(execution) ?: return@check false
             val valid = decisionObservation === frame && change <= probe.threshold * 1_000_000
-            if (valid) lateProbe = null
+            if (valid) lateProbe = null else verifyNextViewLocally = true
             valid
         }
     }
@@ -782,6 +787,7 @@ internal class ToolObservationSession(
         // only advances sampling; explicit delays, stillness and final verification still apply.
         val previewLead = if (executionContextStore.current() != null && actionEndedAtElapsedMs != null)
             (policy.initialWaitMs - policy.intervalMs).coerceAtLeast(0) else 0L
+        var checkedLocally = false
         val (readiness, latest) = com.droidance.core.device.tools.PostActionFrameCapture(sampler, { SystemClock.elapsedRealtime() })
             .capture(policy, waitBeforeFrameMs, actionEndedAtElapsedMs, previewLeadMs = previewLead,
                 awaitPreview = { timeout ->
@@ -811,7 +817,10 @@ internal class ToolObservationSession(
                     snapshot.backendSessionId != priorFrame.backendSessionId ||
                     execution?.executionId != priorFrame.executionId || snapshot.displayId != execution.displayId ||
                     snapshot.backendSessionId != execution.backendSessionId) false
-                else {
+                else if (verifyNextViewLocally) {
+                    checkedLocally = true
+                    false
+                } else {
                     lateProbe = LateProbe(frame.sha256, execution, due, policy.changedFraction)
                     true
                 }
@@ -835,6 +844,9 @@ internal class ToolObservationSession(
                 onCapture()
                 it.nativeFrame?.let(onNativeFrame)
             }
+        }
+        if (checkedLocally && readiness.stable && readiness.diagnostics["late_change_recaptures"] == 0L) {
+            verifyNextViewLocally = false
         }
         onReadiness(readiness)
         coroutineContext[ObservationTiming]?.apply {

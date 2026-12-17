@@ -1,6 +1,7 @@
 <resources>
+    <string name="composer_live">Live</string>
     <string name="live_start">Start Live · %1$s?</string>
-    <string name="live_disclosure">%1$s at %2$s will receive the microphone and images of the selected display for up to 15 minutes. Audio replies play aloud. Hide sensitive information. Routine steps run automatically. The model asks for approval for high-risk or uncertain steps and can misjudge risk.</string>
+    <string name="live_disclosure">%1$s at %2$s will receive the microphone and images of the main screen for up to 15 minutes. Audio replies play aloud. Hide sensitive information. Routine steps run automatically. The model asks for approval for high-risk or uncertain steps and can misjudge risk.</string>
     <string name="live_failed">Live ended. Check the connection, voice settings and device access.</string>
     <string name="live_connecting">Connecting…</string>
     <string name="live_active">Live · %1$s</string>

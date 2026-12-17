@@ -9,6 +9,7 @@ import com.droidance.core.persistence.memory.*
 
 import com.droidance.memory.*
 
+import com.droidance.core.agent.event.AgentEventKind
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.decodeFromString
@@ -75,30 +76,49 @@ class SessionIndex @Inject constructor(
             .toList()
     }
 
-    private var rebuiltEventCount = -1
-    private val originalTexts = mutableMapOf<String, String>()
-    private suspend fun rebuildHistoryIfNeeded() {
-        val count = eventStore.count()
-        if (count == rebuiltEventCount) return
-        originalTexts.clear()
-        for (thread in eventStore.activeThreadReadModels()) {
-            val events = eventStore.eventsForThread(thread.metadata.threadId)
-            for (turn in events.filter { it.eventKind == com.droidance.core.agent.event.AgentEventKind.TURN_COMPLETED }) {
-                val candidate = TurnMemoryCandidateProjector.project(events, checkNotNull(turn.turnId)) ?: continue
-                indexCandidate(candidate)
-                val original = events.filter { it.turnId == turn.turnId }.mapNotNull { event ->
-                    when (event.eventKind) {
-                        com.droidance.core.agent.event.AgentEventKind.USER_MESSAGE,
-                        com.droidance.core.agent.event.AgentEventKind.USER_STEER -> json.decodeFromString<com.droidance.core.agent.event.UserTextEventPayload>(event.payloadJson).text
-                        com.droidance.core.agent.event.AgentEventKind.TOOL_FINISHED -> json.decodeFromString<com.droidance.core.agent.event.ToolFinishedEventPayload>(event.payloadJson).result.outputText
-                        else -> null
-                    }
-                }.joinToString("\n")
-                val ref = "episode:${candidate.candidateHash}"
-                originalTexts[ref] = originalTexts[ref].orEmpty() + "\n" + MemorySecretRedactor.redact(original)
+    private data class HistoryEntry(val ref: String, val text: String)
+    private var history = emptyMap<String, HistoryEntry>()
+
+    // A completed turn is immutable. Recheck visibility and order, but replay only
+    // uncached completions. An in-progress tool event cannot invalidate earlier turns.
+    private suspend fun originalTexts(): Map<String, String> {
+        val threads = eventStore.activeThreadReadModels()
+        val completed = eventStore.eventsByKind(AgentEventKind.TURN_COMPLETED).groupBy { it.threadId }
+        val next = mutableMapOf<String, HistoryEntry>()
+        val originals = mutableMapOf<String, StringBuilder>()
+        var sources: Map<String, MemoryCandidateSourceEntity>? = null
+        for (thread in threads) {
+            for (turn in completed[thread.metadata.threadId].orEmpty().sortedBy { it.sequence }) {
+                val entry = history[turn.eventId] ?: run {
+                    val turnId = checkNotNull(turn.turnId)
+                    val events = eventStore.eventsForTurn(turnId)
+                    if (events.none { it.eventId == turn.eventId }) return@run null
+                    // On cold start, finalized turns usually already have a durable
+                    // candidate. Avoid serializing every call and re-writing its source.
+                    if (sources == null) sources = dao.candidateSources().associateBy { it.turnId }
+                    val hash = sources?.get(turnId)?.takeIf {
+                        it.sourceThroughSequence == events.last().sequence
+                    }?.candidateHash ?: TurnMemoryCandidateProjector.project(events, turnId)?.let {
+                        indexCandidate(it)
+                        it.candidateHash
+                    } ?: return@run null
+                    val original = events.mapNotNull { event ->
+                        when (event.eventKind) {
+                            AgentEventKind.USER_MESSAGE, AgentEventKind.USER_STEER ->
+                                json.decodeFromString<com.droidance.core.agent.event.UserTextEventPayload>(event.payloadJson).text
+                            AgentEventKind.TOOL_FINISHED ->
+                                json.decodeFromString<com.droidance.core.agent.event.ToolFinishedEventPayload>(event.payloadJson).result.outputText
+                            else -> null
+                        }
+                    }.joinToString("\n")
+                    HistoryEntry("episode:$hash", MemorySecretRedactor.redact(original))
+                } ?: continue
+                next[turn.eventId] = entry
+                originals.getOrPut(entry.ref) { StringBuilder() }.append('\n').append(entry.text)
             }
         }
-        rebuiltEventCount = count
+        history = next
+        return originals.mapValues { it.value.toString() }
     }
 
     private val searchMutex = kotlinx.coroutines.sync.Mutex()
@@ -109,14 +129,18 @@ class SessionIndex @Inject constructor(
         searchMutex.lock()
         try {
             require(scope in setOf("all", "profile", "long_term", "episode")) { "Invalid memory scope" }
-            rebuildHistoryIfNeeded()
+            val originalTexts = originalTexts()
             val episodes = dao.allCandidates().filter { it.version == MEMORY_CANDIDATE_VERSION }
             val memorySnapshot = durableMemoryStore.contextSnapshot().requireAvailable()
             val durable = memorySnapshot.entries
             val texts = durable.associate { it.ref to "${it.ref} ${it.category} ${it.content}" } +
                 episodes.associate { "episode:${it.candidateHash}" to (it.searchText + "\n" + originalTexts["episode:${it.candidateHash}"].orEmpty()) }
-            val indexed = texts.map { (ref, text) -> MemorySearchEntity(ref, ref.substringBefore(':'),
-                tokenizeMemoryQuery(text).joinToString(" "), memoryHash(text)) }
+            val existing = dao.searchIndex().associateBy { it.ref }
+            val indexed = texts.map { (ref, text) ->
+                val digest = memoryHash(text)
+                existing[ref]?.takeIf { it.revision == digest && it.scope == ref.substringBefore(':') }
+                    ?: MemorySearchEntity(ref, ref.substringBefore(':'), tokenizeMemoryQuery(text).joinToString(" "), digest)
+            }
             dao.synchronizeSearch(indexed)
             val revision = memoryHash(indexed.sortedBy { it.ref }.joinToString("\n") { "${it.ref}:${it.revision}" })
             val queryHash = memoryHash("$scope\u0000$query")
@@ -134,9 +158,10 @@ class SessionIndex @Inject constructor(
             }.mapTo(mutableSetOf()) { it.ref }
             val hits = (indexed.filter { it.ref in exactRefs } + matched).distinctBy { it.ref }
                 .filter { scope == "all" || it.scope == scope }
-                .sortedWith(compareByDescending<MemorySearchEntity> { it.ref in exactRefs }
-                    .thenByDescending { MemoryQueryRelevance.score(texts[it.ref].orEmpty().lowercase(), tokens) }
-                    .thenBy { it.ref })
+                .map { it to if (tokens.isEmpty()) 0 else MemoryQueryRelevance.score(texts[it.ref].orEmpty().lowercase(), tokens) }
+                .sortedWith(compareByDescending<Pair<MemorySearchEntity, Int>> { it.first.ref in exactRefs }
+                    .thenByDescending { it.second }.thenBy { it.first.ref })
+                .map { it.first }
             val page = hits.drop(offset).take(limit.coerceIn(1, 10))
             val methodPage = if (scope == "all") experiences.formatSearch(query, limit, null) else null
             val next = offset + page.size

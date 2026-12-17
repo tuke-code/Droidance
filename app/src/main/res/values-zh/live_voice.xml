@@ -10,8 +10,6 @@
     <string name="voice_read_off">关闭回复朗读</string>
     <string name="voice_main">主屏</string>
     <string name="voice_virtual">虚拟屏</string>
-    <string name="voice_main_confirm">允许操作主屏？</string>
-    <string name="voice_main_body">本次任务中，Droidance 可以将主屏画面发送给所选模型，并在手机上执行操作。请先隐藏敏感信息。可随时通过悬浮岛暂停或结束任务。</string>
     <string name="voice_allow">允许并开始</string>
     <string name="voice_overlay">请允许显示在其他应用上层，以便随时暂停和结束。返回后请重新确认任务。</string>
     <string name="voice_settings">前往设置</string>

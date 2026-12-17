@@ -13,11 +13,12 @@ Record a notable change in `Unreleased` within the same pull request that implem
 - Stream spoken replies with Qwen or Doubao. In Combo mode, speech starts as the reply is generated and stops when you speak. System and OpenAI-compatible voices read one phrase at a time.
 - Pair a vision model such as DeepSeek with Qwen ASR, Doubao ASR or Soniox streaming transcription and a separate voice. Live sessions now adapt to screen changes, support interruptions, and show captions and session statistics in the floating controls.
 - Set dictation and read-aloud services independently of your chat model. Start a Live audio and screen session with Qwen, OpenAI, Gemini or Doubao with automatic routine steps and individual approval for actions the model flags as high-risk or uncertain.
-- Choose main-screen control for a single task with explicit confirmation. Use the floating controls to pause, redirect or stop. Virtual space remains the default.
 - Dictate a message or a correction using the system speech service and optionally listen to replies.
 
 ### Changed
 
+- Type and dictate in one field. Open Live from an empty field for main-screen control. Regular tasks use the virtual display. Model selection and read-aloud are under the plus button.
+- Reuse indexed history during searches, group independent actions on visible controls and check loading screens locally after a discarded prediction.
 - Shorten screen waits during drags and page collection. Reuse recent gesture feedback to avoid stalled retries, overlap late screen checks with planning, and discard decisions when the view changes.
 - Interrupt pending steps when you redirect a running task. Monitor virtual screen changes locally during actions and loading, and shorten routine screen requests.
 - Prepare complete tool arguments while the response is still streaming. Discard interrupted actions before execution.
