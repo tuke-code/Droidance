@@ -136,6 +136,7 @@ class ToolExecutor @Inject constructor(
         val textInputIdempotencyGuard: TextInputIdempotencyGuard = TextInputIdempotencyGuard()
         @Volatile var lastExecutionDisplayId: Int? = null
         @Volatile var pendingExecutionFallback: PendingExecutionFallback? = null
+        var editorTap: EditorTap? = null
         var screenSequence: ScreenActionSequence? = null
         var screenSequenceBefore: LocalActionEvidence.ObservationLite? = null
         var screenSequenceGeometry: com.droidance.agent.device.PhysicalDisplaySnapshot? = null
@@ -717,14 +718,18 @@ class ToolExecutor @Inject constructor(
 
     override suspend fun locateTargets(observation: ObservationEnvelope, image: ByteArray, miss: Pair<Int, Int>?): FrameTargets? {
         val session = observationSession
-        session.frameTargets = null
-        if (session.decisionObservation !== observation) return null
+        synchronized(session) {
+            if (session.decisionObservation !== observation) return null
+            session.frameTargets = null
+        }
         val result = try {
             FrameLocator.locate(image, miss, ruleConfigManager.harnessPolicy().runtimeThresholds.localOcrTimeoutMs)
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { null }
-        if (session.decisionObservation !== observation) return null
-        session.frameTargets = result
+        synchronized(session) {
+            if (session.decisionObservation !== observation) return null
+            session.frameTargets = result
+        }
         return result
     }
 
@@ -770,6 +775,7 @@ class ToolExecutor @Inject constructor(
         if (toolTurnServices.currentOrNull() == null) return
         observeScreenTool.invalidateCache()
         pendingExecutionFallback = null
+        taskState.editorTap = null
         textInputIdempotencyGuard.reset()
         synchronized(actionDeliveryByToolCall) { actionDeliveryByToolCall.clear() }
     }
@@ -857,6 +863,10 @@ class ToolExecutor @Inject constructor(
         }
         if (!success) return
         observationSession.lastActionEndedAtElapsedMs = SystemClock.elapsedRealtime()
+        val tap = result.actionEvent as? ExecutedActionEvent.Tap
+        taskState.editorTap = if (tap != null && result.textInputEvidence == null)
+            EditorTap(ModelCoordinateMapper.Point(tap.x, tap.y), observationSession.decisionObservation)
+        else null
     }
 
     fun currentExecutionDisplayId(): Int? = lastExecutionDisplayId
@@ -981,6 +991,7 @@ class ToolExecutor @Inject constructor(
                 observationSession.captureTextInputObservation()
             },
             stagePostActionObservation = { observationSession.stageReusablePostActionFrame(it) },
+            attestFocus = ::attestEditorFocus,
             verifyTextDelivery = ::verifyTextDelivery,
             inputFocusProbeTimeoutMs = ::inputFocusProbeTimeoutMs,
             resolveSemanticTarget = { query ->
@@ -1759,6 +1770,7 @@ class ToolExecutor @Inject constructor(
     }
 
     override fun resetTextInputTransactions() {
+        taskState.editorTap = null
         textInputIdempotencyGuard.reset()
     }
 
@@ -1768,6 +1780,7 @@ class ToolExecutor @Inject constructor(
         completionState.reset()
         harnessUtilityState.reset()
         pendingExecutionFallback = null
+        taskState.editorTap = null
         textInputIdempotencyGuard.reset()
     }
 
@@ -1893,7 +1906,40 @@ class ToolExecutor @Inject constructor(
         return appendLocalValidation(ToolProtocolResult.accepted("Tap delivered: $label"), validation)
     }
 
-    /** Rendering readiness uses small samples; only the final full frame becomes evidence. */
+    private class EditorTap(val point: ModelCoordinateMapper.Point, val source: ObservationEnvelope?)
+
+    // A window token can remain identical across adjacent fields. Reject an unchanged
+    // tap region before sending destructive replacement keys. Visual feedback alone
+    // is not proof of the destination or of the final editor contents.
+    private suspend fun attestEditorFocus(requested: ModelCoordinateMapper.Point?, id: String?): Boolean? {
+        val tap = taskState.editorTap
+        val point = requested ?: tap?.point ?: return null
+        val source = if (requested != null) observationSession.decisionObservation else tap?.source
+        source ?: return false
+        val current = observationSession.decisionObservation ?: return false
+        if (current.executionId != source.executionId || current.backendSessionId != source.backendSessionId ||
+            current.displayId != source.displayId || current.rotationDegrees != source.rotationDegrees ||
+            current.physicalFrameSize != source.physicalFrameSize) return false
+        val size = source.physicalFrameSize ?: return false
+        val bytes = source.nativeImagePng ?: return false
+        val box = id?.let { observationSession.frameTargets?.bounds?.get(it) }?.let {
+            currentModelCoordinateMapper.toPhysicalBounds(it.left, it.top, it.right, it.bottom)
+        }
+        val points = EditorRegion.samples(point, box, size)
+        val before = EditorRegion.read(bytes, points, size) ?: return false
+        val start = SystemClock.elapsedRealtime()
+        val budget = minOf(inputFocusProbeTimeoutMs(), ruleConfigManager.harnessPolicy().runtimeThresholds.localOcrTimeoutMs)
+        do {
+            val sample = deviceBackend.samplePixels(points) ?: return false
+            if (sample.displayId != source.displayId || sample.backendSessionId != source.backendSessionId ||
+                sample.rotationDegrees != source.rotationDegrees || sample.width != size.first ||
+                sample.height != size.second || sample.colors.size != before.size) return false
+            if (sample.capturedElapsedMs >= start && EditorRegion.responded(before, sample.colors)) return true
+            kotlinx.coroutines.delay(32)
+        } while (SystemClock.elapsedRealtime() - start < budget)
+        return false
+    }
+
 
     private suspend fun verifyTextDelivery(
         text: String,
@@ -1902,7 +1948,11 @@ class ToolExecutor @Inject constructor(
         clear: Boolean,
         targetFocusAttested: Boolean
     ): Boolean {
-        return false
+        if (!targetFocusAttested || !clear || focusPoint == null || text.isBlank()) return false
+        val frame = deviceBackend.lastScreenFrame() ?: return false
+        if (frame.displayId != observation.displayId || frame.contentHash != observation.screenHash) return false
+        return EditorRegion.containsValue(frame.pngBytes, focusPoint, text,
+            ruleConfigManager.harnessPolicy().runtimeThresholds.localOcrTimeoutMs)
     }
 
     private fun inputFocusProbeTimeoutMs(): Long =

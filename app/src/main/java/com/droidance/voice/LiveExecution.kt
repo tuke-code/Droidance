@@ -3,6 +3,7 @@
 package com.droidance.voice
 
 import android.os.SystemClock
+import com.droidance.core.agent.tools.ModelCoordinateMapper.Point
 import com.droidance.runtime.RuntimeProcessClient
 import kotlinx.coroutines.*
 import java.util.concurrent.atomic.AtomicInteger
@@ -50,17 +51,32 @@ internal class LiveExecution(
         }
     }
 
+    private var tapEpoch = -1L
+    private var tapFrame: ByteArray? = null
+    private val delivered = mutableSetOf<Point>()
+
     /** Only one complete model turn at a time. A changed view invalidates the rest of a batch. */
-    suspend fun execute(calls: List<LiveEvent.Call>, expected: ByteArray, token: Long): List<String> {
+    suspend fun execute(calls: List<LiveEvent.Call>, view: LiveView, token: Long): List<String> {
         val results = MutableList(calls.size) { "withheld" }
-        if (calls.size !in 1..4 || calls.any { !LiveActions.validate(it) } ||
+        if (calls.size !in 1..4 || !valid(token) ||
             calls.map { it.id }.distinct().size != calls.size ||
             (calls.size > 1 && calls.any { it.name != "tap" || LiveActions.requiresConfirmation(it) })) {
             return results
         }
-        for ((index, call) in calls.withIndex()) {
+        val resolved = calls.map { LiveActions.resolve(it, view.points) ?: return results }
+        val expected = view.raw
+        if (tapEpoch != token || !expected.contentEquals(tapFrame)) {
+            tapEpoch = token
+            tapFrame = expected
+            delivered.clear()
+        }
+        for ((index, call) in resolved.withIndex()) {
             currentCoroutineContext().ensureActive()
             if (!valid(token)) break
+            val point = if (call.name == "tap") Point(call.arguments.getInt("x"), call.arguments.getInt("y")) else null
+            if (point != null && delivered.any {
+                    kotlin.math.abs(point.x - it.x) <= 5 && kotlin.math.abs(point.y - it.y) <= 5
+                }) continue
             if (LiveActions.requiresConfirmation(call)) {
                 reviewing = true
                 frames.pause(true)
@@ -92,9 +108,13 @@ internal class LiveExecution(
             if (ok) stats.actions.incrementAndGet()
             results[index] = if (ok) "input delivered" else "input failed"
             if (!ok) break
+            if (point != null) delivered.add(point)
             val after = frames.settled()
             stats.actionMs = SystemClock.elapsedRealtime() - started
-            if (!after.contentEquals(expected)) break
+            if (!after.contentEquals(expected)) {
+                delivered.clear()
+                break
+            }
         }
         return results
     }

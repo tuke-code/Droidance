@@ -4,12 +4,22 @@ package com.droidance.voice
 
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Base64
+import com.droidance.core.agent.tools.ModelCoordinateMapper.Point
+import com.droidance.tools.FrameLocator
 import com.droidance.runtime.RuntimeProcessClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
+
+/** Only raw pixels may authorize input. Numbered pixels and their map travel together. */
+internal class LiveView(
+    val raw: ByteArray,
+    val image: ByteArray = raw,
+    val points: Map<String, Point> = emptyMap()
+)
 
 /** Lightweight samples only schedule observations. They never authorize input. */
 internal class LiveFrames(private val client: RuntimeProcessClient, private val id: String) {
@@ -34,6 +44,26 @@ internal class LiveFrames(private val client: RuntimeProcessClient, private val 
         private set
     @Volatile var changedTiles = 0L
         private set
+
+    private val preparation = Mutex()
+    private var prepared: LiveView? = null
+
+    // Prepare only frames selected for a request, outside the capture and input lock.
+    suspend fun view(raw: ByteArray): LiveView = preparation.withLock {
+        prepared?.takeIf { raw.contentEquals(it.raw) }?.let { return@withLock it }
+        val view = try {
+            val targets = FrameLocator.locate(raw, null, 80L)
+            if (targets?.markedImage != null && targets.points.isNotEmpty()) {
+                LiveView(raw, Base64.decode(targets.markedImage, Base64.DEFAULT), targets.points)
+            } else LiveView(raw)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            LiveView(raw)
+        }
+        prepared = view
+        view
+    }
 
     private fun now() = SystemClock.elapsedRealtime()
 

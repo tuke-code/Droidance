@@ -349,6 +349,7 @@ object ScreenActionBatchPlanner {
             }
             if (coordinateRef != null && targetId != null) invalid("coordinate_ref cannot be combined with target_id")
             val (x, y) = action.targetPoint()
+            if (targetId != null && x != null) invalid("target_id cannot be combined with coordinates")
             if (targetId == null && (x == null || y == null)) invalid("requires target_id or both x and y")
             MappedScreenAction(
                 sourceOperation = type,
@@ -375,6 +376,7 @@ object ScreenActionBatchPlanner {
                 else TextInputMethod.SHORTCUT
             val targetId = action.string("target_id")?.trim()?.takeIf(String::isNotBlank)
             val (x, y) = action.targetPoint()
+            if (targetId != null && x != null) invalid("target_id cannot be combined with coordinates")
             MappedScreenAction(
                 sourceOperation = type,
                 operation = ScreenBatchOperation.TYPE_TEXT,

@@ -39,27 +39,6 @@ object ToolResultContextRenderer {
         }.toString()
     }
 
-    /** Compact only older, confirmed navigation receipts. Keep collection, input,
-     * unknown delivery, diagnostic and structured evidence in the full projection. */
-    internal fun renderPastNavigation(item: ToolResultAgentItem): String {
-        val result = item.result
-        val evidence = result.actionEvidence ?: return render(item)
-        val count = result.metrics["batch_completed_actions"]
-        if (!result.isVerifiedSuccess || count == null || count <= 0 ||
-            count != result.metrics["batch_requested_actions"] || result.diagnosticCode != null ||
-            evidence.delivery != com.droidance.core.agent.event.ActionDeliveryEvidence.ACTION_DELIVERED ||
-            evidence.transition !in setOf(com.droidance.core.agent.event.StateTransitionEvidence.STATE_CHANGED,
-                com.droidance.core.agent.event.StateTransitionEvidence.RAW_CHANGED) ||
-            result.tapCoordinates.size.toLong() != count || result.batchScreenshots.isNotEmpty() ||
-            result.data != null || result.dataRef != null || result.coverage != null ||
-            result.historicalAttachment != null || result.sourceRef != null ||
-            result.validation?.noProgressCount?.let { it > 0 } == true) return render(item)
-        return "[completed=$count delivery=${evidence.delivery} transition=${evidence.transition} " +
-            "progress=${evidence.goalProgress} taps=" + result.tapCoordinates.joinToString(";") {
-                it.receiptPoint()
-            } + " event_ref=${item.itemId}]"
-    }
-
     /** Only shorten a confirmed batch header. Preserve every action, evidence line and diagnostic. */
     internal fun inlineReceipt(result: ToolExecutionResult, text: String): String {
         if (result.executionStatus != ToolExecutionStatus.SUCCEEDED || !text.startsWith(BATCH_COMPLETION_PREFIX)) return text

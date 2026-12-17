@@ -8,7 +8,9 @@ import kotlin.math.roundToInt
 data class FrameTargets(
     val points: Map<String, ModelCoordinateMapper.Point>,
     val description: String,
-    val detail: Detail? = null
+    val detail: Detail? = null,
+    val bounds: Map<String, ModelCoordinateMapper.Bounds> = emptyMap(),
+    val markedImage: String? = null
 ) {
     data class Detail(val ref: String, val image: String, val left: Int, val top: Int,
                       val width: Int, val height: Int, val sourceWidth: Int, val sourceHeight: Int) {

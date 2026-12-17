@@ -27,12 +27,13 @@ internal class LiveSession(
     private val execution = LiveExecution(client, id, visible, confirm, stats)
     private val audio = execution.audio
     private val frames = execution.frames
-    private data class Inbound(val epoch: Long, val events: List<LiveEvent>, val image: ByteArray?)
+    private data class Inbound(val epoch: Long, val events: List<LiveEvent>, val image: LiveView?)
     private val events = Channel<Inbound>(128)
     private val upload = Mutex()
-    @Volatile private var lastImage: ByteArray? = null
+    @Volatile private var lastImage: LiveView? = null
     @Volatile private var disconnected = false
-    @Volatile private var responseFrame: ByteArray? = null
+    private var responseFrame: LiveView? = null
+    private var responseStarted = false
     private var sentAt = 0L
     private lateinit var socket: WebSocket
     private lateinit var setup: String
@@ -48,9 +49,18 @@ internal class LiveSession(
         if (parsed.any { it == LiveEvent.Interrupted || it == LiveEvent.Failed }) {
             execution.interrupt()
             responseFrame = null
+            responseStarted = false
         }
-        if (LiveEvent.Started in parsed) responseFrame = lastImage
-        if (!events.trySend(Inbound(execution.epoch, parsed, responseFrame ?: lastImage)).isSuccess) disconnect()
+        if (LiveEvent.Started in parsed) {
+            responseFrame = lastImage
+            responseStarted = true
+        }
+        val view = if (responseStarted) responseFrame else lastImage
+        if (parsed.any { it is LiveEvent.Call }) {
+            responseFrame = null
+            responseStarted = false
+        }
+        if (!events.trySend(Inbound(execution.epoch, parsed, view)).isSuccess) disconnect()
     }
 
     private val listener = object : WebSocketListener() {
@@ -71,17 +81,19 @@ internal class LiveSession(
     private suspend fun publish(priority: Boolean) = upload.withLock {
         if (execution.reviewing) return@withLock
         var latest = frames.latest()
-        if (latest.contentEquals(lastImage)) return@withLock
+        if (latest.contentEquals(lastImage?.raw)) return@withLock
         val wait = sentAt + protocol.frameIntervalMs - SystemClock.elapsedRealtime()
         if (wait > 0) {
             if (!priority) return@withLock
             delay(wait)
             latest = frames.latest()
         }
-        if (!execution.reviewing && !latest.contentEquals(lastImage)) {
-            send(protocol.image(Base64.encodeToString(latest, Base64.NO_WRAP)))
+        if (!execution.reviewing && !latest.contentEquals(lastImage?.raw)) {
+            val view = frames.view(latest)
+            if (execution.reviewing || disconnected) return@withLock
+            send(protocol.image(Base64.encodeToString(view.image, Base64.NO_WRAP)))
             sentAt = SystemClock.elapsedRealtime()
-            lastImage = latest
+            lastImage = view
             stats.images.incrementAndGet()
         }
     }
@@ -144,7 +156,6 @@ internal class LiveSession(
                 }
                 val calls = group.filterIsInstance<LiveEvent.Call>()
                 if (calls.isEmpty()) continue
-                responseFrame = null
                 val sent = early
                 early = null
                 val remaining = if (sent == null) calls else {

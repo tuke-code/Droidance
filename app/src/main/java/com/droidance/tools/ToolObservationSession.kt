@@ -43,7 +43,8 @@ internal class ToolObservationSession(
 ) {
     val observationEnvelopeStore = ObservationEnvelopeStore()
     val observedTargetCache = ObservedTargetCache()
-    var frameTargets: com.droidance.core.agent.tools.FrameTargets? = null
+    @Volatile var frameTargets: com.droidance.core.agent.tools.FrameTargets? = null
+    @Synchronized
     fun resolvePoint(id: String): Pair<Int, Int>? = frameTargets?.points?.get(id)?.let { it.x to it.y }
         ?: observedTargetCache.resolveModelPoint(id)
     @Volatile var currentModelCoordinateMapper = ModelCoordinateMapper.identity()
@@ -169,6 +170,7 @@ internal class ToolObservationSession(
         )
     }
 
+    @Synchronized
     fun bindModelFrame(observation: ObservationEnvelope) {
         val execution = executionContextStore.requireCurrent()
         require(
@@ -587,6 +589,7 @@ internal class ToolObservationSession(
     private fun captureObservationPixelReference(observation: ObservationEnvelope): ObservationPixelReference? =
         observation.pixelReference
 
+    @Synchronized
     fun invalidateModelFrameBinding() {
         stopSurfaceSampling()
         frameTargets = null

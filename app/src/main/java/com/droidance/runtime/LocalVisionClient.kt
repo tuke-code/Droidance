@@ -24,6 +24,8 @@ internal object LocalVisionClient {
     private val recognizer by lazy { TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()) }
     @Volatile var peer: IBinder? = null
 
+    private val localEndpoint by lazy { Endpoint() }
+
     class Endpoint : Binder() {
         private val busy = AtomicBoolean()
         override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -70,7 +72,7 @@ internal object LocalVisionClient {
     }
 
     suspend fun read(image: ByteArray, timeoutMs: Long): List<Pair<String, Rect>> {
-        val endpoint = peer ?: return emptyList()
+        val endpoint = peer ?: if (Process.myUid() == SHELL_UID) return emptyList() else localEndpoint
         if (image.size > LIMIT) return emptyList()
         val result = CompletableDeferred<List<Pair<String, Rect>>>()
         val receiver = object : Binder() {

@@ -39,6 +39,7 @@ data class ObservationRecoveryPolicy(
     val revisitMinAppearances: Int = 3,
     val dragHistorySize: Int = 4,
     val unchangedDragLimit: Int = 2,
+    val stationaryTapLimit: Int = 3,
     val unchangedTapTolerance: Int = 0
 ) {
     fun validate() {
@@ -47,6 +48,7 @@ data class ObservationRecoveryPolicy(
         require(maxCurrentFrameCrops > 0)
         require(maxFingerprintDistance in 0..64 && coordinateTolerance > 0 && maxOscillationCycles > 0)
         require(revisitSameFraction >= 0.0 && revisitSameFraction < effectChangeFraction && revisitMinAppearances >= 2)
+        require(stationaryTapLimit in 2..6)
         require(unchangedTapTolerance in 0..coordinateTolerance)
         require(unchangedDragLimit in 2..dragHistorySize && dragHistorySize <= 16)
         require(actions.isNotEmpty() && refreshAfterDiagnostics.isNotEmpty())
@@ -106,6 +108,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     private class ScopeHistory {
         val drags = mutableListOf<Drag>()
         val stationarySteps = mutableListOf<List<String>>()
+        var escalated = false
         fun stationaryPeriod(): Int? = (1..3).firstOrNull { period ->
             val n = stationarySteps.size
             n >= 2 * period && stationarySteps.takeLast(period) == stationarySteps.subList(n - 2 * period, n - period)
@@ -230,6 +233,8 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
                 if (history.stationarySteps.size > 6) history.stationarySteps.removeAt(0)
             } else history.stationarySteps.clear()
         }
+        if (stationaryTaps < policy.stationaryTapLimit && history.oscillationCycles < policy.maxOscillationCycles)
+            history.escalated = false
         val settledKeys = mutableSetOf<String>()
         history.pending.forEach { pending ->
             if (pending.observationId != observationId) {
@@ -466,15 +471,43 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
             put("actions", JsonArray(listOf(action)))
         } else action
 
+    private val stationaryTaps: Int
+        get() = current?.stationarySteps?.takeLastWhile { step ->
+            step.singleOrNull()?.startsWith("${DeviceToolNames.SCREEN_ACT}:click\u0000") == true
+        }?.size ?: 0
+
+    fun takeReplanRequest(): Boolean {
+        val history = current ?: return false
+        if (history.escalated || (stationaryTaps < policy.stationaryTapLimit &&
+                history.oscillationCycles < policy.maxOscillationCycles)) return false
+        history.escalated = true
+        return true
+    }
+
+    // With no visible response to successive taps, require a new coordinate source.
+    // A numbered target, a clean crop, and other navigation methods remain available.
+    private fun requiresGrounding(tool: String, arguments: String): Boolean {
+        if (tool != DeviceToolNames.SCREEN_ACT || stationaryTaps < policy.stationaryTapLimit ||
+            targets?.markedImage == null) return false
+        val root = runCatching { Json.parseToJsonElement(arguments) as? JsonObject }.getOrNull()
+        return (root?.get("actions") as? JsonArray).orEmpty().any { element ->
+            val action = element as? JsonObject ?: return@any false
+            (action["op"] as? JsonPrimitive)?.content in setOf("click", "visit", "type_text") &&
+                "x" in action && "target_id" !in action && "coordinate_ref" !in action
+        }
+    }
+
     /** Revisited views do not establish semantic stagnation or an exhausted device method. */
     fun navigationFacts(): JsonObject {
         val history = current ?: return JsonObject(emptyMap())
         val oscillating = history.oscillationCycles >= policy.maxOscillationCycles
         val revisited = history.revisited
         val stationaryPeriod = history.stationaryPeriod()
-        if (stationaryPeriod == null && !oscillating && revisited == null && history.drags.isEmpty()) return JsonObject(emptyMap())
+        if (stationaryTaps < policy.stationaryTapLimit && stationaryPeriod == null && !oscillating && revisited == null && history.drags.isEmpty()) return JsonObject(emptyMap())
         return buildJsonObject {
-            put("restriction_scope", "none")
+            put("restriction_scope", if (stationaryTaps >= policy.stationaryTapLimit && targets?.markedImage != null)
+                "raw_taps" else "none")
+            if (stationaryTaps >= policy.stationaryTapLimit) put("stationary_taps", stationaryTaps)
             stationaryPeriod?.let { put("stationary_sequence_period", it) }
             if (history.drags.isNotEmpty()) put("recent_drags", JsonArray(history.drags.map { drag ->
                 buildJsonObject {
@@ -505,7 +538,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     }
 
     fun blocked(tool: String, arguments: String): Boolean {
-        if (blockedFailure(tool, arguments) != null || stalledDrag(tool, arguments) != null) return true
+        if (requiresGrounding(tool, arguments) || blockedFailure(tool, arguments) != null || stalledDrag(tool, arguments) != null) return true
         val history = current ?: return false
         if (history.fingerprint == null || history.frameHash == null) return false
         val actionKeys = keys(history, tool, arguments)
@@ -533,6 +566,11 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     }
 
     fun recoveryFacts(tool: String, arguments: String): JsonObject {
+        if (requiresGrounding(tool, arguments)) return buildJsonObject {
+            put("restriction_scope", "raw_taps")
+            put("stationary_taps", stationaryTaps)
+            put("recovery_condition", "target_id_or_crop_or_different_method")
+        }
         stalledDrag(tool, arguments)?.let {
             return buildJsonObject {
                 put("restriction_scope", "method")

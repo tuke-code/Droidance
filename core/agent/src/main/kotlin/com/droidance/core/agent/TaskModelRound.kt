@@ -424,6 +424,21 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             changeSignature = changeSignature
         )
     }
+    val focusedRecovery = observationReplanContext.active && !observationReplanContext.protocolRepair
+    val finalizationRepair = observationReplanContext.protocolRepair &&
+        observationReplanContext.candidateToolName in com.droidance.core.agent.tools.ToolCatalog.finalizationToolNames
+    val focusedReview = completionReviewContext.active && !observationReplanContext.active
+    // Recognition and evidence persistence share immutable source pixels.
+    val miss = observationRecovery.missedTap
+    val locating = kotlinx.coroutines.CoroutineScope(coroutineContext).async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+        val targetingStart = System.nanoTime()
+        val targets = if (canAttachScreenshot && pendingObservation != null && decisionFrameBytes != null &&
+            !focusedReview && !finalizationRepair && pendingObservation.frameOrigin == (0 to 0)) {
+            toolExecutor.locateTargets(pendingObservation, decisionFrameBytes, miss)
+        } else null
+        val targetingMs = (System.nanoTime() - targetingStart) / 1_000_000L
+        targets to targetingMs
+    }
     // Persist the selected source before projecting history and its checkpoint budget.
     // Its first model request must not leave a reference to be backfilled into an
     // already dispatched tool receipt on the following round.
@@ -445,10 +460,6 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             observationRecovery.bindCoordinateSources(observation.observationId, source.contentRef, images)
         }
     }
-    val focusedRecovery = observationReplanContext.active && !observationReplanContext.protocolRepair
-    val finalizationRepair = observationReplanContext.protocolRepair &&
-        observationReplanContext.candidateToolName in com.droidance.core.agent.tools.ToolCatalog.finalizationToolNames
-    val focusedReview = completionReviewContext.active && !observationReplanContext.active
     val titleRequest = conversationTitles.request(turnEventsForContext,
         eligible = repairPurpose == RepairPurpose.NONE && !focusedReview && !focusedRecovery &&
             !observationReplanContext.protocolRepair)
@@ -616,8 +627,20 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val modelRoundWorkingMemory = listOf(taskExecutionFacts, currentTaskNote, taskWorkspaceContext, workspaceContent)
         .filter(String::isNotBlank)
         .joinToString("\n")
-    // Runtime state changes facts and execution permissions, never the frozen tool schema.
-    val toolsForRound = tools
+    // Narrow presentation only during continued visual interaction. Help and recovery
+    // restore the full frozen catalog, without granting any additional permissions.
+    val lastCall = turnEventsForContext.lastOrNull { it.eventKind == AgentEventKind.TOOL_CALL }
+        ?.let { Json.decodeFromString<ToolCallEventPayload>(it.payloadJson) }
+    val visualWindow = canAttachScreenshot && !focusedReview && !observationReplanContext.active &&
+        lastCall?.name == DeviceToolNames.SCREEN_ACT && latestResults.isNotEmpty() &&
+        latestResults.all { it.executionStatus == ToolExecutionStatus.SUCCEEDED }
+    val toolsForRound = if (visualWindow) {
+        val primary = Json.decodeFromString<Set<String>>(
+            ruleConfigManager.readMarkdownSection("tool_context.md", "visual_tools"))
+        tools.filter { it.name in primary }.takeIf { subset ->
+            subset.any { it.name == "workspace" } && subset.any { it.name == DeviceToolNames.SCREEN_ACT }
+        } ?: tools
+    } else tools
     val presentedToolNames = toolsForRound.mapTo(linkedSetOf(), ToolDefinition::name)
     if (pendingScreenshot != null && !canAttachScreenshot && !visionUnavailableNotified) {
         visionUnavailableNotified = true
@@ -627,14 +650,15 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     // A pending computer call always needs the current frame, even if its pixels are unchanged.
     val requestImageMode = if (canAttachScreenshot) pendingScreenshotMode
         else com.droidance.core.agent.tools.ObservationModes.NONE
-    val targetingStart = System.nanoTime()
-    val targets = if (canAttachScreenshot && pendingObservation != null && decisionFrameBytes != null &&
-        !focusedReview && !finalizationRepair && pendingObservation.frameOrigin == (0 to 0)) {
-        toolExecutor.locateTargets(pendingObservation, decisionFrameBytes, observationRecovery.missedTap)
-    } else null
-    val targetingMs = (System.nanoTime() - targetingStart) / 1_000_000L
+    val (targets, targetingMs) = locating.await()
+    val decisionImage = targets?.markedImage ?: pendingScreenshot.takeIf { canAttachScreenshot }
     observationRecovery.bindTargets(targets)
     val targetingFacts = buildString {
+        if (toolsForRound.size < tools.size) {
+            append("[workspace_help_tools=")
+            append(tools.filterNot { it.name in presentedToolNames }.joinToString(",") { it.name })
+            append("]\n")
+        }
         targets?.description?.takeIf { it.isNotBlank() }?.let { append("[visual_targets $it]") }
         targets?.detail?.let { append("\n[image_2 crop_ref=${it.ref} source=image_1 local_space=0..1000]") }
     }
@@ -798,19 +822,16 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         // Compact in blocks to avoid invalidating a provider prefix on every new action.
         val block = thresholds.contextReceiptBlockSize
         val olderThrough = finishedForImages.getOrNull((finishedForImages.size / block - 1) * block - 1)?.sequence
-        val rebuilt = DurableContextMessageProjector.build(
+        val rawHistory = DurableContextMessageProjector.build(
             projection = durableProjection,
             firstTaskPrompt = stepPrompt,
             imagesByObservationSequence = historicalImages.images,
             imageContentRefsByObservationSequence = historicalImages.imageContentRefs,
             imagesByUserItemId = retainedUserImages,
             memoryContextText = requestMemoryText,
-            toolResultText = { item ->
-                if (olderThrough != null && item.sequence <= olderThrough && !focusedReview && !focusedRecovery && !finalizationRepair)
-                    com.droidance.core.agent.context.ToolResultContextRenderer.renderPastNavigation(item)
-                else com.droidance.core.agent.context.ToolResultContextRenderer.render(item)
-            }
         )
+        val rebuilt = if (focusedReview || focusedRecovery || finalizationRepair) rawHistory
+            else CompactExecutionHistory.project(rawHistory, durableProjection, olderThrough)
         // The durable projector owns memory SYSTEM messages. Keep them request-local;
         // only runtime directives belong to the mutable loop history.
         projectedMemoryMessages = rebuilt.filter { it.role == Role.SYSTEM }
@@ -904,8 +925,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         ),
         taskGoal = taskGoal,
         userUpdates = steerEvents.map { Json.decodeFromString<com.droidance.core.agent.event.UserTextEventPayload>(it.payloadJson).text },
-        imageBase64 = pendingScreenshot.takeIf { canAttachScreenshot },
-        imageBase64List = targets?.detail?.let { listOf(checkNotNull(pendingScreenshot), it.image) }.orEmpty(),
+        imageBase64 = decisionImage,
+        imageBase64List = targets?.detail?.let { listOf(checkNotNull(decisionImage), it.image) }.orEmpty(),
         imageMode = requestImageMode,
         frameSize = pendingFrameSize.takeIf { canAttachScreenshot },
         frameOrigin = pendingFrameOrigin.takeIf { canAttachScreenshot } ?: (0 to 0),
@@ -994,6 +1015,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             it.content.toByteArray(Charsets.UTF_8).size +
                 it.toolCalls.orEmpty().sumOf { call -> call.arguments.toByteArray(Charsets.UTF_8).size }
         }.toString(),
+        "numbered_image" to (targets?.markedImage != null).toString(),
+        "deferred_tool_count" to (tools.size - toolsForRound.size).toString(),
         "local_targeting_ms" to targetingMs.toString(),
         "local_target_context_chars" to targetingFacts.length.toString(),
         "local_target_count" to (targets?.points?.size ?: 0).toString(),
@@ -1104,7 +1127,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         val elevateReasoning = when {
             focusedReview -> completionReviewContext.deliveredRounds == 0
             focusedRecovery || finalizationRepair -> observationReplanContext.deliveredRounds == 0
-            else -> false
+            else -> observationRecovery.takeReplanRequest()
         }
         suspend fun collectResponse() =
             operatorStreamCollector.collect(

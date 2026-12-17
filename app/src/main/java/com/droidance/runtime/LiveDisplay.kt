@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.os.Bundle
 import android.os.SystemClock
 import com.droidance.core.agent.device.RuntimeMode
+import com.droidance.core.agent.tools.ModelCoordinateMapper
 import com.droidance.core.device.agent.device.IMainScreenControl
 import com.droidance.core.device.agent.device.SidecarSessionBinding
 import kotlinx.coroutines.*
@@ -126,13 +127,11 @@ internal class LiveDisplay(private val context: android.content.Context, private
         check(s.observed > 0 && SystemClock.elapsedRealtime() - s.observed < 5000)
         check(args.getLong("frameId") == s.frameId)
         s.observed = 0
-        fun point(key: String, size: Int): Int {
-            val value = args.getInt(key, -1)
-            require(value in 0..1000)
-            return value * (size - 1) / 1000
-        }
-        fun x(key: String) = point(key, s.width)
-        fun y(key: String) = point(key, s.height)
+        val size = s.width to s.height
+        val mapper = ModelCoordinateMapper(1f, size, size)
+        fun value(key: String) = args.getInt(key, -1).also { require(it in 0..1000) }
+        fun x(key: String) = mapper.toPhysical(value(key), 0).x
+        fun y(key: String) = mapper.toPhysical(0, value(key)).y
         s.pointer.close()
         val op = args.getString("op")
         if (op == "highlight" || op == "arrow") {
@@ -143,8 +142,8 @@ internal class LiveDisplay(private val context: android.content.Context, private
             val x = x("x")
             val y = y("y")
             s.pointer.show(context, s.width, s.height, x, y,
-                if (op == "arrow") point("toX", s.width) else x,
-                if (op == "arrow") point("toY", s.height) else y, label)
+                if (op == "arrow") x("toX") else x,
+                if (op == "arrow") y("toY") else y, label)
             return Bundle().apply { putBoolean("ok", true) }
         }
         val result = when (op) {
