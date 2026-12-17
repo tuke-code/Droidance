@@ -1476,7 +1476,13 @@ class ToolExecutor @Inject constructor(
                     } else if (mappedAction.waitForChange) {
                         val capture = observationSession.capturePolicy("action_capture_policy")
                         val outcome = VisualChangeWait.await(checkNotNull(mappedAction.waitMs),
-                            capture.intervalMs, capture.quietViewChangedFraction) {
+                            capture.intervalMs, capture.quietViewChangedFraction, awaitNextSample = { budget ->
+                                val start = SystemClock.elapsedRealtime()
+                                val ready = deviceBackend.awaitPreviewAfter(System.currentTimeMillis(), budget)
+                                val elapsed = SystemClock.elapsedRealtime() - start
+                                val remaining = (if (ready) budget / 4 else budget) - elapsed
+                                if (remaining > 0) kotlinx.coroutines.delay(remaining)
+                            }) {
                             coroutineContext[com.droidance.core.agent.UserSteerSignal]?.ensureCurrent()
                             observationSession.changedFractionPpm(execution)
                         }

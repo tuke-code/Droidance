@@ -579,7 +579,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
                 return false;
             }
             claimInputFocus();
-            injectKeyCombo(targetDisplayId, keycodes);
+            injectKeyCombo(targetDisplayId, keycodes, true);
             return true;
         } catch (Throwable t) {
             fail(t.getClass().getSimpleName() + ": " + safeMessage(t));
@@ -2233,35 +2233,44 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
         injectInputEvent(up);
     }
 
-    private static void injectKeyCombo(int targetDisplayId, int[] keycodes) throws Exception {
+    // Clipboard shortcuts already wait for dispatcher completion on each key edge.
+    // Ordinary key combinations retain their pacing for user-visible key holds.
+    private static void injectKeyCombo(int targetDisplayId, int[] keycodes, boolean paced) throws Exception {
         long downTime = SystemClock.uptimeMillis();
         KeyComboMetaStateTracker metaState = new KeyComboMetaStateTracker();
-        for (int keycode : keycodes) {
-            KeyEvent down = new KeyEvent(
-                downTime,
-                SystemClock.uptimeMillis(),
-                KeyEvent.ACTION_DOWN,
-                keycode,
-                0,
-                metaState.onKeyDown(keycode));
-            down.setSource(InputDevice.SOURCE_KEYBOARD);
-            setInputEventDisplayId(down, targetDisplayId);
-            injectInputEvent(down);
-            SystemClock.sleep(15 + (int) (Math.random() * 15));
-        }
-        SystemClock.sleep(20 + (int) (Math.random() * 20));
-        for (int i = keycodes.length - 1; i >= 0; i--) {
-            KeyEvent up = new KeyEvent(
-                downTime,
-                SystemClock.uptimeMillis(),
-                KeyEvent.ACTION_UP,
-                keycodes[i],
-                0,
-                metaState.onKeyUp(keycodes[i]));
-            up.setSource(InputDevice.SOURCE_KEYBOARD);
-            setInputEventDisplayId(up, targetDisplayId);
-            injectInputEvent(up);
-            SystemClock.sleep(15 + (int) (Math.random() * 15));
+        int pressed = 0;
+        try {
+            for (int keycode : keycodes) {
+                KeyEvent down = new KeyEvent(downTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN,
+                        keycode, 0, metaState.onKeyDown(keycode));
+                down.setSource(InputDevice.SOURCE_KEYBOARD);
+                setInputEventDisplayId(down, targetDisplayId);
+                injectInputEvent(down);
+                pressed++;
+                if (paced) SystemClock.sleep(15 + (int) (Math.random() * 15));
+            }
+            if (paced) SystemClock.sleep(20 + (int) (Math.random() * 20));
+        } finally {
+            // Release every accepted key, even when a later edge failed. A failed
+            // release must never replay a paste that was accepted on ACTION_DOWN.
+            Exception releaseFailure = null;
+            for (int i = pressed - 1; i >= 0; i--) {
+                try {
+                    KeyEvent up = new KeyEvent(downTime, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP,
+                            keycodes[i], 0, metaState.onKeyUp(keycodes[i]));
+                    up.setSource(InputDevice.SOURCE_KEYBOARD);
+                    setInputEventDisplayId(up, targetDisplayId);
+                    injectInputEvent(up);
+                    if (paced) SystemClock.sleep(15 + (int) (Math.random() * 15));
+                } catch (Exception failure) {
+                    releaseFailure = failure;
+                }
+            }
+            if (releaseFailure != null) {
+                int last = keycodes[keycodes.length - 1];
+                if (paced || (last != KeyEvent.KEYCODE_V && last != KeyEvent.KEYCODE_PASTE)) throw releaseFailure;
+                android.util.Log.w("DroidanceInput", "Paste key release failed after accepted key down");
+            }
         }
     }
 
@@ -2272,7 +2281,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
         if (clearExisting && target.isEmpty()) {
             // WAIT_FOR_FINISH preserves ordering without a fixed clearing loop or sleep.
             // Selection and deletion are input delivery, not proof of the editor's value.
-            injectKeyCombo(targetDisplayId, new int[] {KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_A});
+            injectKeyCombo(targetDisplayId, new int[] {KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_A}, false);
             if (!expectedFocusTarget.equals(getInputFocusState(targetDisplayId))) {
                 Bundle evidence = emptyTextEvidence();
                 evidence.putBoolean("focusConfirmed", true);
@@ -2409,11 +2418,12 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
                 return false;
             }
             // A fresh clipboard event distinguishes a copy from the unchanged paste payload.
-            if (!copiedEvent.await(TEXT_CLIPBOARD_HANDOFF_MS, TimeUnit.MILLISECONDS)) return false;
-            OriginalClipboard copied = readCurrentClipboard(clipboard);
-            copiedTextMatched = copied.readable && copied.clipData != null && copied.clipData.getDescription() != null &&
-                    copied.clipData.getDescription().getTimestamp() > previousTimestamp &&
-                    ClipboardTextVerifier.matches(target, copied.text);
+            // The copy may already have committed even when the listener is queued.
+            // In both paths require a newer clip, exact text and the final focus check.
+            copiedTextMatched = copiedReplacementMatches(clipboard, target, previousTimestamp);
+            if (!copiedTextMatched && copiedEvent.await(TEXT_CLIPBOARD_HANDOFF_MS, TimeUnit.MILLISECONDS)) {
+                copiedTextMatched = copiedReplacementMatches(clipboard, target, previousTimestamp);
+            }
         } catch (Exception unavailable) {
             return false;
         } finally {
@@ -2434,6 +2444,13 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
         return copiedTextMatched && expectedFocusTarget.equals(evidence.getString("targetAfter"));
     }
 
+    private static boolean copiedReplacementMatches(ClipboardManager clipboard, String target, long previousTimestamp) {
+        OriginalClipboard copied = readCurrentClipboard(clipboard);
+        return copied.readable && copied.clipData != null && copied.clipData.getDescription() != null &&
+                copied.clipData.getDescription().getTimestamp() > previousTimestamp &&
+                ClipboardTextVerifier.matches(target, copied.text);
+    }
+
     private static boolean dispatchClipboardKeyCombo(int targetDisplayId, int... keycodes) {
         String[] args = new String[keycodes.length + 1];
         args[0] = "keycombination";
@@ -2441,7 +2458,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
             args[index + 1] = Integer.toString(keycodes[index]);
         }
         try {
-            injectKeyCombo(targetDisplayId, keycodes);
+            injectKeyCombo(targetDisplayId, keycodes, false);
             return true;
         } catch (Throwable ignored) {
             return runTextInputCommand(targetDisplayId, args);
@@ -2450,7 +2467,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
 
     private static boolean dispatchClipboardKeyEvent(int targetDisplayId, int keycode) {
         try {
-            injectKey(targetDisplayId, keycode);
+            injectKeyCombo(targetDisplayId, new int[] {keycode}, false);
             return true;
         } catch (Throwable ignored) {
             return runTextInputCommand(targetDisplayId, "keyevent", Integer.toString(keycode));

@@ -20,7 +20,11 @@ import kotlinx.serialization.json.*
 
 /** One explicit, foreground utterance. Late callbacks never reach a subsequent input. */
 @MainThread
-class VoiceInput(private val context: Context) : AutoCloseable {
+class VoiceInput(
+    private val context: Context,
+    private val localSession: Boolean = false,
+    private val onSpeechStart: () -> Unit = {}
+) : AutoCloseable {
     private val timer = Handler(Looper.getMainLooper())
     private var active: SpeechRecognizer? = null
     private var recording: DictationRecording? = null
@@ -33,8 +37,10 @@ class VoiceInput(private val context: Context) : AutoCloseable {
         cancel()
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             return onError(R.string.voice_permission_missing)
-        val endpoint = runCatching { VoiceSettings.read(context).input }
+        val settings = runCatching { if (localSession) null else VoiceSettings.read(context) }
             .getOrElse { return onError(R.string.voice_failed) }
+        val local = localSession || settings?.offlineDictation == true
+        val endpoint = settings?.input
         if (endpoint != null) {
             val capture = DictationRecording()
             recording = capture
@@ -59,7 +65,11 @@ class VoiceInput(private val context: Context) : AutoCloseable {
             return
         }
         val recognizer = runCatching {
-            if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context)
+            if (local) {
+                if (android.os.Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
+                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                else null
+            } else if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context)
             else null
         }.getOrNull() ?: return onError(R.string.voice_unavailable)
         active = recognizer
@@ -72,7 +82,7 @@ class VoiceInput(private val context: Context) : AutoCloseable {
             ?.firstOrNull { it.isNotBlank() }?.trim()
         val listener = object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = Unit
-            override fun onBeginningOfSpeech() = Unit
+            override fun onBeginningOfSpeech() { if (active === recognizer) onSpeechStart() }
             override fun onEndOfSpeech() = Unit
             override fun onRmsChanged(rmsdB: Float) {
                 if (active === recognizer) onLevel((rmsdB / 10f).coerceIn(0f, 1f))
@@ -99,7 +109,7 @@ class VoiceInput(private val context: Context) : AutoCloseable {
             timer.postDelayed({ failed(R.string.voice_no_match) }, 30_000L)
             recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, context.resources.configuration.locales[0].toLanguageTag())
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (local) "zh-CN" else context.resources.configuration.locales[0].toLanguageTag())
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             })
         } catch (_: RuntimeException) { failed(R.string.voice_unavailable) }

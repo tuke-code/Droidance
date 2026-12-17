@@ -118,12 +118,26 @@ internal class LiveSession(
             }
             val seen = mutableSetOf<String>()
             var action: Job? = null
+            var early: Pair<String, Deferred<String>>? = null
             while (isActive) {
                 val (epoch, group, frame) = events.receive()
                 if (disconnected || LiveEvent.Failed in group) error("Live protocol error")
-                if (LiveEvent.Interrupted in group) action?.cancelAndJoin()
+                if (LiveEvent.Interrupted in group) {
+                    early?.second?.cancelAndJoin()
+                    action?.cancelAndJoin()
+                    early = null
+                }
                 if (epoch != execution.epoch) continue
                 for (event in group) when (event) {
+                    is LiveEvent.CompletedTap -> {
+                        val call = event.call
+                        check(early == null && action?.isActive != true && seen.add(call.id))
+                        val pending = async {
+                            if (frame == null) "withheld" else execution.execute(listOf(call), frame, epoch).single()
+                        }
+                        early = call.id to pending
+                        action = pending
+                    }
                     is LiveEvent.Caption -> caption(event.text)
                     is LiveEvent.Audio -> if (!execution.hearing) audio.enqueue(event.base64)
                     else -> Unit
@@ -131,11 +145,24 @@ internal class LiveSession(
                 val calls = group.filterIsInstance<LiveEvent.Call>()
                 if (calls.isEmpty()) continue
                 responseFrame = null
-                check(calls.size <= 16 && calls.all { seen.add(it.id) })
-                if (action?.isActive == true) error("Overlapping live responses")
+                val sent = early
+                early = null
+                val remaining = if (sent == null) calls else {
+                    check(calls.first().id == sent.first)
+                    calls.drop(1)
+                }
+                check(calls.size <= 16 && remaining.all { seen.add(it.id) })
+                if (sent == null && action?.isActive == true) error("Overlapping live responses")
                 action = launch {
-                    val results = if (frame == null) List(calls.size) { "withheld" }
-                        else execution.execute(calls, frame, epoch)
+                    // The first tap can change the view. Return its real receipt once and
+                    // require a fresh decision for any subsequently generated suffix.
+                    val results = when {
+                        sent != null -> try {
+                            listOf(sent.second.await()) + List(remaining.size) { "withheld" }
+                        } finally { sent.second.cancel() }
+                        frame == null -> List(calls.size) { "withheld" }
+                        else -> execution.execute(calls, frame, epoch)
+                    }
                     if (!execution.valid(epoch)) return@launch
                     publish(true)
                     if (execution.valid(epoch)) protocol.results(calls, results).forEach(::send)

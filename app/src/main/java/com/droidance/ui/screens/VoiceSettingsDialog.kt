@@ -122,11 +122,14 @@ private fun SpeechEditor(settings: VoiceSettings, read: Boolean, update: (VoiceS
             update(settings.selectOutput(TtsProvider.entries.getOrNull(it - 1)))
         }
     } else {
-        ProviderMenu(if (value == null) system else custom, listOf(system, custom)) {
-            val input = if (it == 0) null else value ?: SpeechEndpoint(
+        val local = stringResource(R.string.asr_local_zh)
+        ProviderMenu(if (settings.offlineDictation) local else if (value == null) system else custom,
+            listOf(system, custom, local)) {
+            val input = if (it != 1) null else value ?: SpeechEndpoint(
                 "https://api.openai.com/v1/audio/transcriptions", "", "gpt-4o-mini-transcribe")
-            update(settings.copy(input = input))
+            update(settings.copy(input = input, offlineDictation = it == 2))
         }
+        if (settings.offlineDictation) Hint(R.string.asr_local_hint)
     }
     if (value == null) return
     fun change(next: SpeechEndpoint) {
@@ -223,7 +226,15 @@ private fun ComboEditor(value: ComboSettings?, change: (ComboSettings?) -> Unit)
             AsrProvider.DOUBAO -> R.string.asr_doubao
         })
     }
-    ProviderMenu(labels[value.provider.ordinal], labels) { change(value.select(AsrProvider.entries[it])) }
+    val local = stringResource(R.string.asr_local_zh)
+    ProviderMenu(if (value.offlineChinese) local else labels[value.provider.ordinal], labels + local) {
+        change(if (it == labels.size) value.copy(offlineChinese = true)
+            else value.select(AsrProvider.entries[it]).copy(offlineChinese = false))
+    }
+    if (value.offlineChinese) {
+        Hint(R.string.asr_local_hint)
+        return
+    }
     key(value.provider) {
         when (value.provider) {
             AsrProvider.QWEN -> Hint(R.string.speech_models_workspace)

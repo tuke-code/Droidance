@@ -300,13 +300,15 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val recentCaptureBytes = imageResults.asReversed().firstNotNullOfOrNull { (_, result) ->
         result.metrics["capture_largest_observed_bytes"]?.takeIf { it > 0 }
     } ?: 0L
-    val scrollImages = RetainedReviewSources.scrollHistory(imageEvents)
+    val scrollImages = if (thresholds.contextCaptureHistoryMaxImages > 0)
+        RetainedReviewSources.scrollHistory(imageEvents) else emptyList()
     // Explicit screenshots form the working set; the capture history limits bound resending.
-    val collectionCalls = RetainedReviewSources.collectionCaptureCalls(imageEvents)
+    val collectionCalls = if (thresholds.contextCaptureHistoryMaxImages > 0)
+        RetainedReviewSources.collectionCaptureCalls(imageEvents) else emptySet()
     val captureCandidates = imageResults.filter { it.first.roundId != latestFinishedRound && it.first.callId in collectionCalls }
         .flatMap { it.second.batchScreenshots }.map { it.attachment } + scrollImages
     val captureRefs = captureCandidates.mapTo(mutableSetOf()) { it.contentRef }
-    val orderedCaptures = imageEvents.filter { it.eventKind == AgentEventKind.DETAIL_ATTACHMENT_ADDED }
+    val orderedCaptures = if (captureRefs.isEmpty()) emptyList() else imageEvents.filter { it.eventKind == AgentEventKind.DETAIL_ATTACHMENT_ADDED }
         .map { Json.decodeFromString<DetailAttachmentAddedEventPayload>(it.payloadJson) }
         .filter { it.contentRef in captureRefs }
     // The newest batch is always delivered in full. Only fill unused history slots
@@ -320,16 +322,9 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val captureBudgetContext = "<capture_batch_budget>" + com.droidance.core.agent.tools.ScreenBatchCaptureBudget.nextResponseFacts(
         ruleConfigManager.harnessPolicy().screenActionBatch, recentCaptureBytes) + "</capture_batch_budget>" +
         "\n<capture_history>" + captureHistory.facts() + "</capture_history>"
-    // Touch markers help re-localize a tap that had no visible effect; after a delivered
-    // change the current frame is the better source and the marker is omitted.
-    val explicitHistoricalRefs = latestResults.filter { result ->
-        result.executionStatus != ToolExecutionStatus.SUCCEEDED || result.actionEvidence?.transition.let {
-            it == null || it == com.droidance.core.agent.event.StateTransitionEvidence.UNCHANGED ||
-                it == com.droidance.core.agent.event.StateTransitionEvidence.UNKNOWN
-        }
-    }.flatMap {
-        it.actionFeedback.map { image -> image.contentRef }
-    } + latestResults.mapNotNull {
+    // A native marked PNG remains available by reference. Coordinates already describe
+    // submitted taps. Do not automatically upload another full frame for a missed tap.
+    val explicitHistoricalRefs = latestResults.mapNotNull {
         it.historicalAttachment?.let { image -> image.modelContentRef ?: image.contentRef }
             ?.takeIf { _ -> it.isVerifiedSuccess }
     } + latestResults.mapNotNull {
@@ -348,8 +343,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val recentHistoricalRead = requestedHistoricalRefs.isNotEmpty()
     val liveRoundContext = roundContext()
     // Explicit image reads must all be budgeted before compaction and provider assembly.
-    val historicalImageLimit = thresholds.contextRecentImageLimit.coerceAtLeast(
-        explicitHistoricalRefs.filter { it !in captureSourceRefs }.distinct().size)
+    val historicalImageLimit = thresholds.contextRecentImageLimit
     val userSuppliedImages = imageEvents.any {
         it.eventKind == com.droidance.core.agent.event.AgentEventKind.USER_STEER &&
             Json.decodeFromString<com.droidance.core.agent.event.UserTextEventPayload>(it.payloadJson).attachments.isNotEmpty()
@@ -790,13 +784,21 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     }
     val projectedMemoryMessages: List<ChatMessage>
     if (durableProjection != null) {
+        // Compact in blocks to avoid invalidating a provider prefix on every new action.
+        val block = thresholds.contextReceiptBlockSize
+        val olderThrough = finishedForImages.getOrNull((finishedForImages.size / block - 1) * block - 1)?.sequence
         val rebuilt = DurableContextMessageProjector.build(
             projection = durableProjection,
             firstTaskPrompt = stepPrompt,
             imagesByObservationSequence = historicalImages.images,
             imageContentRefsByObservationSequence = historicalImages.imageContentRefs,
             imagesByUserItemId = retainedUserImages,
-            memoryContextText = requestMemoryText
+            memoryContextText = requestMemoryText,
+            toolResultText = { item ->
+                if (olderThrough != null && item.sequence <= olderThrough && !focusedReview && !focusedRecovery && !finalizationRepair)
+                    com.droidance.core.agent.context.ToolResultContextRenderer.renderPastNavigation(item)
+                else com.droidance.core.agent.context.ToolResultContextRenderer.render(item)
+            }
         )
         // The durable projector owns memory SYSTEM messages. Keep them request-local;
         // only runtime directives belong to the mutable loop history.
@@ -981,6 +983,10 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             it.content.toByteArray(Charsets.UTF_8).size +
                 it.toolCalls.orEmpty().sumOf { call -> call.arguments.toByteArray(Charsets.UTF_8).size }
         }.toString(),
+        "automatic_history_images" to captureHistory.images.size.toString(),
+        "feedback_bytes_retained_locally" to latestResults.flatMap { it.actionFeedback }.filterNot {
+            it.contentRef in requestedHistoricalRefs
+        }.sumOf { it.sizeBytes }.toString(),
         "assembled_image_base64_bytes" to messagesForLLM.sumOf {
             it.imageBase64List.ifEmpty { listOfNotNull(it.imageBase64) }.sumOf(String::length)
         }.toString(),

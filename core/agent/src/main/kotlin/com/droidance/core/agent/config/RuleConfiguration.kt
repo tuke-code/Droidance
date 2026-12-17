@@ -212,6 +212,8 @@ data class RuntimeThresholds(
     val contextBudgetPercent: Int,
     @SerialName("context_recent_image_limit")
     val contextRecentImageLimit: Int,
+    @SerialName("context_receipt_block_size")
+    val contextReceiptBlockSize: Int = 12,
     @SerialName("context_capture_history_max_images")
     val contextCaptureHistoryMaxImages: Int,
     @SerialName("context_capture_history_max_bytes")
@@ -291,6 +293,7 @@ data class RuntimeThresholds(
         require(postActionReusableFrameTtlMs >= 0)
         require(contextBudgetPercent in 1..100)
         require(contextRecentImageLimit >= 0)
+        require(contextReceiptBlockSize in 1..200)
         require(contextCaptureHistoryMaxImages >= 0)
         require(contextCaptureHistoryMaxBytes >= 0)
         require(inputFocusProbeTimeoutMs > 0)

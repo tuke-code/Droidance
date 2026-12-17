@@ -9,6 +9,7 @@ import org.json.JSONObject
 /** A closed, typed subset of display input. No arbitrary keys, intents or shell commands. */
 internal object LiveActions {
     private val fields = mapOf("tap" to listOf("x", "y"), "swipe" to listOf("x", "y", "toX", "toY"),
+        "highlight" to listOf("x", "y", "text"), "arrow" to listOf("x", "y", "toX", "toY"),
         "back" to emptyList(), "text" to listOf("text"))
 
     fun declarations() = JSONArray().apply {
@@ -34,6 +35,8 @@ internal object LiveActions {
         val reason = args.opt("reason")
         if (args.has("reason") && (reason !is String || reason.length > 160 || reason.any(Char::isISOControl))) return false
         if (requiresConfirmation(call) && (reason !is String || reason.isBlank())) return false
+        if (call.name == "highlight" && args.optString("text").length > 32) return false
+        if (call.name in setOf("highlight", "arrow") && requiresConfirmation(call)) return false
         return keys.all { key ->
             val value = call.arguments.opt(key)
             if (key == "text") value is String && value.isNotBlank() && value.length <= 256 && value.none(Char::isISOControl)

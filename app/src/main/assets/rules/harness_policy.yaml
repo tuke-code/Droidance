@@ -71,12 +71,10 @@ runtime_thresholds:
   # Send the current frame plus requested sources/collection pages. Superseded navigation
   # frames stay retrievable, without an automatic previous-frame attachment on every round.
   context_recent_image_limit: 0
-  # Carry explicit screenshot history across model rounds, independently of batch boundaries.
-  # Current-call pages fill slots first and always arrive in full within the batch budget.
-  # Every retained image is re-sent each round, so keep the working set small; facts already
-  # read belong in task_memo, and older captures stay retrievable by reference.
-  context_capture_history_max_images: 4
-  context_capture_history_max_bytes: 16777216
+  context_receipt_block_size: 12
+  # Deliver each new collection in full once. Older pages remain explicitly readable.
+  context_capture_history_max_images: 0
+  context_capture_history_max_bytes: 0
   input_focus_probe_timeout_ms: 3000
   foreground_package_cache_ttl_ms: 700
   route_attestation_attempts: 4

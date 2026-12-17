@@ -23,8 +23,6 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 /** Invocation-local feedback always draws submitted touches on the immutable pre-action source. */
 class TapFeedbackCapture(private val callId: String, private val source: ObservationEnvelope?) :
@@ -78,11 +76,10 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
             // Encoding failure must preserve known delivery and its coordinates.
         }
         return result.copy(tapCoordinates = coordinates, actionFeedback = listOfNotNull(feedback),
-            outputText = result.outputText + "\n[tap_coordinates; physical pixels submitted by executor, not a platform hit-test]\n" +
-                Json.encodeToString(coordinates) + (feedback?.let {
-                    "\n[tap_feedback image_ref=${it.contentRef}; pre-action source=${it.sourceObservationId}; " +
-                        "numbered red rings mark submitted touches, not targets; historical image, not current screen]"
-                } ?: "\n[tap_feedback image unavailable; coordinates retained]"),
+            // The full typed coordinate mapping and marked image remain in the event store.
+            outputText = result.outputText + "\n[tap_coordinates physical_px submitted=" +
+                coordinates.joinToString(";") { "${it.tapIndex}@${it.injectedPhysicalX},${it.injectedPhysicalY}" } +
+                (feedback?.let { " tap_feedback image_ref=${it.contentRef}" } ?: "") + "]",
             metrics = result.metrics + mapOf("tap_feedback_images" to if (feedback == null) 0L else 1L))
     }
 }

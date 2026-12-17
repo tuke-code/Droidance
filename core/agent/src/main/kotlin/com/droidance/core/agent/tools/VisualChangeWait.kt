@@ -11,7 +11,8 @@ object VisualChangeWait {
     enum class Reason { CHANGED, TIMEOUT, UNAVAILABLE }
     data class Outcome(val reason: Reason, val samples: Int)
 
-    suspend fun await(limitMs: Long, intervalMs: Long, quietFraction: Double, samplePpm: suspend () -> Long?): Outcome {
+    suspend fun await(limitMs: Long, intervalMs: Long, quietFraction: Double,
+        awaitNextSample: suspend (Long) -> Unit = { delay(it) }, samplePpm: suspend () -> Long?): Outcome {
         require(intervalMs > 0 && quietFraction in 0.0..1.0)
         var samples = 0
         val reason = withTimeoutOrNull(limitMs) {
@@ -20,7 +21,7 @@ object VisualChangeWait {
                     val delta = samplePpm() ?: return Reason.UNAVAILABLE
                     samples++
                     if (delta > quietFraction * 1_000_000) return Reason.CHANGED
-                    delay(intervalMs)
+                    awaitNextSample(intervalMs)
                 }
             }
             probe()

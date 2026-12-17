@@ -71,6 +71,7 @@ data class ComboSettings(
     val chat: SpeechEndpoint = SpeechEndpoint("https://api.deepseek.com/chat/completions", "", "deepseek-flash"),
     val asr: SpeechEndpoint = AsrProvider.SONIOX.preset,
     val provider: AsrProvider = AsrProvider.SONIOX,
+    val offlineChinese: Boolean = false,
     private val saved: Map<AsrProvider, SpeechEndpoint> = emptyMap()
 ) {
     fun select(next: AsrProvider): ComboSettings {
@@ -81,8 +82,8 @@ data class ComboSettings(
     }
 
     fun valid() = validEndpoint(chat.url, "https", chat.key, chat.model) &&
-        validEndpoint(asr.url, "wss", asr.key, asr.model) &&
-        (provider != AsrProvider.DOUBAO || asr.model.all { it.code in 33..126 })
+        (offlineChinese || validEndpoint(asr.url, "wss", asr.key, asr.model) &&
+        (provider != AsrProvider.DOUBAO || asr.model.all { it.code in 33..126 }))
 }
 
 private fun SpeechEndpoint.validOutput() =
@@ -95,6 +96,7 @@ data class VoiceSettings(
     val output: SpeechEndpoint? = null,
     val live: LiveEndpoint? = null,
     val combo: ComboSettings? = null,
+    val offlineDictation: Boolean = false,
     private val savedOutputs: Map<TtsProvider, SpeechEndpoint> = emptyMap()
 ) {
     internal fun selectOutput(next: TtsProvider?): VoiceSettings {
@@ -109,12 +111,12 @@ data class VoiceSettings(
     // Bind the permission dialog to the exact destinations, without including credentials.
     internal fun route(combined: Boolean): String {
         if (!combined) return Json.encodeToString(checkNotNull(live).copy(key = ""))
-        val endpoints = listOfNotNull(checkNotNull(combo).chat, combo.asr, output)
-        return combo.provider.name + Json.encodeToString(endpoints.map { it.copy(key = "") })
+        val endpoints = listOfNotNull(checkNotNull(combo).chat, combo.asr.takeUnless { combo.offlineChinese }, output)
+        return (if (combo.offlineChinese) "offline-zh" else combo.provider.name) + Json.encodeToString(endpoints.map { it.copy(key = "") })
     }
 
     internal fun valid() =
-        combo?.valid() != false && output?.validOutput() != false &&
+        (!offlineDictation || input == null) && combo?.valid() != false && output?.validOutput() != false &&
             (input == null || validEndpoint(input.url, "https", input.key, input.model)) &&
             (live == null || validEndpoint(live.url, "wss", live.key, live.model) &&
                 live.voice.isNotBlank())

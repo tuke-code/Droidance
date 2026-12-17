@@ -10,7 +10,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 
 internal class ComboSession(
-    context: Context,
+    private val context: Context,
     private val settings: ComboSettings,
     output: SpeechEndpoint?,
     client: RuntimeProcessClient,
@@ -31,6 +31,14 @@ internal class ComboSession(
                 preview.append(it)
                 caption(preview.takeLast(90).toString())
             })
+        }
+        if (settings.offlineChinese) {
+            ready()
+            launch { execution.frames.monitor() }
+            launch { execution.audio.play() }
+            launch { turns.process() }
+            launch { localRecognition(turns) }
+            return@coroutineScope
         }
         val input = StreamSpeech(settings.provider, settings.asr,
             onPartial = { text ->
@@ -57,6 +65,34 @@ internal class ComboSession(
                 }
             }
         }
+    }
+
+    // Android owns microphone capture in this mode. Never open a second recorder or ASR socket.
+    private suspend fun localRecognition(turns: ComboTurns) = withContext(Dispatchers.Main) {
+        val recognizer = VoiceInput(context, localSession = true) {
+            execution.speech(true)
+            turns.cut()
+        }
+        try {
+            while (isActive && visible()) {
+                val complete = CompletableDeferred<String>()
+                recognizer.start({ text ->
+                    execution.frames.speaking()
+                    turns.partial()
+                    turns.stable(text)
+                    caption(text)
+                }, { complete.complete(it) }, { error ->
+                    if (error == com.droidance.R.string.voice_no_match) complete.complete("")
+                    else complete.completeExceptionally(IllegalStateException("Local recognition unavailable"))
+                }, {})
+                val text = complete.await()
+                execution.speech(false)
+                if (text.isNotBlank()) caption(text)
+                turns.final(text)
+                delay(if (text.isEmpty()) 300 else 80)
+            }
+            check(!isActive)
+        } finally { recognizer.close() }
     }
 }
 
@@ -124,6 +160,7 @@ internal class ComboTurns(
                     begin()
                 }
                 is Input.Prefix -> {
+                    if (draft != null && input.text == draftText) continue
                     begin()
                     draft?.result?.cancel()
                     draft = null
@@ -131,7 +168,10 @@ internal class ComboTurns(
                     draftText = input.text
                     val context = history.toList()
                     draft = startPlan(input.text, context, early = true) {
-                        delay(180)
+                        // Prepare the screen locally during the speech stability window.
+                        val startedAt = SystemClock.elapsedRealtime()
+                        frames.latest()
+                        delay((150L - (SystemClock.elapsedRealtime() - startedAt)).coerceAtLeast(0))
                         earlyCalls.incrementAndGet()
                         frames.latest()
                     }

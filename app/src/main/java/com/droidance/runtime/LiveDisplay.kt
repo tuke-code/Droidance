@@ -15,8 +15,9 @@ import java.util.concurrent.atomic.AtomicReference
 
 /** The microphone and provider secrets stay in the app process. Only a visible session can
  * reserve one display. The existing task gate also excludes background automation. */
-internal class LiveDisplay(private val entry: RuntimeOwnerEntryPoint, private val scope: CoroutineScope) {
+internal class LiveDisplay(private val context: android.content.Context, private val entry: RuntimeOwnerEntryPoint, private val scope: CoroutineScope) {
     private class Session(val id: String, val control: IMainScreenControl) {
+        val pointer = com.droidance.core.device.agent.device.SidecarRuntimeSurface.Pointer()
         val end = CompletableDeferred<Unit>()
         lateinit var binding: SidecarSessionBinding
         var width = 0
@@ -55,7 +56,10 @@ internal class LiveDisplay(private val entry: RuntimeOwnerEntryPoint, private va
                         }
                     } finally {
                         session.end.complete(Unit)
-                        synchronized(session) { if (main) bridge.releaseMain(id) }
+                        synchronized(session) {
+                            if (main) bridge.releaseMain(id)
+                            session.pointer.close()
+                        }
                     }
                 }
             } catch (cancel: CancellationException) {
@@ -129,7 +133,21 @@ internal class LiveDisplay(private val entry: RuntimeOwnerEntryPoint, private va
         }
         fun x(key: String) = point(key, s.width)
         fun y(key: String) = point(key, s.height)
-        val result = when (args.getString("op")) {
+        s.pointer.close()
+        val op = args.getString("op")
+        if (op == "highlight" || op == "arrow") {
+            check(s.binding.displayId == 0 && s.active())
+            val label = if (op == "highlight") requireNotNull(args.getString("text")).also {
+                require(it.isNotBlank() && it.length <= 32 && it.none(Char::isISOControl))
+            } else ""
+            val x = x("x")
+            val y = y("y")
+            s.pointer.show(context, s.width, s.height, x, y,
+                if (op == "arrow") point("toX", s.width) else x,
+                if (op == "arrow") point("toY", s.height) else y, label)
+            return Bundle().apply { putBoolean("ok", true) }
+        }
+        val result = when (op) {
             "tap" -> bridge.injectNative(s.binding, "tap ${x("x")} ${y("y")}")
             "swipe" -> bridge.injectNative(s.binding, "swipe ${x("x")} ${y("y")} ${x("toX")} ${y("toY")} 300")
             "back" -> bridge.injectKey(s.binding, android.view.KeyEvent.KEYCODE_BACK)

@@ -45,6 +45,7 @@ class LLMRouter(
     private val switchEvents = kotlinx.coroutines.flow.MutableSharedFlow<ModelSwitchEvent>(extraBufferCapacity = 16)
     override val modelSwitches: kotlinx.coroutines.flow.SharedFlow<ModelSwitchEvent> = switchEvents
 
+    private val imageCache = MiniSkydiveCache()
     private val streamingHttpClient = CleartextNetworkPolicy.configure(httpClient.newBuilder())
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .callTimeout(0, TimeUnit.MILLISECONDS)
@@ -449,6 +450,7 @@ class LLMRouter(
                     ))
                     val stream = when (transport) {
                         ModelTransport.GENERIC_CHAT_COMPLETIONS -> streamOpenAICompatible(
+                            useImageCache = config.baseUrl.trim().endsWith(MiniSkydiveCache.OPT_IN),
                             endpointUrl = ProviderEndpoint.resolve(config.baseUrl, transport),
                             apiKey = config.apiKey,
                             model = currentModel,
@@ -792,6 +794,7 @@ class LLMRouter(
      * 流式调用 OpenAI 兼容 API（SSE）
      */
     private fun streamOpenAICompatible(
+        useImageCache: Boolean,
         endpointUrl: String,
         apiKey: String,
         model: String,
@@ -838,8 +841,13 @@ class LLMRouter(
         val exchange = diagnostics.openExchange(coroutineContext[ModelDiagnosticScope], providerName, model,
             redactor.json(requestJson).jsonObject)
         diagnostics.requestStarted()
-        val call = streamingHttpClient.newBuilder().eventListener(ModelTransportTiming(exchange)).build()
-            .newCall(requestBuilder.withCacheSession(coroutineContext[ModelDiagnosticScope]).build())
+        val scope = coroutineContext[ModelDiagnosticScope]
+        val request = requestBuilder.withCacheSession(scope).build()
+        val builder = streamingHttpClient.newBuilder().eventListener(ModelTransportTiming(exchange, scope))
+        if (useImageCache && scope != null && request.url.isHttps) {
+            builder.followRedirects(false).addInterceptor(imageCache.interceptor(scope, requestJson))
+        }
+        val call = builder.build().newCall(request)
         val cancellationBinding = call.bindCancellation(coroutineContext)
         requestTimeoutMs?.takeIf { it > 0L }?.let {
             call.timeout().timeout(requestTimeoutMs, TimeUnit.MILLISECONDS)
@@ -970,7 +978,9 @@ class LLMRouter(
                     }
                     if (usageState.needsFinalUsageChunk && !finalUsageDeadlineSet) {
                         source.timeout().deadlineNanoTime(
-                            System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(FINAL_USAGE_GRACE_MS)
+                            System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(
+                                if (receivedTool && finishReason == "tool_calls") 150L else FINAL_USAGE_GRACE_MS
+                            )
                         )
                         finalUsageDeadlineSet = true
                     }
@@ -1077,7 +1087,7 @@ class LLMRouter(
         val exchange = diagnostics.openExchange(coroutineContext[ModelDiagnosticScope], providerName, model,
             redactor.json(requestJson).jsonObject)
         diagnostics.requestStarted()
-        val call = streamingHttpClient.newBuilder().eventListener(ModelTransportTiming(exchange)).build()
+        val call = streamingHttpClient.newBuilder().eventListener(ModelTransportTiming(exchange, coroutineContext[ModelDiagnosticScope])).build()
             .newCall(requestBuilder.withCacheSession(coroutineContext[ModelDiagnosticScope]).build())
         val cancellationBinding = call.bindCancellation(coroutineContext)
         requestTimeoutMs?.takeIf { it > 0L }?.let {
@@ -1247,7 +1257,7 @@ class LLMRouter(
         val exchange = diagnostics.openExchange(coroutineContext[ModelDiagnosticScope], providerName, model,
             redactor.json(requestJson).jsonObject)
         diagnostics.requestStarted()
-        val call = streamingHttpClient.newBuilder().eventListener(ModelTransportTiming(exchange)).build()
+        val call = streamingHttpClient.newBuilder().eventListener(ModelTransportTiming(exchange, coroutineContext[ModelDiagnosticScope])).build()
             .newCall(requestBuilder.withCacheSession(coroutineContext[ModelDiagnosticScope]).build())
         val cancellationBinding = call.bindCancellation(coroutineContext)
         requestTimeoutMs?.takeIf { it > 0L }?.let {
@@ -1418,7 +1428,7 @@ class LLMRouter(
         val exchange = diagnostics.openExchange(coroutineContext[ModelDiagnosticScope], providerName, model,
             redactor.json(requestJson).jsonObject)
         diagnostics.requestStarted()
-        val call = streamingHttpClient.newBuilder().eventListener(ModelTransportTiming(exchange)).build()
+        val call = streamingHttpClient.newBuilder().eventListener(ModelTransportTiming(exchange, coroutineContext[ModelDiagnosticScope])).build()
             .newCall(requestBuilder.withCacheSession(coroutineContext[ModelDiagnosticScope]).build())
         val cancellationBinding = call.bindCancellation(coroutineContext)
         requestTimeoutMs?.takeIf { it > 0L }?.let {

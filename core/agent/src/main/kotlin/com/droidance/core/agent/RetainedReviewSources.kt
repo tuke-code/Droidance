@@ -116,6 +116,7 @@ object RetainedReviewSources {
 
     fun load(events: List<AgentEventEnvelope>, scope: TurnEventScope, requested: Set<String>, blobs: BlobStore,
         currentImage: String? = null): Loaded {
+        if (requested.isEmpty()) return Loaded(emptyList(), emptySet(), emptyMap())
         val attachments = events.asSequence().filter {
             it.threadId == scope.threadId && it.turnId == scope.turnId && it.eventKind == AgentEventKind.DETAIL_ATTACHMENT_ADDED
         }.map { Json.decodeFromString<DetailAttachmentAddedEventPayload>(it.payloadJson) }

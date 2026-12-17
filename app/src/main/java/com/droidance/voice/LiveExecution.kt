@@ -85,6 +85,10 @@ internal class LiveExecution(
             }
             val job = currentCoroutineContext().job
             val ok = frames.act(LiveActions.payload(id, call)) { job.isActive && valid(token) }
+            if (call.name == "highlight" || call.name == "arrow") {
+                results[index] = if (ok) "annotation displayed, no input" else "annotation unavailable"
+                break
+            }
             if (ok) stats.actions.incrementAndGet()
             results[index] = if (ok) "input delivered" else "input failed"
             if (!ok) break

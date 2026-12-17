@@ -102,6 +102,11 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
 
     private class ScopeHistory {
         val drags = mutableListOf<Drag>()
+        val stationarySteps = mutableListOf<List<String>>()
+        fun stationaryPeriod(): Int? = (1..3).firstOrNull { period ->
+            val n = stationarySteps.size
+            n >= 2 * period && stationarySteps.takeLast(period) == stationarySteps.subList(n - 2 * period, n - period)
+        }
         val attempts = linkedMapOf<String, Attempt>()
         var fingerprint: Long? = null
         var frameHash: String? = null
@@ -154,6 +159,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         // Different image geometry cannot settle an action on the previous geometry.
         // Preserve settled attempts so inspecting a crop cannot erase them.
         if (this.scope != scope) {
+            current?.stationarySteps?.clear()
             current?.pending = emptyList()
             current?.drags?.clear()
         }
@@ -163,6 +169,10 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         scopes[scope] = history
         // Encoded bytes can change for a caret, animation or clock. They identify evidence,
         // but must not erase repeated attempts on the same approximate viewport.
+        if (changeSignature == null || history.signature?.changedFraction(changeSignature, policy.effectChannelDelta)
+                ?.let { it <= policy.revisitSameFraction } != true) {
+            history.stationarySteps.clear()
+        }
         history.frameHash = frameHash
         history.signature = changeSignature
         history.fingerprint = fingerprint
@@ -171,6 +181,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         // Unknown images cannot establish stagnation.
         if (fingerprint == null || frameHash == null) {
             history.pending = emptyList()
+            history.stationarySteps.clear()
             history.drags.clear()
             return
         }
@@ -196,6 +207,17 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
                 .flatMapTo(mutableSetOf()) { it.incomingActionKeys }
         }
 
+        // Compare whole observed batches, never individual keypresses inside one batch.
+        // A change in the sampled viewport breaks the sequence. This is advisory only.
+        val delivered = history.pending.filter { it.observationId != observationId }
+        if (delivered.isNotEmpty()) {
+            if (delivered.all { isSimilar(it.fingerprint, fingerprint) &&
+                    it.signature?.changedFraction(changeSignature ?: return@all false, policy.effectChannelDelta)
+                        ?.let { delta -> delta <= policy.revisitSameFraction } == true }) {
+                history.stationarySteps.add(delivered.map { it.key })
+                if (history.stationarySteps.size > 6) history.stationarySteps.removeAt(0)
+            } else history.stationarySteps.clear()
+        }
         val settledKeys = mutableSetOf<String>()
         history.pending.forEach { pending ->
             if (pending.observationId != observationId) {
@@ -416,9 +438,11 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         val history = current ?: return JsonObject(emptyMap())
         val oscillating = history.oscillationCycles >= policy.maxOscillationCycles
         val revisited = history.revisited
-        if (!oscillating && revisited == null && history.drags.isEmpty()) return JsonObject(emptyMap())
+        val stationaryPeriod = history.stationaryPeriod()
+        if (stationaryPeriod == null && !oscillating && revisited == null && history.drags.isEmpty()) return JsonObject(emptyMap())
         return buildJsonObject {
             put("restriction_scope", "none")
+            stationaryPeriod?.let { put("stationary_sequence_period", it) }
             if (history.drags.isNotEmpty()) put("recent_drags", JsonArray(history.drags.map { drag ->
                 buildJsonObject {
                     put("x", drag.x)
@@ -453,6 +477,11 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         if (history.fingerprint == null || history.frameHash == null) return false
         val actionKeys = keys(history, tool, arguments)
         if (actionKeys.isEmpty()) return false
+        // Only shorten the retry window for a whole repeated batch on two separately
+        // sampled, stationary views. Movement, partial overlap and missing samples do not qualify.
+        if (history.stationaryPeriod() == 1 &&
+            history.stationarySteps.last() == actionKeys.map { it.key }.distinct() &&
+            actionKeys.all { (history.attempts[it.key]?.count ?: 0) >= policy.maxOscillationCycles }) return true
         // Navigation cycles are advisory facts for the same Agent. Only stationary
         // repeated attempts and actual failed delivery exhaust a method here.
         return actionKeys.any { (history.attempts[it.key]?.count ?: 0) >= policy.attempts }
@@ -484,6 +513,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         return buildJsonObject {
             put("restriction_scope", "method")
             put("repeated_visual_attempts", attempt?.count ?: history.oscillationCycles)
+            history.stationaryPeriod()?.let { put("stationary_sequence_period", it) }
             put("first_observation_ref", attempt?.firstObservationId ?: history.stateTransitions.firstOrNull()?.observationId.orEmpty())
             put("latest_observation_ref", attempt?.latestObservationId ?: history.observationId.orEmpty())
             attempt?.let {

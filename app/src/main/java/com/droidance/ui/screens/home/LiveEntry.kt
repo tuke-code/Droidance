@@ -59,7 +59,8 @@ internal fun LiveEntry(enabled: Boolean, close: () -> Unit) {
                 }
                 if (combo) {
                     val pair = checkNotNull(saved.combo)
-                    Text(stringResource(R.string.combo_disclosure, Uri.parse(pair.asr.url).host.orEmpty(),
+                    Text(stringResource(if (pair.offlineChinese) R.string.combo_local_disclosure else R.string.combo_disclosure,
+                        if (pair.offlineChinese) stringResource(R.string.asr_local_zh) else Uri.parse(pair.asr.url).host.orEmpty(),
                         pair.chat.model, Uri.parse(pair.chat.url).host.orEmpty(),
                         saved.output?.let { Uri.parse(it.url).host } ?: stringResource(R.string.speech_models_system)))
                 } else {

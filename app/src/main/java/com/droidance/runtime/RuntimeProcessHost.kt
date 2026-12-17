@@ -182,7 +182,7 @@ object RuntimeProcessHost {
             @Volatile var error: String? = null
         }
         private val tasks = ConcurrentHashMap<String, Task>()
-        private val live = LiveDisplay(entry, scope)
+        private val live = LiveDisplay(application, entry, scope)
         private val controlIsland = SidecarRuntimeSurface.ControlIsland(application)
         @Volatile private var presentation: IBinder? = null
 

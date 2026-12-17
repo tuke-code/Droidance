@@ -194,7 +194,7 @@ class OperatorStreamCollector(
                 "returned_model" to streamProgress.returnedModel.orEmpty(),
                 "response_input_tokens" to streamProgress.inputTokens?.toString().orEmpty(),
                 "response_output_tokens" to (streamProgress.outputTokens ?: incomplete?.outputTokens)?.toString().orEmpty()
-            ))
+            ) + diagnosticScope?.transportMetrics().orEmpty())
             diagnostic(
                 "⏱ LLM(operator): ${totalMs}ms image=$hasImage firstEvent=$firstEventMs"
             )

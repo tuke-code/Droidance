@@ -76,12 +76,17 @@ object VisionFrameScaler {
                 }
             }
             val output = ByteArrayOutputStream(65536)
-            scaled.compress(
-                Bitmap.CompressFormat.JPEG,
-                config.jpegQuality.coerceIn(1, 100),
-                output
-            )
-            scaled.recycle()
+            // Limit unusually dense frames without changing the coordinate transform.
+            // Leave sparse text at its original quality and retain the native source for crops.
+            try {
+                val quality = config.jpegQuality.coerceIn(1, 100)
+                check(scaled.compress(Bitmap.CompressFormat.JPEG, quality, output))
+                if (output.size() > 225_000 && quality > 54) {
+                    val reduced = (quality * 225_000L / output.size()).toInt().coerceIn(54, quality - 1)
+                    output.reset()
+                    check(scaled.compress(Bitmap.CompressFormat.JPEG, reduced, output))
+                }
+            } finally { scaled.recycle() }
             val jpeg = output.toByteArray()
             ScaledFrame(
                 base64Jpeg = Base64.encodeToString(jpeg, Base64.NO_WRAP),

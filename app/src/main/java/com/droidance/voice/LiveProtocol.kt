@@ -17,6 +17,7 @@ internal sealed interface LiveEvent {
     data object Failed : LiveEvent
     data class Caption(val text: String) : LiveEvent
     data class Audio(val base64: String) : LiveEvent
+    data class CompletedTap(val call: Call) : LiveEvent
     data class Call(val id: String, val name: String, val arguments: JSONObject) : LiveEvent
 }
 
@@ -167,6 +168,8 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
     }
 
     @Volatile private var interrupted = false
+    private var responseId = ""
+    private var emitted: LiveEvent.Call? = null
 
     fun localInterruption() {
         if (provider != "gemini") interrupted = true
@@ -220,6 +223,9 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
             "session.created" -> if (seed) add(LiveEvent.Ready)
             "session.updated" -> if (!seed) add(LiveEvent.Ready)
             "response.created" -> {
+                check(interrupted || emitted == null)
+                emitted = null
+                responseId = frame.optJSONObject("response")?.optString("id").orEmpty()
                 interrupted = false
                 add(LiveEvent.Started)
             }
@@ -234,17 +240,38 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
                 frame.optString("delta").takeIf(String::isNotEmpty)?.let { add(caption(frame.optString("item_id") + frame.getString("type"), it)) }
             "response.audio.delta", "response.output_audio.delta" ->
                 if (!interrupted) add(LiveEvent.Audio(frame.getString("delta")))
-            // Never execute incremental arguments. Seed delivers a final items array,
-            // OpenAI and Qwen include the full call in the completed response.
+            // Only a sealed first item of this exact response can run before response.done.
+            // Deltas, unfinished items, confirmation requests and dependent steps wait.
+            "response.output_item.done" -> if (!seed && !interrupted && emitted == null &&
+                responseId.isNotBlank() && frame.opt("response_id") == responseId && frame.opt("output_index") == 0) {
+                val item = frame.getJSONObject("item")
+                if (item.opt("status") == "completed" && item.opt("type") == "function_call") {
+                    val call = calls(array(item)).single()
+                    if (call.name == "tap" && LiveActions.validate(call) && !LiveActions.requiresConfirmation(call)) {
+                        emitted = call
+                        add(LiveEvent.CompletedTap(call))
+                    }
+                }
+            }
             "response.function_call_arguments.done" ->
                 if (seed && !interrupted) addAll(calls(frame.getJSONArray("items")))
             "response.done" -> if (!seed && !interrupted) {
                 val response = frame.getJSONObject("response")
                 when (response.getString("status")) {
-                    "completed" -> addAll(calls(response.getJSONArray("output")))
+                    "completed" -> {
+                        val finished = calls(response.getJSONArray("output"))
+                        emitted?.let { sent ->
+                            val first = finished.first()
+                            check(response.opt("id") == responseId && first.id == sent.id && first.name == sent.name &&
+                                Json.parseToJsonElement(first.arguments.toString()) == Json.parseToJsonElement(sent.arguments.toString()))
+                        }
+                        addAll(finished)
+                    }
                     "cancelled", "canceled" -> add(LiveEvent.Interrupted)
                     else -> add(LiveEvent.Failed)
                 }
+                responseId = ""
+                emitted = null
             }
         }
     }

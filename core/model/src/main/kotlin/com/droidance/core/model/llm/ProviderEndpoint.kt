@@ -17,7 +17,7 @@ object ProviderEndpoint {
     fun resolveGeminiInteractions(baseUrl: String): String = "${apiRoot(baseUrl)}/interactions"
 
     fun apiRoot(baseUrl: String): String {
-        val trimmed = baseUrl.trim().trimEnd('/')
+        val trimmed = baseUrl.trim().removeSuffix(MiniSkydiveCache.OPT_IN).trimEnd('/')
         val suffix = KNOWN_SUFFIXES.firstOrNull { trimmed.endsWith(it) } ?: return trimmed
         return trimmed.removeSuffix(suffix)
     }

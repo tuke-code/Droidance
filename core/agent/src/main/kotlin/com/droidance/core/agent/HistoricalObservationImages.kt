@@ -29,6 +29,7 @@ class HistoricalObservationImages(private val blobs: BlobStore) {
         excludedContentRefs: Set<String> = emptySet()
     ): Loaded {
         require(limit >= 0)
+        if (limit == 0 && requiredContentRefs.isEmpty()) return Loaded(emptyMap(), emptyMap())
         val images = linkedMapOf<Long, String>()
         val failures = linkedMapOf<Long, String>()
         val requiredFailures = linkedMapOf<String, String>()
@@ -45,7 +46,8 @@ class HistoricalObservationImages(private val blobs: BlobStore) {
         }
         val activeRequired = required.filter { it in candidatesByRef }.toSet()
         val requestedImages = activeRequired.mapNotNull(candidatesByRef::get).distinctBy { it.contentRef }
-        val prioritized = requestedImages + candidates.filter { image -> requestedImages.none { it.contentRef == image.contentRef } }
+        // Reusing the current frame must not open a slot for an unrelated archived image.
+        val prioritized = if (limit == 0) requestedImages else requestedImages + candidates.filter { image -> requestedImages.none { it.contentRef == image.contentRef } }
         // Explicit reads are part of the current model request and must all be attempted,
         // even when the configured recent-image budget is smaller.
         val readLimit = maxOf(limit, requestedImages.size)

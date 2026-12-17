@@ -18,4 +18,7 @@
     <string name="combo_disclosure">麦克风声音发给 %1$s。语音转写片段、完整指令和屏幕画面发给 %2$s（%3$s）。回复由 %4$s 朗读。最长 15 分钟，请隐藏敏感信息。普通操作自动执行，高风险或不确定时请你确认，模型可能误判。</string>
     <string name="live_metrics_hint">长按悬浮岛文字查看本次会话统计。</string>
     <string name="live_metrics">采样 %1$d · 上传 %2$d · 操作 %3$d\n%4$d 毫秒 · 预判复用 %5$d/%6$d</string>
+    <string name="asr_local_zh">设备端中文识别</string>
+    <string name="asr_local_hint">需要 Android 12 或更高版本及系统离线中文语音包。不可用时将停止识别。</string>
+    <string name="combo_local_disclosure">麦克风声音仅用于%1$s。语音转写片段、完整指令和屏幕画面发给 %2$s（%3$s）。回复由 %4$s 朗读。最长 15 分钟，请隐藏敏感信息。普通操作自动执行，高风险或不确定时请你确认，模型可能误判。</string>
 </resources>

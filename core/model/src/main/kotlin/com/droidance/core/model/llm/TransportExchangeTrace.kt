@@ -11,6 +11,12 @@ import kotlinx.serialization.json.*
 data class ModelDiagnosticScope(val threadId: String, val turnId: String, val roundId: String) :
     AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<ModelDiagnosticScope>
+
+    private val counters = mutableMapOf<String, Long>()
+    @Synchronized internal fun addMetric(key: String, value: Long) {
+        counters[key] = (counters[key] ?: 0L) + value
+    }
+    @Synchronized fun transportMetrics(): Map<String, String> = counters.mapValues { it.value.toString() }
 }
 
 interface TransportExchangeTrace {
