@@ -11,8 +11,6 @@
     <string name="voice_main">主屏</string>
     <string name="voice_virtual">虚拟屏</string>
     <string name="voice_allow">允许并开始</string>
-    <string name="voice_overlay">请允许显示在其他应用上层，以便随时暂停和结束。返回后请重新确认任务。</string>
-    <string name="voice_settings">前往设置</string>
     <string name="voice_busy">请先结束当前任务再操作主屏</string>
     <string name="voice_continue">继续</string>
     <string name="voice_cancel">取消</string>

@@ -4,7 +4,6 @@ package com.droidance.ui.screens.home
 
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -48,7 +47,6 @@ internal fun LiveEntry(enabled: Boolean, close: () -> Unit) {
     if (config) com.droidance.ui.screens.VoiceSettingsDialog(initialTab = 2, close = close)
     val saved = settings ?: return
     if (!confirm) return
-    val allowed = Settings.canDrawOverlays(context)
     val screen = stringResource(R.string.voice_main)
     fun dismiss() { close() }
     AlertDialog(onDismissRequest = ::dismiss,
@@ -59,8 +57,7 @@ internal fun LiveEntry(enabled: Boolean, close: () -> Unit) {
                     FilterChip(!combo, { combo = false }, { Text(stringResource(R.string.live_native)) })
                     FilterChip(combo, { combo = true }, { Text(stringResource(R.string.combo_title)) })
                 }
-                if (!allowed) Text(stringResource(R.string.voice_overlay))
-                else if (combo) {
+                if (combo) {
                     val pair = checkNotNull(saved.combo)
                     Text(stringResource(R.string.combo_disclosure, Uri.parse(pair.asr.url).host.orEmpty(),
                         pair.chat.model, Uri.parse(pair.chat.url).host.orEmpty(),
@@ -69,20 +66,14 @@ internal fun LiveEntry(enabled: Boolean, close: () -> Unit) {
                     val live = checkNotNull(saved.live)
                     Text(stringResource(R.string.live_disclosure, live.model, Uri.parse(live.url).host.orEmpty()))
                 }
-                if (allowed) Text(stringResource(R.string.live_metrics_hint), style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.live_metrics_hint), style = MaterialTheme.typography.bodySmall)
             }
         },
         dismissButton = { TextButton(onClick = ::dismiss) { Text(stringResource(R.string.voice_cancel)) } },
         confirmButton = {
             Button(onClick = {
                 confirm = false
-                if (allowed && Settings.canDrawOverlays(context)) microphone.launch(android.Manifest.permission.RECORD_AUDIO)
-                else {
-                    dismiss()
-                    runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        Uri.parse("package:" + context.packageName))) }
-                        .onFailure { Toast.makeText(context, R.string.voice_overlay, Toast.LENGTH_LONG).show() }
-                }
-            }) { Text(stringResource(if (allowed) R.string.voice_allow else R.string.voice_settings)) }
+                microphone.launch(android.Manifest.permission.RECORD_AUDIO)
+            }) { Text(stringResource(R.string.voice_allow)) }
         })
 }

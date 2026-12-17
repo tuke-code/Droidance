@@ -38,7 +38,7 @@ import java.util.concurrent.TimeUnit;
  * edge light and hand. Only the island's fixed-size input child receives touch, preventing a
  * decorative full-screen surface from becoming an input target. No app overlay window is used.
  */
-final class SidecarRuntimeSurface {
+public final class SidecarRuntimeSurface {
     static final int ACTION_NONE = 0;
     static final int ACTION_TAP = 1;
     static final int ACTION_SWIPE = 2;
@@ -643,6 +643,70 @@ final class SidecarRuntimeSurface {
                     .invoke(transaction, control, true);
         } catch (ReflectiveOperationException error) {
             throw new IllegalStateException("Trusted runtime overlay unavailable", error);
+        }
+    }
+
+    /** Shell owns placement only. The submitting process owns the bounded view and its input. */
+    public static final class ControlIsland {
+        private final Context context;
+        private android.os.IBinder owner;
+        private android.os.IBinder.DeathRecipient death;
+        private SurfaceControl parent;
+
+        public ControlIsland(Context context) { this.context = context; }
+
+        @SuppressWarnings("deprecation")
+        public synchronized void update(android.os.Bundle args) throws Exception {
+            android.os.IBinder token = java.util.Objects.requireNonNull(args.getBinder("owner"));
+            android.view.SurfaceControlViewHost.SurfacePackage child = args.getParcelable("child");
+            if (child == null) {
+                remove(token);
+                return;
+            }
+            try {
+                if (owner != null && !owner.isBinderAlive()) remove(owner);
+                if (owner != null && owner != token) throw new IllegalStateException("Control island busy");
+                Display display = context.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+                android.graphics.Point size = new android.graphics.Point();
+                display.getRealSize(size);
+                Rect bounds = args.getParcelable("bounds");
+                if (bounds == null || bounds.isEmpty() || !new Rect(0, 0, size.x, size.y).contains(bounds))
+                    throw new IllegalArgumentException("Control island outside display");
+                if (parent == null) {
+                    SurfaceControl.Builder builder = new SurfaceControl.Builder()
+                            .setName("Droidance Control Island").setHidden(true);
+                    SurfaceControl.Builder.class.getMethod("setContainerLayer").invoke(builder);
+                    SurfaceControl.Builder.class.getMethod("setSecure", boolean.class).invoke(builder, true);
+                    death = () -> remove(token);
+                    token.linkToDeath(death, 0);
+                    owner = token;
+                    parent = builder.build();
+                }
+                try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+                    bindToDisplayLayerStack(t, parent, resolveDisplayLayerStack(display));
+                    SidecarPlatformCompat.setCrop(t, parent, new Rect(0, 0, bounds.width(), bounds.height()));
+                    SurfaceControl content = child.getSurfaceControl();
+                    t.setPosition(parent, bounds.left, bounds.top).setLayer(parent, INDICATOR_LAYER)
+                            .reparent(content, parent).setVisibility(content, true).setVisibility(parent, true).apply();
+                }
+            } catch (Exception error) {
+                remove(token);
+                throw error;
+            } finally { child.release(); }
+        }
+
+        private synchronized void remove(android.os.IBinder token) {
+            if (token != owner) return;
+            owner = null;
+            token.unlinkToDeath(death, 0);
+            death = null;
+            if (parent == null) return;
+            try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+                t.setVisibility(parent, false).reparent(parent, null).apply();
+            } finally {
+                parent.release();
+                parent = null;
+            }
         }
     }
 

@@ -17,6 +17,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Show Live and main-screen controls through the connected shell without requesting permission to display over other apps.
 - Type and dictate in one field. Open Live from an empty field for main-screen control. Regular tasks use the virtual display. Model selection and read-aloud are under the plus button.
 - Reuse indexed history during searches, group independent actions on visible controls and check loading screens locally after a discarded prediction.
 - Shorten screen waits during drags and page collection. Reuse recent gesture feedback to avoid stalled retries, overlap late screen checks with planning, and discard decisions when the view changes.

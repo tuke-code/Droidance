@@ -7,7 +7,6 @@ import android.content.*
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.os.*
-import android.provider.Settings
 import android.view.*
 import android.widget.*
 import androidx.compose.runtime.mutableStateOf
@@ -28,7 +27,6 @@ class LiveService : Service() {
 
     private val id = UUID.randomUUID().toString()
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
-    private val wm by lazy { getSystemService(WindowManager::class.java) }
     private val power by lazy { getSystemService(PowerManager::class.java) }
     private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
     private val client get() = (application as DroidanceApp).runtimeProcessClient
@@ -44,8 +42,7 @@ class LiveService : Service() {
     }
 
     private val label by lazy { TextView(this) }
-    private lateinit var layout: WindowManager.LayoutParams
-    @Volatile private var bounds: Rect? = null
+    private val island by lazy { ShellControlIsland(this, client, panel, ::end) }
     @Volatile private var stopped = false
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private val off = object : BroadcastReceiver() {
@@ -57,13 +54,13 @@ class LiveService : Service() {
         stopSelf()
     }
 
-    private fun visible() = !stopped && bounds != null && power.isInteractive &&
-        !keyguard.isKeyguardLocked && Settings.canDrawOverlays(this)
+    private fun visible() = !stopped && island.visible && power.isInteractive &&
+        !keyguard.isKeyguardLocked
 
     private val control = object : IMainScreenControl.Stub() {
         override fun active(requestId: String) = id == requestId && visible()
         override fun clearTarget(requestId: String, x: Int, y: Int): Boolean =
-            active(requestId) && bounds?.contains(x, y) == false
+            active(requestId) && island.bounds?.contains(x, y) == false
     }
 
     override fun onBind(intent: Intent?) = null
@@ -82,7 +79,7 @@ class LiveService : Service() {
                 client.stopSpeech()
                 registerReceiver(off, IntentFilter(Intent.ACTION_SCREEN_OFF))
                 showControls()
-                withTimeout(2500) { while (bounds == null) delay(16) }
+                withTimeout(2500) { while (!island.visible) delay(16) }
                 check(visible())
                 withContext(Dispatchers.IO) {
                     val settings = VoiceSettings.read(this@LiveService)
@@ -161,7 +158,7 @@ class LiveService : Service() {
         label.gravity = Gravity.CENTER
         label.setPadding(dp(16), 0, dp(6), 0)
         label.maxLines = 2
-        label.maxWidth = minOf(dp(232), resources.displayMetrics.widthPixels - dp(128)).coerceAtLeast(dp(80))
+        label.width = minOf(dp(232), resources.displayMetrics.widthPixels - dp(128)).coerceAtLeast(dp(80))
         label.ellipsize = android.text.TextUtils.TruncateAt.END
         label.setOnLongClickListener {
             showStats = !showStats
@@ -178,28 +175,11 @@ class LiveService : Service() {
                 delay(500)
             }
         }
-        label.setOnClickListener {
-            layout.gravity = (if (layout.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM)
-                Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
-            wm.updateViewLayout(panel, layout)
-        }
+        label.setOnClickListener { island.move() }
         row.addView(label, -2, dp(48))
         row.addView(button(R.string.live_stop, ::end).apply { setTextColor(Color.rgb(255, 166, 158)) })
         panel.addView(row)
-        layout = WindowManager.LayoutParams(-2, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(60) }
-        panel.viewTreeObserver.addOnPreDrawListener {
-            val pos = IntArray(2)
-            panel.getLocationOnScreen(pos)
-            bounds = Rect(pos[0], pos[1], pos[0] + panel.width, pos[1] + panel.height)
-            true
-        }
-        panel.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) = Unit
-            override fun onViewDetachedFromWindow(v: View) { bounds = null; end() }
-        })
-        wm.addView(panel, layout)
+        island.show(scope)
     }
 
     private suspend fun confirm(call: LiveEvent.Call, jpeg: ByteArray): Boolean = withContext(Dispatchers.Main) {
@@ -236,9 +216,11 @@ class LiveService : Service() {
             buttons.addView(button(R.string.live_accept) { answer.complete(true) })
             prompt.addView(buttons)
             panel.addView(prompt)
+            island.resize()
             answer.await()
         } finally {
             panel.removeView(prompt)
+            island.resize()
             preview.recycle()
         }
     }
@@ -248,7 +230,7 @@ class LiveService : Service() {
         running.value = false
         scope.cancel()
         runCatching { unregisterReceiver(off) }
-        if (panel.isAttachedToWindow) wm.removeViewImmediate(panel)
+        island.close()
         super.onDestroy()
     }
 }

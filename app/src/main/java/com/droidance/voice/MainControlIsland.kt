@@ -6,11 +6,9 @@ package com.droidance.voice
 import android.app.KeyguardManager
 import android.content.*
 import android.graphics.Color
-import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.PowerManager
-import android.provider.Settings
 import android.view.*
 import android.widget.*
 import com.droidance.R
@@ -22,7 +20,7 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-/** Owned by the submitting app, not the resident shell. Losing this window revokes the lease. */
+/** The request lease ends when its shell-hosted controls disappear. */
 internal class MainControlIsland(
     private val context: Context,
     private val client: RuntimeProcessClient,
@@ -37,7 +35,6 @@ internal class MainControlIsland(
     }
     private val turn = "turn:$id"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val wm = context.getSystemService(WindowManager::class.java)
     private val power = context.getSystemService(PowerManager::class.java)
     private val lock = context.getSystemService(KeyguardManager::class.java)
     private val row = LinearLayout(context)
@@ -45,8 +42,8 @@ internal class MainControlIsland(
     private val pause = ImageButton(context)
     private val audio = ImageButton(context)
     private fun dp(n: Int) = (n * context.resources.displayMetrics.density).toInt()
-    @Volatile private var attached = false
-    @Volatile private var bounds: android.graphics.Rect? = null
+    private val island = ShellControlIsland(context, client, row, ::stop)
+    private val attached get() = island.visible
     private var paused = false
     private var pending = false
     var dismissVoice: (() -> Unit)? = null
@@ -57,21 +54,14 @@ internal class MainControlIsland(
         pause.isEnabled = !visible
         pause.alpha = if (visible) 0.4f else 1f
     }
-    private val layout = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_SECURE,
-        PixelFormat.TRANSLUCENT
-    ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dp(78) }
-
     val control = object : IMainScreenControl.Stub() {
         override fun active(requestId: String): Boolean = requestId == id && current === this@MainControlIsland &&
-            attached && power.isInteractive && !lock.isKeyguardLocked && Settings.canDrawOverlays(context)
+            attached && power.isInteractive && !lock.isKeyguardLocked
         override fun clearTarget(requestId: String, x: Int, y: Int): Boolean {
             if (!active(requestId)) return false
-            val area = bounds ?: return false
+            val area = island.bounds ?: return false
             if (!area.contains(x, y)) return true
-            row.post { if (attached && bounds === area) label.performClick() }
+            row.post { if (attached && island.bounds === area) label.performClick() }
             return false
         }
     }
@@ -81,12 +71,7 @@ internal class MainControlIsland(
     }
 
     fun show() {
-        check(current == null && Settings.canDrawOverlays(context) && power.isInteractive && !lock.isKeyguardLocked)
-        row.viewTreeObserver.addOnGlobalLayoutListener {
-            val pos = IntArray(2)
-            row.getLocationOnScreen(pos)
-            bounds = android.graphics.Rect(pos[0], pos[1], pos[0] + row.width, pos[1] + row.height)
-        }
+        check(current == null && power.isInteractive && !lock.isKeyguardLocked)
         row.gravity = Gravity.CENTER_VERTICAL
         row.setPadding(dp(12), dp(2), dp(5), dp(2))
         row.background = GradientDrawable().apply { setColor(Color.rgb(19,20,22)); cornerRadius = dp(26).toFloat() }
@@ -96,12 +81,7 @@ internal class MainControlIsland(
         label.maxWidth = dp(92)
         label.ellipsize = android.text.TextUtils.TruncateAt.END
         label.setText(R.string.voice_main)
-        label.setOnClickListener {
-            layout.gravity = (if (layout.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM)
-                Gravity.TOP else Gravity.BOTTOM) or Gravity.CENTER_HORIZONTAL
-            bounds = null
-            wm.updateViewLayout(row, layout)
-        }
+        label.setOnClickListener { island.move() }
         row.addView(label, LinearLayout.LayoutParams(-2, dp(44)).also { label.gravity = Gravity.CENTER })
         fun button(b: ImageButton, icon: Int, title: Int, click: () -> Unit) {
             b.setBackgroundColor(Color.TRANSPARENT)
@@ -123,12 +103,8 @@ internal class MainControlIsland(
         }
         button(pause, R.drawable.ic_overlay_pause, R.string.voice_pause) { change(paused) }
         button(ImageButton(context), R.drawable.ic_overlay_stop, R.string.voice_stop, ::stop)
-        row.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
-            override fun onViewAttachedToWindow(v: View) { attached = true }
-            override fun onViewDetachedFromWindow(v: View) { if (attached) stop() }
-        })
-        wm.addView(row, layout)
         current = this
+        island.show(scope)
         context.registerReceiver(off, IntentFilter(Intent.ACTION_SCREEN_OFF))
         render()
         scope.launch {
@@ -140,7 +116,7 @@ internal class MainControlIsland(
     }
 
     suspend fun awaitVisible() {
-        withTimeout(2500) { while (!attached || bounds == null) delay(16) }
+        withTimeout(2500) { while (!attached) delay(16) }
         check(control.active(id))
     }
 
@@ -148,6 +124,7 @@ internal class MainControlIsland(
         label.text = if (paused) context.getString(R.string.voice_paused)
             else if (title.isBlank()) context.getString(R.string.voice_main)
             else context.getString(R.string.voice_task, title)
+        island.resize()
         pause.setImageResource(if (paused) R.drawable.ic_overlay_play else R.drawable.ic_overlay_pause)
         pause.contentDescription = context.getString(if (paused) R.string.voice_continue else R.string.voice_pause)
         audio.setImageResource(if (speech) R.drawable.ic_live_sound else R.drawable.ic_live_mute)
@@ -187,7 +164,6 @@ internal class MainControlIsland(
 
     private fun stop() {
         if (current !== this) return
-        attached = false
         speech = false
         client.send("cancelTurn", Bundle().apply { putString("turnId", turn) })
         close()
@@ -198,9 +174,8 @@ internal class MainControlIsland(
         current = null
         dismissVoice?.invoke()
         dismissVoice = null
-        attached = false
         scope.cancel()
         runCatching { context.unregisterReceiver(off) }
-        runCatching { wm.removeViewImmediate(row) }
+        island.close()
     }
 }

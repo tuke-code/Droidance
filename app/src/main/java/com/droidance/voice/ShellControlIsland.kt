@@ -1,0 +1,152 @@
+// SPDX-FileCopyrightText: 2026 YBBLab
+// SPDX-License-Identifier: Apache-2.0
+package com.droidance.voice
+
+import android.content.Context
+import android.graphics.Rect
+import android.hardware.display.DisplayManager
+import android.os.Binder
+import android.os.Bundle
+import android.os.IBinder
+import android.view.*
+import android.widget.FrameLayout
+import com.droidance.core.device.agent.device.RuntimeUnavailableException
+import com.droidance.runtime.RuntimeProcessClient
+import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+
+/** The app keeps the actual controls, touch handlers and secrets. Shell places only this small surface. */
+@Suppress("DEPRECATION")
+internal class ShellControlIsland(
+    private val context: Context,
+    private val client: RuntimeProcessClient,
+    private val panel: View,
+    private val onLost: () -> Unit
+) {
+    private val token = Binder()
+    private val changes = Channel<Unit>(Channel.CONFLATED)
+    private val displays = context.getSystemService(DisplayManager::class.java)
+    private val display = displays.getDisplay(Display.DEFAULT_DISPLAY)
+    private val listener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(id: Int) = Unit
+        override fun onDisplayChanged(id: Int) {
+            if (id == Display.DEFAULT_DISPLAY) resize()
+        }
+        override fun onDisplayRemoved(id: Int) {
+            if (!closed && id == Display.DEFAULT_DISPLAY) onLost()
+        }
+    }
+    private var top = false
+    private var closed = false
+    private var job: Job? = null
+    @Volatile private var owner: IBinder? = null
+    @Volatile var bounds: Rect? = null
+        private set
+    val visible get() = bounds != null && owner?.isBinderAlive == true
+
+    fun move() { top = !top; resize() }
+    fun resize() { changes.trySend(Unit) }
+
+    // The shell binder broadcast can arrive just after the app returns to the foreground.
+    // Both callers bound the initial attachment wait. Never reconnect an active session.
+    private suspend fun awaitOwner(): IBinder = withContext(Dispatchers.IO) {
+        var binder: IBinder? = null
+        while (binder == null) {
+            ensureActive()
+            try {
+                binder = client.owner().asBinder()
+            } catch (_: RuntimeUnavailableException) {
+                delay(100)
+            }
+        }
+        binder
+    }
+
+    fun show(scope: CoroutineScope) {
+        check(job == null && !closed)
+        job = scope.launch {
+            var host: SurfaceControlViewHost? = null
+            val death = IBinder.DeathRecipient { scope.launch { if (!closed) onLost() } }
+            try {
+                val binder = awaitOwner()
+                binder.linkToDeath(death, 0)
+                owner = binder
+                val root = object : FrameLayout(context) {
+                    override fun setLayoutParams(params: ViewGroup.LayoutParams?) {
+                        if (params is WindowManager.LayoutParams) {
+                            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_SECURE
+                            params.title = "Droidance Control Island Input"
+                        }
+                        super.setLayoutParams(params)
+                    }
+                    override fun onDetachedFromWindow() {
+                        super.onDetachedFromWindow()
+                        if (!closed) onLost()
+                    }
+                }
+                root.addView(panel, -2, -2)
+                val viewHost = SurfaceControlViewHost(context, display, Binder())
+                host = viewHost
+                displays.registerDisplayListener(listener, null)
+                resize()
+                for (change in changes) {
+                    val size = android.graphics.Point()
+                    display.getRealSize(size)
+                    val gap = (60 * context.resources.displayMetrics.density).toInt().coerceAtMost(size.y / 5)
+                    panel.measure(View.MeasureSpec.makeMeasureSpec(size.x, View.MeasureSpec.AT_MOST),
+                        View.MeasureSpec.makeMeasureSpec(size.y - gap, View.MeasureSpec.AT_MOST))
+                    val w = panel.measuredWidth
+                    val h = panel.measuredHeight
+                    val x = (size.x - w) / 2
+                    val y = if (top) gap else size.y - h - gap
+                    val next = Rect(x, y, x + w, y + h)
+                    val previous = bounds
+                    if (previous == next) continue
+                    if (previous == null) viewHost.setView(root, w, h) else {
+                        bounds = Rect(previous).apply { union(next) }
+                        viewHost.relayout(w, h)
+                    }
+                    val child = checkNotNull(viewHost.surfacePackage)
+                    try {
+                        withContext(Dispatchers.IO) {
+                            binderCommand(binder, Bundle().apply {
+                                putParcelable("child", child)
+                                putParcelable("bounds", next)
+                            })
+                        }
+                    } finally { child.release() }
+                    if (!closed) bounds = next
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                android.util.Log.w("DroidanceIsland", "Cannot attach shell controls", error)
+                if (!closed) onLost()
+            } finally {
+                bounds = null
+                displays.unregisterDisplayListener(listener)
+                host?.release()
+                val binder = owner
+                owner = null
+                if (binder != null) withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { binder.unlinkToDeath(death, 0) }
+                    if (binder.isBinderAlive) runCatching { binderCommand(binder, Bundle()) }
+                }
+            }
+        }
+    }
+
+    private fun binderCommand(binder: IBinder, args: Bundle) {
+        args.putBinder("owner", token)
+        com.droidance.core.device.agent.device.IAgentRuntimeOwner.Stub.asInterface(binder)
+            .command("controlIsland", args).close()
+    }
+
+    fun close() {
+        closed = true
+        bounds = null
+        changes.close()
+        job?.cancel()
+    }
+}

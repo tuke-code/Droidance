@@ -183,6 +183,7 @@ object RuntimeProcessHost {
         }
         private val tasks = ConcurrentHashMap<String, Task>()
         private val live = LiveDisplay(entry, scope)
+        private val controlIsland = SidecarRuntimeSurface.ControlIsland(application)
         @Volatile private var presentation: IBinder? = null
 
         init {
@@ -208,6 +209,10 @@ object RuntimeProcessHost {
             val descriptor = arguments.getParcelable<ParcelFileDescriptor>("payload")
             val values = if (descriptor != null) RuntimeWire.read(descriptor) else arguments
             val result = when (operation) {
+                "controlIsland" -> {
+                    controlIsland.update(values)
+                    Bundle.EMPTY
+                }
                 "liveStart" -> { requireIdle(); check(tasks.values.none { it.finishedAt == 0L }); live.begin(values) }
                 "liveFrame", "liveSample", "liveAct", "liveEnd" -> live.command(operation, values)
                 "prepareDisplay" -> {
