@@ -30,7 +30,7 @@ This message carries the latest Android UI ScreenState.
 Attached frame dimensions: {width}x{height} pixels (rendering metadata only).
 
 ## action_coordinates
-Action coordinate space: normalized integers x=0..1000 and y=0..1000; (0,0) is top-left and (1000,1000) is bottom-right. Mapping to this frame and the device is automatic.
+Action coordinate space: normalized integers x=0..1000 and y=0..1000; (0,0) is top-left and (1000,1000) is bottom-right. Use the entire screenshot including system bars and blank margins. For a center at zero-based pixel (u,v), x=round(1000*u/{lastX}), y=round(1000*v/{lastY}). Check the projected point falls inside both visible edges on each axis. Never copy pixel rows into y. For a tiny icon or adjacent targets, first use android_read(op="crop") on a tight region, then click with its coordinate_ref and crop-local x/y.
 
 ## cropped_frame
 This is a cropped frame. Keep using its complete normalized 0..1000 action space; crop-to-device mapping is internal.

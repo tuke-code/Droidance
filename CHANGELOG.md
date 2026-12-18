@@ -17,6 +17,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Map taps to the original screen in a single step and keep precise crop coordinates through input delivery. Small controls can be inspected before the first tap.
 - Send unmarked screenshots directly to the model for screen actions and Live sessions. Skip local text and contour recognition, shorten navigation history and routine tool lists, and guard against repeated taps on unchanged frames.
 - Use exact tap coordinates, guard against near-identical taps on an unchanged screen and send shared tool descriptions once per request.
 

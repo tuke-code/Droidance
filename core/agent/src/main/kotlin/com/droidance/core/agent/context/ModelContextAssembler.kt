@@ -165,7 +165,10 @@ class ModelContextAssembler(
         }
         if (frameSize != null) {
             appendLine(prompt("frame_dimensions", mapOf("width" to frameSize.first.toString(), "height" to frameSize.second.toString())))
-            appendLine(prompt("action_coordinates"))
+            appendLine(prompt("action_coordinates", mapOf(
+                "lastX" to (frameSize.first - 1).coerceAtLeast(1).toString(),
+                "lastY" to (frameSize.second - 1).coerceAtLeast(1).toString()
+            )))
         }
         if (frameOrigin != (0 to 0)) {
             appendLine(prompt("cropped_frame"))

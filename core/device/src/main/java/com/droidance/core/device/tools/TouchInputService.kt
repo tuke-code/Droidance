@@ -35,15 +35,9 @@ class TouchInputService(
     private val recordExecutedActionResult: suspend (DeviceInputResult) -> Unit,
     private val coordinateMapper: () -> ModelCoordinateMapper = { ModelCoordinateMapper.identity() },
 ) {
-    suspend fun click(arguments: String, observeAfter: Boolean = true): ToolExecutionResult {
+    /** The same source-bound pixel is used for injection and the recorded tap. */
+    suspend fun click(arguments: String, point: ModelCoordinateMapper.Point, observeAfter: Boolean): ToolExecutionResult {
         return try {
-            val json = arguments.json()
-            val x = json.int("x") ?: return ToolProtocolResult.missingArgument("x")
-            val y = json.int("y") ?: return ToolProtocolResult.missingArgument("y")
-            val point = when (val mapped = mapPointOrBoundsFail(x, y)) {
-                is ModelCoordinateMapper.MappingResult.Valid -> mapped.point
-                is ModelCoordinateMapper.MappingResult.Invalid -> return mapped.result
-            }
             if (!observeAfter) {
                 val result = deviceBackend.tap(point.x, point.y, TapPrecision.NORMAL)
                 recordExecutedActionResult(result)

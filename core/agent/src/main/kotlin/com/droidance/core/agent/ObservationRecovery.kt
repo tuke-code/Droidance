@@ -139,7 +139,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     fun bindCoordinateSources(observationId: String, contentRef: String,
         images: List<com.droidance.core.agent.event.DetailAttachmentAddedEventPayload>) {
         coordinateResolver = { ref, x, y ->
-            com.droidance.core.agent.tools.RetainedCoordinateResolver.resolve(ref, x, y, observationId, contentRef, images)
+            com.droidance.core.agent.tools.RetainedCoordinateResolver.resolve(ref, x, y, observationId, contentRef, images)?.normalized
         }
     }
 

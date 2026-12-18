@@ -1141,15 +1141,16 @@ class ToolExecutor @Inject constructor(
     private fun hasFrameWait(arguments: String): Boolean =
         UnifiedDeviceToolProtocol.requestsFrameWait(DeviceToolNames.SCREEN_ACT, arguments)
 
-    private data class GroundedClick(val arguments: String, val request: TapRequest, val x: Int?, val y: Int?)
+    private data class GroundedClick(val arguments: String, val request: TapRequest, val physical: ModelCoordinateMapper.Point, val x: Int, val y: Int)
 
     private suspend fun groundClick(arguments: String): GroundedClick? {
         val input = Json.parseToJsonElement(arguments).jsonObject
         val x = input["x"]?.jsonPrimitive?.intOrNull
         val y = input["y"]?.jsonPrimitive?.intOrNull
         val ref = input["coordinate_ref"]?.jsonPrimitive?.content
-        val point = if (ref == null) x?.let { px -> y?.let { ModelCoordinateMapper.Point(px, it) } } else {
-            if (x == null || y == null) return null
+        if (x == null || y == null || x !in 0..1000 || y !in 0..1000) return null
+        val mapper = currentModelCoordinateMapper
+        val physical = if (ref == null) mapper.toPhysical(x, y) else {
             val frame = observationSession.decisionObservation ?: return null
             val hash = frame.nativeFrameSha256 ?: frame.nativeImagePng?.let {
                 java.security.MessageDigest.getInstance("SHA-256").digest(it).joinToString("") { b -> "%02x".format(b) }
@@ -1158,17 +1159,20 @@ class ToolExecutor @Inject constructor(
             val images = programEvents.eventsForTurn(scope.turnId).filter {
                 it.threadId == scope.threadId && it.eventKind == com.droidance.core.agent.event.AgentEventKind.DETAIL_ATTACHMENT_ADDED
             }.map { Json.decodeFromString<com.droidance.core.agent.event.DetailAttachmentAddedEventPayload>(it.payloadJson) }
-            RetainedCoordinateResolver.resolve(ref, x, y, frame.observationId, "sha256:$hash", images) ?: return null
+            val size = frame.physicalFrameSize ?: return null
+            if (size.first <= 0 || size.second <= 0 || observationSession.decisionObservation !== frame) return null
+            RetainedCoordinateResolver.resolve(ref, x, y, frame.observationId, "sha256:$hash", images)
+                ?.physical(size) ?: return null
         }
-        val physical = point?.let { currentModelCoordinateMapper.toPhysical(it.x, it.y) }
+        val point = if (ref == null) ModelCoordinateMapper.Point(x, y) else mapper.toModel(physical.x, physical.y)
         val mapped = if (ref == null) arguments else JsonObject(input.filterKeys { it != "coordinate_ref" } + mapOf(
-            "x" to JsonPrimitive(checkNotNull(point).x), "y" to JsonPrimitive(point.y))).toString()
-        return GroundedClick(mapped, TapRequest(x, y, ref, physical), point?.x, point?.y)
+            "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y))).toString()
+        return GroundedClick(mapped, TapRequest(x, y, ref, physical), physical, point.x, point.y)
     }
 
     private suspend fun executeGroundedClick(arguments: String, touchInput: TouchInputService, observeAfter: Boolean): ToolExecutionResult {
         val click = groundClick(arguments) ?: return ToolProtocolResult.notExecuted("COORDINATE_REFERENCE_STALE", true)
-        return withContext(click.request) { touchInput.click(click.arguments, observeAfter) }
+        return withContext(click.request) { touchInput.click(click.arguments, click.physical, observeAfter) }
     }
 
     private suspend fun readBoundScreen(): ToolExecutionResult {
@@ -1529,7 +1533,7 @@ class ToolExecutor @Inject constructor(
                         coroutineContext[com.droidance.core.agent.UserSteerSignal]?.ensureCurrent()
                         scrollRefreshFailure ?: coordinateFailure ?: observationCheck?.rejection ?: when (operation) {
                             ScreenBatchOperation.CLICK -> withContext(checkNotNull(click).request) {
-                                touchInput.click(click.arguments, observeAfter = false)
+                                touchInput.click(click.arguments, click.physical, observeAfter = false)
                             }
                             ScreenBatchOperation.SWIPE -> touchInput.swipe(payload, observeAfter = false)
                             ScreenBatchOperation.DRAG -> {

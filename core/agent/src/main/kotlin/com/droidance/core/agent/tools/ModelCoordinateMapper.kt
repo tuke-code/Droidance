@@ -76,73 +76,56 @@ class ModelCoordinateMapper(
         )
     }
 
-    fun toPhysical(x: Int, y: Int): Point {
-        val effectiveScale = scale.takeIf { it > 0f } ?: 1f
-        val framePoint = modelSize
-            ?.let { normalizedToFrame(x, y, it) }
-            ?: Point(x, y)
-        val rawX = physicalOrigin.x + (framePoint.x / effectiveScale).roundToInt()
-        val rawY = physicalOrigin.y + (framePoint.y / effectiveScale).roundToInt()
-        val size = physicalSize
-        return if (size == null) {
-            Point(rawX, rawY)
+    // The JPEG's two integer dimensions may have rounded in different directions.
+    // Map normalized edges directly into the source viewport, never via a JPEG pixel.
+    private val effectiveScale = scale.takeIf { it.isFinite() && it > 0f }?.toDouble() ?: 1.0
+    private val extent = modelSize?.let { model ->
+        if (physicalSize != null && physicalOrigin == Point(0, 0) && effectiveScale <= 1.0) {
+            physicalSize
         } else {
-            Point(
-                rawX.coerceIn(0, (size.first - 1).coerceAtLeast(0)),
-                rawY.coerceIn(0, (size.second - 1).coerceAtLeast(0))
-            )
+            // Magnified views cover only a subregion, even when anchored at (0,0).
+            (model.first / effectiveScale).roundToInt().coerceAtLeast(1) to
+                (model.second / effectiveScale).roundToInt().coerceAtLeast(1)
         }
     }
 
-    /** 将物理屏幕坐标统一投影到模型可见的 0..1000 坐标系。 */
-    fun toModel(x: Int, y: Int): Point {
-        val effectiveScale = scale.takeIf { it > 0f } ?: 1f
-        val rawX = ((x - physicalOrigin.x) * effectiveScale).roundToInt()
-        val rawY = ((y - physicalOrigin.y) * effectiveScale).roundToInt()
-        val size = modelSize
-        return if (size == null) {
-            Point(rawX, rawY)
-        } else {
-            Point(
-                frameToNormalized(rawX, size.first),
-                frameToNormalized(rawY, size.second)
-            )
+    private fun project(value: Int, origin: Int, length: Int?, limit: Int?, edge: Boolean): Int {
+        // Points span first to last pixel center. Rectangle edges span [0, length].
+        val offset = when {
+            length == null -> (value / effectiveScale).roundToInt()
+            edge -> (value.toDouble() * length / NORMALIZED_MAX).roundToInt().coerceIn(0, length)
+            else -> normalizedPointToFrame(value, length)
         }
+        val raw = origin + offset
+        if (limit == null) return raw
+        return raw.coerceIn(0, (if (edge) limit else limit - 1).coerceAtLeast(0))
+    }
+
+    fun toPhysical(x: Int, y: Int): Point = Point(
+        project(x, physicalOrigin.x, extent?.first, physicalSize?.first, false),
+        project(y, physicalOrigin.y, extent?.second, physicalSize?.second, false)
+    )
+
+    fun toModel(x: Int, y: Int): Point {
+        fun inverse(offset: Int, length: Int?) = if (length == null) (offset * effectiveScale).roundToInt()
+            else frameToNormalized(offset, length)
+        return Point(inverse(x - physicalOrigin.x, extent?.first), inverse(y - physicalOrigin.y, extent?.second))
     }
 
     fun toPhysicalBounds(left: Int, top: Int, right: Int, bottom: Int): Bounds {
-        val effectiveScale = scale.takeIf { it > 0f } ?: 1f
-        val frame = modelSize
-        val frameLeft = frame?.let { normalizedBoundaryToFrame(left, it.first) } ?: left
-        val frameTop = frame?.let { normalizedBoundaryToFrame(top, it.second) } ?: top
-        val frameRight = frame?.let { normalizedBoundaryToFrame(right, it.first) } ?: right
-        val frameBottom = frame?.let { normalizedBoundaryToFrame(bottom, it.second) } ?: bottom
-        val rawLeft = physicalOrigin.x + (frameLeft / effectiveScale).roundToInt()
-        val rawTop = physicalOrigin.y + (frameTop / effectiveScale).roundToInt()
-        val rawRight = physicalOrigin.x + (frameRight / effectiveScale).roundToInt()
-        val rawBottom = physicalOrigin.y + (frameBottom / effectiveScale).roundToInt()
-        val size = physicalSize
-        if (size == null) {
-            return Bounds(rawLeft, rawTop, rawRight, rawBottom)
+        fun axis(start: Int, end: Int, origin: Int, length: Int?, limit: Int?): Pair<Int, Int> {
+            val firstEdge = project(start, origin, length, limit, true)
+            val lastEdge = project(end, origin, length, limit, true)
+            if (end <= start || limit == 0) return firstEdge to lastEdge
+            // Preserve a non-empty selection even if both edges round to the outer boundary.
+            val maxPixel = if (length != null) project(NORMALIZED_MAX, origin, length, limit, false)
+                else limit?.minus(1) ?: Int.MAX_VALUE
+            val first = minOf(firstEdge, maxPixel)
+            return first to maxOf(first + 1, lastEdge)
         }
-        val maxWidth = size.first.coerceAtLeast(0)
-        val maxHeight = size.second.coerceAtLeast(0)
-        val clampedLeft = rawLeft.coerceIn(0, (maxWidth - 1).coerceAtLeast(0))
-        val clampedTop = rawTop.coerceIn(0, (maxHeight - 1).coerceAtLeast(0))
-        var clampedRight = rawRight.coerceIn(0, maxWidth)
-        var clampedBottom = rawBottom.coerceIn(0, maxHeight)
-        if (left < right && maxWidth > 0 && clampedRight <= clampedLeft) {
-            clampedRight = (clampedLeft + 1).coerceAtMost(maxWidth)
-        }
-        if (top < bottom && maxHeight > 0 && clampedBottom <= clampedTop) {
-            clampedBottom = (clampedTop + 1).coerceAtMost(maxHeight)
-        }
-        return Bounds(
-            left = clampedLeft,
-            top = clampedTop,
-            right = clampedRight,
-            bottom = clampedBottom
-        )
+        val (x0, x1) = axis(left, right, physicalOrigin.x, extent?.first, physicalSize?.first)
+        val (y0, y1) = axis(top, bottom, physicalOrigin.y, extent?.second, physicalSize?.second)
+        return Bounds(x0, y0, x1, y1)
     }
 
     companion object {
@@ -155,21 +138,14 @@ class ModelCoordinateMapper(
 
         private fun normalizedPointToFrame(value: Int, frameLength: Int): Int {
             if (frameLength <= 1) return 0
-            return (value.toFloat() * frameLength / NORMALIZED_MAX)
+            return (value.toDouble() * (frameLength - 1) / NORMALIZED_MAX)
                 .roundToInt()
                 .coerceIn(0, frameLength - 1)
         }
 
-        private fun normalizedBoundaryToFrame(value: Int, frameLength: Int): Int {
-            if (frameLength <= 0) return 0
-            return (value.toFloat() * frameLength / NORMALIZED_MAX)
-                .roundToInt()
-                .coerceIn(0, frameLength)
-        }
-
         private fun frameToNormalized(value: Int, frameLength: Int): Int {
-            if (frameLength <= 0) return 0
-            return (value.toFloat() * NORMALIZED_MAX / frameLength)
+            if (frameLength <= 1) return 0
+            return (value.toDouble() * NORMALIZED_MAX / (frameLength - 1))
                 .roundToInt()
                 .coerceIn(0, NORMALIZED_MAX)
         }
