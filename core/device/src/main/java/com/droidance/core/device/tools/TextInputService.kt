@@ -39,9 +39,10 @@ class TextInputService(
     suspend fun typeText(
         arguments: String,
         batchObservation: LocalActionEvidence.ObservationLite? = null,
-        expectedFocusTarget: String? = null
+        expectedFocusTarget: String? = null,
+        targetPixels: ScreenTargetPixels.Target? = null
     ): ToolExecutionResult = try {
-        executeTypeText(arguments, batchObservation, expectedFocusTarget)
+        executeTypeText(arguments, batchObservation, expectedFocusTarget, targetPixels)
     } catch (e: Exception) {
         if (e is CancellationException) throw e
         ToolProtocolResult.interrupted(
@@ -55,7 +56,8 @@ class TextInputService(
     private suspend fun executeTypeText(
         arguments: String,
         batchObservation: LocalActionEvidence.ObservationLite?,
-        expectedFocusTarget: String?
+        expectedFocusTarget: String?,
+        targetPixels: ScreenTargetPixels.Target?
     ): ToolExecutionResult {
         val json = runCatching { arguments.json() }.getOrElse { return ToolProtocolResult.invalidArguments() }
         val text = json.string("text") ?: return ToolProtocolResult.notExecuted(
@@ -116,7 +118,10 @@ class TextInputService(
                     else -> "INPUT_WINDOW_CHANGED"
                 }, focusWaitMs = focusWaitMs, startedAt = startedAt, readiness = readinessBefore)
         }
-        val requestedFocusPoint = if (focusX != null && focusY != null) {
+        val requestedFocusPoint = if (targetPixels != null) {
+            coordinateMapper().projectPixel(targetPixels)
+                ?: return ToolProtocolResult.notExecuted("COORDINATE_REFERENCE_STALE", true)
+        } else if (focusX != null && focusY != null) {
             when (val mapped = coordinateMapper().mapToPhysical(focusX, focusY)) {
                 is ModelCoordinateMapper.MappingResult.Valid -> mapped.point
                 is ModelCoordinateMapper.MappingResult.Invalid -> return mapped.result

@@ -40,12 +40,12 @@ How Android interfaces behave:
 - Stable step buttons can receive several known increments as separate clicks. Observe when a choice reveals controls or changes what to do next.
 - The final frame is automatic. Omit routine waits and screenshots, including after launch. Only if required content is visibly loading, use {"actions":[{"op":"wait","until":"change","ms":1500}]} alone. Inspect the returned frame even on timeout. Do not repeat a wait without new evidence of loading. A wait cannot re-ground coordinates: a changed target stops the suffix untapped.
 
-Derive coordinates, values and counts from the frame and request.
-- Independent visible choices with reversible apply: screen_act(actions=[{"op":"click","x":220,"y":330},{"op":"click","x":650,"y":560},{"op":"click","x":810,"y":920}]).
-- Visible editors and reversible application: screen_act(actions=[{"op":"click","x":300,"y":400},{"op":"type_text","text":"lower","clear":true},{"op":"click","x":700,"y":400},{"op":"type_text","text":"upper","clear":true},{"op":"click","x":800,"y":900}]). Inspect the result next round.
+Derive values and counts from the request. The tap examples below assume a 1080 by 1920 image. Always read pixel positions from your current image.
+- Independent visible choices with reversible apply: screen_act(actions=[{"op":"click","pixel_x":220,"pixel_y":330},{"op":"click","pixel_x":650,"pixel_y":560},{"op":"click","pixel_x":810,"pixel_y":920}]).
+- Visible editors and reversible application: screen_act(actions=[{"op":"click","pixel_x":300,"pixel_y":400},{"op":"type_text","text":"lower","clear":true},{"op":"click","pixel_x":700,"pixel_y":400},{"op":"type_text","text":"upper","clear":true},{"op":"click","pixel_x":800,"pixel_y":900}]). Inspect the result next round.
 - Two independent visible controls: screen_act(actions=[{"op":"drag","startX":300,"startY":800,"endX":300,"endY":750,"region":{"left":200,"top":650,"right":400,"bottom":950}},{"op":"drag","startX":700,"startY":800,"endX":700,"endY":750,"region":{"left":600,"top":650,"right":800,"bottom":950}}]). Read both values next round; no confirmation tap follows the drags.
 - List views: screen_act(actions=[{"op":"collect","direction":"down","amount":"small","pages":3}]). Track overlaps; reaching the end alone does not establish full coverage.
-- Details: screen_act(actions=[{"op":"visit","x":250,"y":420}]) opens, captures and returns; a moved target stops untapped.
+- Details: screen_act(actions=[{"op":"visit","pixel_x":250,"pixel_y":420}]) opens, captures and returns; a moved target stops untapped.
 
 Read the entire new batch now and record relevant facts with source references before moving on. Older pages stay on device. Retrieve only a specific missing source when necessary. User stopping conditions and result-dependent choices end a batch. A stopped suffix does not undo completed_prefix: inspect receipts and returned state, then send only remaining actions. BATCH_CAPTURE_CAPACITY leaves that scroll unexecuted. COLLECTION_FRAME_UNSETTLED marks a saved page with ongoing motion; read it before recapturing. VISIT_RETURN_NOT_CONFIRMED means BACK did not confirm return; restore the list before the next visit.
 

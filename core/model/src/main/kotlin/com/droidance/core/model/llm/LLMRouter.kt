@@ -521,6 +521,7 @@ class LLMRouter(
                                 }
                             },
                             includeComputerTool = effectiveComputerTool && useGeminiInteractions,
+                            computerFrameSize = computerFrameSize,
                             thinkingMode = nativeCapability.geminiThinkingMode,
                             reasoningEffort = effectiveEffort,
                             forceDefaultReasoning = useDefaultReasoning
@@ -1206,6 +1207,7 @@ class LLMRouter(
         useInteractions: Boolean,
         interactionsState: GeminiInteractionsTurnState,
         includeComputerTool: Boolean,
+        computerFrameSize: Pair<Int, Int>?,
         thinkingMode: GeminiThinkingMode,
         reasoningEffort: ReasoningEffort,
         forceDefaultReasoning: Boolean
@@ -1324,7 +1326,7 @@ class LLMRouter(
                     GeminiNativeProtocol.interactionsUsage(json)?.let { usage ->
                         latestUsage = usage
                     }
-                    GeminiNativeProtocol.parseInteractionsEvent(json, interactionsState, currentEventType).forEach {
+                    GeminiNativeProtocol.parseInteractionsEvent(json, interactionsState, currentEventType, computerFrameSize).forEach {
                         emit(it)
                     }
                     if (eventType in setOf("interaction.complete", "interaction.completed")) {
@@ -1344,7 +1346,7 @@ class LLMRouter(
                     if (json["error"] is JsonObject) {
                         throw ProviderHttpException.fromResponse(400, providerName, data, redactor = redactor)
                     }
-                    val parsed = GeminiNativeProtocol.parseGenerateContentChunk(json) { nextToolIdx++ }
+                    val parsed = GeminiNativeProtocol.parseGenerateContentChunk(json, computerFrameSize) { nextToolIdx++ }
                     parsed.usage?.let { latestUsage = it }
                     if (parsed.usage != null || parsed.finishReason != null || !parsed.returnedModel.isNullOrBlank()) {
                         emit(LLMStreamEvent.ResponseMetadata(

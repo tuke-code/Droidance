@@ -421,7 +421,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
                     .joinToString("") { "%02x".format(it) }
             },
-            changeSignature = changeSignature
+            changeSignature = changeSignature,
+            frameSize = observation.frameSize
         )
     }
     val focusedRecovery = observationReplanContext.active && !observationReplanContext.protocolRepair
@@ -446,7 +447,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         val images = turnEventsForContext.filter { it.eventKind == AgentEventKind.DETAIL_ATTACHMENT_ADDED }
             .map { Json.decodeFromString<com.droidance.core.agent.event.DetailAttachmentAddedEventPayload>(it.payloadJson) }
         images.lastOrNull { it.observationId == observation.observationId && it.sourceContentRef == null }?.let { source ->
-            observationRecovery.bindCoordinateSources(observation.observationId, source.contentRef, images)
+            observationRecovery.bindCoordinateSources(observation.observationId, source.contentRef, observation.frameSize, images)
         }
     }
     val titleRequest = conversationTitles.request(turnEventsForContext,

@@ -35,10 +35,7 @@ class ModelCoordinateMapper(
         data class Invalid(val result: ToolExecutionResult) : MappingResult()
     }
 
-    /**
-     * Model actions use one aspect-ratio-independent 0..1000 coordinate space.
-     * The attached frame dimensions remain rendering metadata only.
-     */
+    /** Internal normalized points for gestures and guard checks. Image-pixel taps use projectPixel. */
     fun mapToPhysical(x: Int, y: Int): MappingResult {
         val model = modelSize
         if (model == null) {
@@ -101,6 +98,22 @@ class ModelCoordinateMapper(
         return raw.coerceIn(0, (if (edge) limit else limit - 1).coerceAtLeast(0))
     }
 
+    /** Project the original pixel directly. Normalized guard coordinates can lose a row on tall frames. */
+    fun projectPixel(target: ScreenTargetPixels.Target): Point? {
+        val viewport = extent ?: return null
+        if (target.size != modelSize || viewport.first <= 0 || viewport.second <= 0 ||
+            target.x !in 0 until target.size.first || target.y !in 0 until target.size.second ||
+            physicalSize?.let { it.first <= 0 || it.second <= 0 } == true) return null
+        fun axis(value: Int, source: Int, length: Int, origin: Int, limit: Int?): Int {
+            val point = origin + (value.toDouble() * (length - 1) / (source - 1).coerceAtLeast(1)).roundToInt()
+            return if (limit == null) point else point.coerceIn(0, limit - 1)
+        }
+        return Point(
+            axis(target.x, target.size.first, viewport.first, physicalOrigin.x, physicalSize?.first),
+            axis(target.y, target.size.second, viewport.second, physicalOrigin.y, physicalSize?.second)
+        )
+    }
+
     fun toPhysical(x: Int, y: Int): Point = Point(
         project(x, physicalOrigin.x, extent?.first, physicalSize?.first, false),
         project(y, physicalOrigin.y, extent?.second, physicalSize?.second, false)
@@ -142,6 +155,9 @@ class ModelCoordinateMapper(
                 .roundToInt()
                 .coerceIn(0, frameLength - 1)
         }
+
+        fun frameToNormalized(x: Int, y: Int, size: Pair<Int, Int>) =
+            Point(frameToNormalized(x, size.first), frameToNormalized(y, size.second))
 
         private fun frameToNormalized(value: Int, frameLength: Int): Int {
             if (frameLength <= 1) return 0

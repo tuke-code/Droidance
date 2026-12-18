@@ -23,7 +23,7 @@ data class TapCoordinates(
         requestedX == null || requestedY == null -> "target"
         mappedPhysicalX != injectedPhysicalX || mappedPhysicalY != injectedPhysicalY -> "offset"
         coordinateRef != null -> "crop($requestedX,$requestedY)"
-        else -> "normalized($requestedX,$requestedY)"
+        else -> "pixel($requestedX,$requestedY)"
     }
 }
 

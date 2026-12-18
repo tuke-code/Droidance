@@ -481,8 +481,8 @@ object OpenAIResponsesProtocol {
                 val y = requireNotNull(action["y"]?.jsonPrimitive?.intOrNull)
                 require(size.first > 0 && size.second > 0 && x in 0 until size.first && y in 0 until size.second)
                 put("op", "click")
-                put("x", kotlin.math.round(x * 1000.0 / size.first).toInt())
-                put("y", kotlin.math.round(y * 1000.0 / size.second).toInt())
+                put("pixel_x", x)
+                put("pixel_y", y)
             }
             "type" -> {
                 put("op", "type_text")

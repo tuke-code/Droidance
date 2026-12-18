@@ -27,13 +27,13 @@ These are source-linked observations previously written by this Agent. They pres
 This message carries the latest Android UI ScreenState.
 
 ## frame_dimensions
-Attached frame dimensions: {width}x{height} pixels (rendering metadata only).
+Current image: {width} columns by {height} rows.
 
 ## action_coordinates
-Action coordinate space: normalized integers x=0..1000 and y=0..1000; (0,0) is top-left and (1000,1000) is bottom-right. Use the entire screenshot including system bars and blank margins. For a center at zero-based pixel (u,v), x=round(1000*u/{lastX}), y=round(1000*v/{lastY}). Check the projected point falls inside both visible edges on each axis. Never copy pixel rows into y. For a tiny icon or adjacent targets, first use android_read(op="crop") on a tight region, then click with its coordinate_ref and crop-local x/y.
+For click, visit and targeted type_text use image pixels directly. pixel_x is the column from the left (0..{lastX}), pixel_y the row from the top (0..{lastY}). Aim halfway between the visible edges of the intended control. Include all margins. Do not rescale tap positions. For a small or ambiguous target inspect a tight android_read(op="crop") first, then use its coordinate_ref and local pixel dimensions. Gesture and crop bounds remain normalized.
 
 ## cropped_frame
-This is a cropped frame. Keep using its complete normalized 0..1000 action space; crop-to-device mapping is internal.
+Use this image's own origin and dimensions. The device offset is applied automatically.
 
 ## structured_mode
 Perception mode: structured screen state.

@@ -38,6 +38,7 @@ data class MappedScreenAction(
     val targetY: Int? = null,
     val actionIndex: Int = 0,
     val focusFrom: Int? = null,
+    val targetPixels: ScreenTargetPixels.Target? = null,
     val waitForChange: Boolean = false,
     /** Full control bounds in the decision frame's normalized coordinates, never a fresh frame. */
     val gestureRegion: ModelCoordinateMapper.Bounds? = null
@@ -165,7 +166,8 @@ object ScreenActionBatchPlanner {
 
     fun plan(
         argumentsJson: String,
-        policy: ScreenActionBatchPolicy
+        policy: ScreenActionBatchPolicy,
+        pixels: ScreenTargetPixels
     ): ScreenActionBatchPlan {
         val root = runCatching { Json.parseToJsonElement(argumentsJson).jsonObject }.getOrNull()
             ?: return rejected("arguments are not a JSON object")
@@ -209,7 +211,7 @@ object ScreenActionBatchPlanner {
                 return rejected("action[$index] op=type_text requires clear (boolean)")
             }
             try {
-                mapAction(type, action, policy).copy(actionIndex = index + 1, sourceOperation = label)
+                mapAction(type, action, policy, pixels).copy(actionIndex = index + 1, sourceOperation = label)
             } catch (invalid: InvalidActionArgument) {
                 return rejected("action[$index] op=$label " + invalid.message)
             }
@@ -289,8 +291,8 @@ object ScreenActionBatchPlanner {
             val screenshot = buildJsonObject { put("op", "screenshot") }
             when (operations[index]) {
                 "visit" -> {
-                    if ("x" !in action || "y" !in action)
-                        invalid("action[$index] op=visit requires x and y")
+                    if ("pixel_x" !in action || "pixel_y" !in action)
+                        invalid("action[$index] op=visit requires pixel_x and pixel_y")
                     listOf(
                         "$label.click" to JsonObject(action + ("op" to JsonPrimitive("click"))),
                         "$label.screenshot" to screenshot,
@@ -327,26 +329,26 @@ object ScreenActionBatchPlanner {
         return value.takeIf { it in 0..1000 } ?: invalid("$name=$value is outside the normalized range 0..1000")
     }
 
-    private fun JsonObject.targetPoint(): Pair<Int?, Int?> {
-        if ("x" !in this && "y" !in this) return null to null
-        val x = normalized("x") ?: invalid("x is required with y")
-        val y = normalized("y") ?: invalid("y is required with x")
-        return x to y
-    }
-
     private fun mapAction(
         type: String,
         action: JsonObject,
-        policy: ScreenActionBatchPolicy
+        policy: ScreenActionBatchPolicy,
+        pixels: ScreenTargetPixels
     ): MappedScreenAction {
+        val target = try {
+            pixels.point(action)
+        } catch (error: IllegalArgumentException) {
+            invalid(error.message.orEmpty())
+        }
+        val x = target?.normalized?.x
+        val y = target?.normalized?.y
         return when (type) {
         "click" -> {
             val coordinateRef = action["coordinate_ref"]?.let {
                 (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.takeIf(String::isNotBlank)
                     ?: invalid("coordinate_ref must be a non-empty crop_ref string")
             }
-            val (x, y) = action.targetPoint()
-            if (x == null || y == null) invalid("requires both x and y")
+            if (x == null || y == null) invalid("requires both pixel_x and pixel_y")
             MappedScreenAction(
                 sourceOperation = type,
                 operation = ScreenBatchOperation.CLICK,
@@ -355,6 +357,7 @@ object ScreenActionBatchPlanner {
                     x?.let { put("x", it) }
                     y?.let { put("y", it) }
                 }.toString(),
+                targetPixels = target,
                 targetX = x,
                 targetY = y
             )
@@ -368,7 +371,6 @@ object ScreenActionBatchPlanner {
             val method = if ("method" in action) action.string("method")?.let(TextInputMethod::parse)
                     ?: invalid("method must be one of " + TextInputMethod.entries.joinToString("|") { it.wireName })
                 else TextInputMethod.SHORTCUT
-            val (x, y) = action.targetPoint()
             MappedScreenAction(
                 sourceOperation = type,
                 operation = ScreenBatchOperation.TYPE_TEXT,
@@ -379,6 +381,7 @@ object ScreenActionBatchPlanner {
                     put("clear", clear)
                     put("method", method.wireName)
                 }.toString(),
+                targetPixels = target,
                 targetX = x,
                 targetY = y
             )
@@ -569,8 +572,7 @@ class ScreenActionBatchExecutor(
         executeAction: suspend (ScreenBatchOperation, String) -> ToolExecutionResult
     ) : this(policy, { op, payload, _ -> executeAction(op, payload) })
 
-    suspend fun execute(argumentsJson: String): ToolExecutionResult {
-        val plan = ScreenActionBatchPlanner.plan(argumentsJson, policy)
+    suspend fun execute(plan: ScreenActionBatchPlan): ToolExecutionResult {
         if (plan is ScreenActionBatchPlan.Rejected) {
             return ToolProtocolResult.notExecuted(
                 code = "SCREEN_ACT_BATCH_REJECTED",

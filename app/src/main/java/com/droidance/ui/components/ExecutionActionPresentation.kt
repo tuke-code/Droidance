@@ -127,14 +127,14 @@ internal fun executionActionParameterSummary(toolName: String, toolArguments: St
 
     return when {
         (baseName == "screen_act" && operation in setOf("click", "tap")) || baseName == "click" ->
-            point("x", "y")
+            if (baseName == "screen_act") point("pixel_x", "pixel_y") else point("x", "y")
         (baseName == "screen_act" && operation in setOf("scroll", "swipe")) || baseName == "swipe" -> {
             val start = point("startX", "startY")
             val end = point("endX", "endY")
             if (start != null && end != null) "$start → $end" else null
         }
         (baseName == "screen_act" && operation in setOf("type_text")) || baseName == "type_text" ->
-            point("x", "y")
+            if (baseName == "screen_act") point("pixel_x", "pixel_y") else point("x", "y")
         (baseName == "screen_act" && operation in setOf("press_key")) || baseName == "press_key" ->
             string("key")
         (baseName == "android_read" && operation == "crop") || baseName == "crop_zoom" -> {

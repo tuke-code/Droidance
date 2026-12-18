@@ -201,7 +201,8 @@ object GeminiNativeProtocol {
     fun parseInteractionsEvent(
         json: JsonObject,
         state: GeminiInteractionsTurnState,
-        eventTypeHint: String? = null
+        eventTypeHint: String? = null,
+        frameSize: Pair<Int, Int>? = null
     ): List<LLMStreamEvent> {
         val type = json["event_type"]?.jsonPrimitive?.contentOrNull
             ?: json["type"]?.jsonPrimitive?.contentOrNull
@@ -221,8 +222,8 @@ object GeminiNativeProtocol {
                         ?.takeIf(String::isNotEmpty)
                         ?.let { listOf(LLMStreamEvent.ReasoningChunk(it)) }
                         .orEmpty()
-                    "function_call" -> parseInteractionToolCall(delta, state)
-                    "computer_call", "computer_use" -> parseInteractionComputerCall(delta, state)
+                    "function_call" -> parseInteractionToolCall(delta, state, frameSize)
+                    "computer_call", "computer_use" -> parseInteractionComputerCall(delta, state, frameSize)
                     else -> emptyList()
                 }
             }
@@ -237,14 +238,14 @@ object GeminiNativeProtocol {
                             val callId = output["id"]?.jsonPrimitive?.contentOrNull
                                 ?: output["call_id"]?.jsonPrimitive?.contentOrNull
                             if (callId == null || state.announceCall(callId)) {
-                                fallbackEvents += parseInteractionToolCall(output, state, alreadyAnnounced = true)
+                                fallbackEvents += parseInteractionToolCall(output, state, frameSize, alreadyAnnounced = true)
                             }
                         }
                         "computer_call", "computer_use" -> {
                             val callId = output["id"]?.jsonPrimitive?.contentOrNull
                                 ?: output["call_id"]?.jsonPrimitive?.contentOrNull
                             if (callId == null || state.announceCall(callId)) {
-                                fallbackEvents += parseInteractionComputerCall(output, state, alreadyAnnounced = true)
+                                fallbackEvents += parseInteractionComputerCall(output, state, frameSize, alreadyAnnounced = true)
                             }
                         }
                     }
@@ -284,6 +285,7 @@ object GeminiNativeProtocol {
     private fun parseInteractionToolCall(
         obj: JsonObject,
         state: GeminiInteractionsTurnState,
+        frameSize: Pair<Int, Int>?,
         alreadyAnnounced: Boolean = false
     ): List<LLMStreamEvent> {
         val name = obj["name"]?.jsonPrimitive?.contentOrNull ?: return emptyList()
@@ -298,7 +300,7 @@ object GeminiNativeProtocol {
             is JsonPrimitive -> if (argsElement.isString) argsElement.content else "{}"
             else -> "{}"
         }
-        val mapped = maybeNormalizeGeminiComputerFunction(name, argsJson)
+        val mapped = maybeNormalizeGeminiComputerFunction(name, argsJson, frameSize)
         return listOf(LLMStreamEvent.ToolCallChunk(
             index = index,
             id = callId,
@@ -310,6 +312,7 @@ object GeminiNativeProtocol {
     private fun parseInteractionComputerCall(
         obj: JsonObject,
         state: GeminiInteractionsTurnState,
+        frameSize: Pair<Int, Int>?,
         alreadyAnnounced: Boolean = false
     ): List<LLMStreamEvent> {
         val callId = obj["id"]?.jsonPrimitive?.contentOrNull
@@ -319,10 +322,10 @@ object GeminiNativeProtocol {
         val index = state.resolveToolIndex(callId)
         val actionsArray = obj["actions"] as? JsonArray
         val normalized = if (actionsArray != null) {
-            actionsArray.mapNotNull { (it as? JsonObject)?.let(::normalizeMobileComputerAction) }
+            actionsArray.map { normalizeMobileComputerAction(it.jsonObject, frameSize) ?: return emptyList() }
         } else {
             val actionObj = (obj["action"] as? JsonObject) ?: obj
-            listOfNotNull(normalizeMobileComputerAction(actionObj))
+            listOfNotNull(normalizeMobileComputerAction(actionObj, frameSize))
         }
         if (normalized.isEmpty()) return emptyList()
         return listOf(LLMStreamEvent.ToolCallChunk(
@@ -474,6 +477,7 @@ object GeminiNativeProtocol {
 
     fun parseGenerateContentChunk(
         json: JsonObject,
+        frameSize: Pair<Int, Int>? = null,
         nextToolIndex: () -> Int
     ): GenerateContentChunkResult {
         val events = mutableListOf<LLMStreamEvent>()
@@ -495,7 +499,7 @@ object GeminiNativeProtocol {
                     val id = fn["id"]?.jsonPrimitive?.contentOrNull
                         ?: "gemini_fn_${java.util.UUID.randomUUID().toString().take(8)}"
                     val args = (fn["args"] as? JsonObject)?.toString() ?: "{}"
-                    val mapped = maybeNormalizeGeminiComputerFunction(name, args)
+                    val mapped = maybeNormalizeGeminiComputerFunction(name, args, frameSize)
                     events += LLMStreamEvent.ToolCallChunk(
                         index = nextToolIndex(),
                         id = id,
@@ -562,29 +566,35 @@ object GeminiNativeProtocol {
     }
 
     /** Translate Gemini built-in mobile computer-use actions into Droidance screen_act JSON. */
-    internal fun maybeNormalizeGeminiComputerFunction(name: String, argsJson: String): Pair<String, String> {
+    internal fun maybeNormalizeGeminiComputerFunction(name: String, argsJson: String, frameSize: Pair<Int, Int>?): Pair<String, String> {
         val args = runCatching { Json.parseToJsonElement(argsJson) as? JsonObject }.getOrNull() ?: return name to argsJson
-        val normalized = normalizeMobileComputerAction(JsonObject(args + ("action" to JsonPrimitive(name))))
+        val normalized = normalizeMobileComputerAction(JsonObject(args + ("action" to JsonPrimitive(name))), frameSize)
             ?: return name to argsJson
         return "screen_act" to buildJsonObject { put("actions", JsonArray(listOf(normalized))) }.toString()
     }
 
-    internal fun normalizeMobileComputerAction(action: JsonObject): JsonObject? {
+    internal fun normalizeMobileComputerAction(action: JsonObject, frameSize: Pair<Int, Int>?): JsonObject? {
         val type = (action["action"] ?: action["type"] ?: action["name"])?.jsonPrimitive?.contentOrNull?.lowercase()
             ?: return null
-        val x = action["x"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 1000)
-        val y = action["y"]?.jsonPrimitive?.intOrNull?.coerceIn(0, 1000)
+        fun pixel(key: String, length: Int?): Int? {
+            if (length == null || length <= 0) return null
+            val value = action[key]?.jsonPrimitive?.intOrNull?.takeIf { it in 0..1000 } ?: return null
+            return ((value.toLong() * (length - 1) + 500) / 1000).toInt()
+        }
+        val x = pixel("x", frameSize?.first)
+        val y = pixel("y", frameSize?.second)
         return when (type) {
             "click_at", "click", "tap" -> {
                 if (x == null || y == null) return null
-                buildJsonObject { put("op", "click"); put("x", x); put("y", y) }
+                buildJsonObject { put("op", "click"); put("pixel_x", x); put("pixel_y", y) }
             }
             "type_text_at" -> {
                 val text = action["text"]?.jsonPrimitive?.contentOrNull ?: return null
+                if (("x" in action || "y" in action) && (x == null || y == null)) return null
                 val clear = action["clear_before_typing"]?.jsonPrimitive?.booleanOrNull ?: false
                 buildJsonObject {
                     put("op", "type_text")
-                    if (x != null && y != null) { put("x", x); put("y", y) }
+                    if (x != null && y != null) { put("pixel_x", x); put("pixel_y", y) }
                     put("text", text)
                     put("clear", clear)
                 }

@@ -1143,14 +1143,16 @@ class ToolExecutor @Inject constructor(
 
     private data class GroundedClick(val arguments: String, val request: TapRequest, val physical: ModelCoordinateMapper.Point, val x: Int, val y: Int)
 
-    private suspend fun groundClick(arguments: String): GroundedClick? {
+    private suspend fun groundClick(arguments: String, target: ScreenTargetPixels.Target? = null): GroundedClick? {
         val input = Json.parseToJsonElement(arguments).jsonObject
         val x = input["x"]?.jsonPrimitive?.intOrNull
         val y = input["y"]?.jsonPrimitive?.intOrNull
         val ref = input["coordinate_ref"]?.jsonPrimitive?.content
         if (x == null || y == null || x !in 0..1000 || y !in 0..1000) return null
         val mapper = currentModelCoordinateMapper
-        val physical = if (ref == null) mapper.toPhysical(x, y) else {
+        val physical = if (ref == null) {
+            if (target == null) mapper.toPhysical(x, y) else mapper.projectPixel(target) ?: return null
+        } else {
             val frame = observationSession.decisionObservation ?: return null
             val hash = frame.nativeFrameSha256 ?: frame.nativeImagePng?.let {
                 java.security.MessageDigest.getInstance("SHA-256").digest(it).joinToString("") { b -> "%02x".format(b) }
@@ -1167,7 +1169,7 @@ class ToolExecutor @Inject constructor(
         val point = if (ref == null) ModelCoordinateMapper.Point(x, y) else mapper.toModel(physical.x, physical.y)
         val mapped = if (ref == null) arguments else JsonObject(input.filterKeys { it != "coordinate_ref" } + mapOf(
             "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y))).toString()
-        return GroundedClick(mapped, TapRequest(x, y, ref, physical), physical, point.x, point.y)
+        return GroundedClick(mapped, TapRequest(target?.x, target?.y, ref, physical), physical, point.x, point.y)
     }
 
     private suspend fun executeGroundedClick(arguments: String, touchInput: TouchInputService, observeAfter: Boolean): ToolExecutionResult {
@@ -1237,7 +1239,9 @@ class ToolExecutor @Inject constructor(
             put("effect", "retained_image_transform")
             put("current_target_binding", false)
             put("click_coordinate_ref", id)
-            put("click_coordinate_space", "local_normalized_0_1000; valid only while original remains current; runtime checks freshness")
+            put("click_coordinate_space", "local image pixels from top left; valid only while original remains current")
+            put("pixel_width", cropped.width)
+            put("pixel_height", cropped.height)
         }.toString()).copy(historicalAttachment = attachment, observationId = id, sourceRef = id)
     }
 
@@ -1379,7 +1383,14 @@ class ToolExecutor @Inject constructor(
         val execution = executionContextStore.requireCurrent()
         val geometry = displaySnapshotResolver.capture(execution.displayId)
         val policy = ruleConfigManager.harnessPolicy().screenActionBatch
-        val plan = ScreenActionBatchPlanner.plan(arguments, policy)
+        val frame = observationSession.decisionObservation
+        val cropImages = if ("coordinate_ref" in arguments) {
+            val scope = toolTurnServices.requireCurrent().sessionContext
+            programEvents.eventsForTurn(scope.turnId).filter {
+                it.threadId == scope.threadId && it.eventKind == com.droidance.core.agent.event.AgentEventKind.DETAIL_ATTACHMENT_ADDED
+            }.map { Json.decodeFromString<com.droidance.core.agent.event.DetailAttachmentAddedEventPayload>(it.payloadJson) }
+        } else emptyList()
+        val plan = ScreenActionBatchPlanner.plan(arguments, policy, ScreenTargetPixels(frame?.frameSize, cropImages))
         val collecting = (plan as? ScreenActionBatchPlan.Ready)?.actions
             ?.any { it.operation == ScreenBatchOperation.SCREENSHOT } == true
         val captures = coroutineContext[ScreenBatchCaptures]
@@ -1494,7 +1505,7 @@ class ToolExecutor @Inject constructor(
                                 batchMetrics["batch_pre_click_settle_ms"] = (batchMetrics["batch_pre_click_settle_ms"] ?: 0L) + settled.elapsedMs
                             }
                         }
-                        val click = if (operation == ScreenBatchOperation.CLICK) groundClick(payload) else null
+                        val click = if (operation == ScreenBatchOperation.CLICK) groundClick(payload, mappedAction.targetPixels) else null
                         val coordinateFailure = if (operation == ScreenBatchOperation.CLICK && click == null)
                             ToolProtocolResult.notExecuted("COORDINATE_REFERENCE_STALE", true) else null
                         suspend fun checkTarget() = if (coordinateFailure != null || usesFocus || operation in setOf(ScreenBatchOperation.PRESS_KEY, ScreenBatchOperation.SCROLL, ScreenBatchOperation.SCREENSHOT)) null else observationSession.checkPreActionObservation(
@@ -1577,7 +1588,7 @@ class ToolExecutor @Inject constructor(
                                     put("text_injected", JsonPrimitive(false))
                                 })
                             } else textInput.typeText(payload, batchObservation = before,
-                                expectedFocusTarget = focusTarget.takeIf { usesFocus })
+                                expectedFocusTarget = focusTarget.takeIf { usesFocus }, targetPixels = mappedAction.targetPixels)
                             ScreenBatchOperation.PRESS_KEY -> keyInput.pressKey(payload).let { pressed ->
                                 if (mappedAction.returnsFromVisit && pressed.executionStatus == ToolExecutionStatus.SUCCEEDED) {
                                     val deliveredAt = SystemClock.elapsedRealtime()
@@ -1700,7 +1711,7 @@ class ToolExecutor @Inject constructor(
                 if (operation != ScreenBatchOperation.WAIT && actionResult.executionStatus == ToolExecutionStatus.SUCCEEDED) deliveredCount++
                 actionResult
             }
-        ).execute(arguments)
+        ).execute(plan)
         return result.copy(metrics = result.metrics + batchMetrics + mapOf(
             "batch_primitive_attempts" to actionIndex.toLong(),
             "batch_primitive_succeeded_receipts" to deliveredCount,

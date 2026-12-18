@@ -5,6 +5,7 @@ package com.droidance.core.agent
 
 import com.droidance.core.agent.*
 
+import com.droidance.core.agent.tools.ScreenTargetPixels
 import com.droidance.core.agent.tools.DeviceToolNames
 import com.droidance.core.agent.tools.UnifiedDeviceToolProtocol
 import kotlinx.serialization.Serializable
@@ -134,16 +135,19 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     private var sessionIdentity: String? = null
     private var scope: String? = null
     private val current: ScopeHistory? get() = scopes[scope]
+    private var pixels = ScreenTargetPixels(null)
     private var coordinateResolver: ((String, Int, Int) -> com.droidance.core.agent.tools.ModelCoordinateMapper.Point?)? = null
 
-    fun bindCoordinateSources(observationId: String, contentRef: String,
+    fun bindCoordinateSources(observationId: String, contentRef: String, frameSize: Pair<Int, Int>?,
         images: List<com.droidance.core.agent.event.DetailAttachmentAddedEventPayload>) {
+        pixels = ScreenTargetPixels(frameSize, images)
         coordinateResolver = { ref, x, y ->
             com.droidance.core.agent.tools.RetainedCoordinateResolver.resolve(ref, x, y, observationId, contentRef, images)?.normalized
         }
     }
 
     fun reset() {
+        pixels = ScreenTargetPixels(null)
         coordinateResolver = null
         sessionIdentity = null
         scope = null
@@ -157,10 +161,12 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         observationId: String,
         fingerprint: Long?,
         frameHash: String?,
-        changeSignature: ScreenChangeSignature? = null
+        changeSignature: ScreenChangeSignature? = null,
+        frameSize: Pair<Int, Int>? = null
     ) {
-        coordinateResolver = null
         if (this.sessionIdentity != sessionIdentity) reset()
+        pixels = ScreenTargetPixels(frameSize)
+        coordinateResolver = null
         this.sessionIdentity = sessionIdentity
         // Different image geometry cannot settle an action on the previous geometry.
         // Preserve settled attempts so inspecting a crop cannot erase them.
@@ -338,11 +344,11 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         return (root["actions"] as? JsonArray).orEmpty().mapNotNull { element ->
             val action = element as? JsonObject ?: return@mapNotNull null
             val primitive = com.droidance.core.agent.tools.ScreenActionBatchProtocol.primitive(action) ?: return@mapNotNull null
-            val ref = (primitive["coordinate_ref"] as? JsonPrimitive)?.content ?: return@mapNotNull primitive
-            val x = (primitive["x"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
-            val y = (primitive["y"] as? JsonPrimitive)?.intOrNull ?: return@mapNotNull null
-            val point = coordinateResolver?.invoke(ref, x, y) ?: return@mapNotNull null
-            JsonObject(primitive.filterKeys { it != "coordinate_ref" } + mapOf(
+            val local = try { pixels.point(primitive)?.normalized } catch (_: IllegalArgumentException) { return@mapNotNull null }
+                ?: return@mapNotNull primitive
+            val ref = (primitive["coordinate_ref"] as? JsonPrimitive)?.content
+            val point = if (ref == null) local else coordinateResolver?.invoke(ref, local.x, local.y) ?: return@mapNotNull null
+            JsonObject(primitive.filterKeys { it !in setOf("coordinate_ref", "pixel_x", "pixel_y") } + mapOf(
                 "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y)))
         }
     }
