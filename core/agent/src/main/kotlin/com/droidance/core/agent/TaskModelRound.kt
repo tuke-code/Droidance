@@ -529,7 +529,12 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val imageHash = pendingScreenshot?.takeIf { canAttachScreenshot }?.let { imageDigestCache.sha256(it) }.orEmpty()
     val sameViewVisits = memory.visits(imageHash)
     val progressReview = memory.reviewDue(taskExecutionPolicy) || sameViewVisits >= recoveryPolicy.revisitMinAppearances
-    val workingState = memory.snapshot(imageHash).takeIf { it.isNotEmpty() && !focusedReview }?.toString()
+    val settledHistoryRetainedEarly = !focusedReview && !focusedRecovery && !finalizationRepair &&
+        turnEventsForContext.none { it.eventKind == AgentEventKind.CONTEXT_CHECKPOINT }
+    val workingState = memory.snapshot(imageHash).takeIf {
+        it.isNotEmpty() && !focusedReview &&
+            (progressReview || !settledHistoryRetainedEarly || memory.hasActionableState(imageHash))
+    }?.toString()
     // Only an exhausted turn resource budget restricts mutations here. Model-authored
     // plans, reviews and working-record checkpoints never grant execution authority.
     val executionMutationBlock = executionProgressForRound.mutationBlockCode(taskExecutionPolicy)
@@ -616,16 +621,23 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val modelRoundWorkingMemory = listOfNotNull(taskExecutionFacts, workingState, taskWorkspaceContext, workspaceContent)
         .filter(String::isNotBlank)
         .joinToString("\n")
-    // Narrow presentation only during continued visual interaction. Help and recovery
-    // restore the full frozen catalog, without granting any additional permissions.
+    // Stay on the compact visual tool set once visual interaction is underway and the model has not
+    // asked for deferred tool help or hit an unknown-tool/replan boundary, keeping the tool prefix
+    // stable across visual rounds so provider prompt caching stays hot.
     val lastCall = turnEventsForContext.lastOrNull { it.eventKind == AgentEventKind.TOOL_CALL }
         ?.let { Json.decodeFromString<ToolCallEventPayload>(it.payloadJson) }
+    val requestedHelp = lastCall?.name == "workspace" &&
+        runCatching { Json.parseToJsonElement(lastCall.argumentsJson).jsonObject["op"] }.getOrNull() == JsonPrimitive("help")
+    val unknownToolHit = latestResults.any { it.diagnosticCode == "UNKNOWN_TOOL" }
+    val basePrimary = Json.decodeFromString<Set<String>>(
+        ruleConfigManager.readMarkdownSection("tool_context.md", "visual_tools"))
     val visualWindow = canAttachScreenshot && !focusedReview && !observationReplanContext.active &&
-        lastCall?.name == DeviceToolNames.SCREEN_ACT && latestResults.isNotEmpty() &&
-        latestResults.all { it.executionStatus == ToolExecutionStatus.SUCCEEDED }
+        !requestedHelp && !unknownToolHit && lastCall != null && lastCall.name in basePrimary
     val toolsForRound = if (visualWindow) {
-        val primary = Json.decodeFromString<Set<String>>(
-            ruleConfigManager.readMarkdownSection("tool_context.md", "visual_tools"))
+        val hasEffectKey = turnEventsForContext.any {
+            it.eventKind == AgentEventKind.TOOL_CALL && it.payloadJson.contains("effect_key")
+        }
+        val primary = if (hasEffectKey) basePrimary + "effect_checkpoint" else basePrimary
         tools.filter { it.name in primary }.takeIf { subset ->
             subset.any { it.name == "workspace" } && subset.any { it.name == DeviceToolNames.SCREEN_ACT }
         } ?: tools

@@ -48,11 +48,8 @@ On rejection, repair the reported field, step or reference. A rejected update di
 ## execution_checkpoint
 The task's device mutation budget is exhausted. Inspect retained sources with read-only tools, then deliver supported findings with explicit unresolved requirements. A record, plan or review cannot renew this budget. Do not repeat the refused mutation.
 
-## progress_parameter
-Private update for multi-step work. Send only changed fields, up to 180 characters each. stage = current objective, completed = one observed milestone, remaining = outstanding requirements, next = next check, avoid = ineffective method. Describe the state before this call. Use screen_evidence for actual results.
-
 ## execution_review_advisory
-Review now, in this same decision. Compare the user conditions to the last observed result. Include task_progress on the next ordinary action. Keep accomplished steps unless contradicted. If the same view recurs without new findings, stop repeating the route. Verify one missing field through another source, advance to an unseen object or return supported partial results and the exact limitation. A change of layout or visible pixels alone proves no progress. Do not spend a separate call to narrate the review.
+Progress check: compare remaining user requirements to the last observed screen. Do not repeat completed controls or unchanged taps. If the current panel or view cannot supply the next answer, switch method (dismiss overlay, inspect another item/source, or deliver supported partial results with the exact limitation).
 
 ## output_contract
 When task_memo is useful, declare the original requirements, and any output restrictions; omit empty fields. Requirements keep IDs r1, r2, etc.; output_constraints keep separate IDs c1, c2, etc. Preserve their order and conditions. Only files the user explicitly asked to receive are requested_deliverables; retain each path and requirement_id. Append a missed requirement rather than rewriting scope to fit an answer; refresh an existing declaration after a user update. Without a declaration, keep following the original request and explicit updates; do not invent requirement IDs or create a memo merely to deliver a result.

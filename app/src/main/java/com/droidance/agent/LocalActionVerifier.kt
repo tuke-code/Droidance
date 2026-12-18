@@ -259,27 +259,26 @@ class LocalActionVerifier @Inject constructor(
         // many distinct views; revisiting its page key is not a semantic loop.
         val noProgressCount = recordProgress(toolName, progress, before, after)
         val reason = when {
-            progress == ProgressState.ACTION_CONFIRMED -> "the tool runtime confirmed the intended action effect"
-            progress == ProgressState.RAW_CHANGED -> "raw pixels changed; the action may have taken effect, but semantic or goal progress is not confirmed"
-            progress == ProgressState.STATE_CHANGED -> "semantic screen state changed, but goal progress is not confirmed"
-            progress == ProgressState.GOAL_PROGRESS ->
-                "the visible page content was substantially replaced, so this page advanced"
-            progress == ProgressState.CHANGED -> "screen or visible elements changed"
-            progress == ProgressState.UNCHANGED -> "screen unchanged, action may not have taken effect or the page may be at its boundary"
-            progress == ProgressState.CONTEXT_CHANGED -> "foreground context changed, a system layer or another window may have taken over"
-            progress == ProgressState.PARTIAL -> "only screenshot pixels changed, target semantics are not confirmed"
+            progress == ProgressState.ACTION_CONFIRMED -> "action confirmed"
+            progress == ProgressState.RAW_CHANGED -> "pixels changed"
+            progress == ProgressState.STATE_CHANGED -> "screen state changed"
+            progress == ProgressState.GOAL_PROGRESS -> "page content replaced"
+            progress == ProgressState.CHANGED -> "screen changed"
+            progress == ProgressState.UNCHANGED -> "screen unchanged"
+            progress == ProgressState.CONTEXT_CHANGED -> "foreground context changed"
+            progress == ProgressState.PARTIAL -> "pixels changed; semantics unconfirmed"
             progress == ProgressState.ROUTE_LAUNCHED_UNVERIFIED -> if (expectedPackage.isNullOrBlank()) {
-                "route launch was accepted, but the destination page is not verified yet"
+                "route accepted; destination unverified"
             } else {
-                "target app is foreground, but page semantics are not verified yet"
+                "target app foreground; page unverified"
             }
-            progress == ProgressState.ROUTE_VERIFIED -> "foreground package matches the target app"
+            progress == ProgressState.ROUTE_VERIFIED -> "target app foreground"
             progress == ProgressState.ROUTE_FAILED -> if (expectedPackage.isNullOrBlank()) {
-                "route launch could not be verified"
+                "route launch unverified"
             } else {
-                "foreground package does not match the target app"
+                "foreground package mismatch"
             }
-            else -> "local signals are insufficient to confirm the action result"
+            else -> "local signals insufficient"
         }
         val semanticChanged =
             after?.semanticState?.hasStateChangeComparedTo(before?.semanticState) == true || textChanged

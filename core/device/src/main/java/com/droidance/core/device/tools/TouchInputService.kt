@@ -41,7 +41,7 @@ class TouchInputService(
             if (!observeAfter) {
                 val result = deviceBackend.tap(point.x, point.y, TapPrecision.NORMAL)
                 recordExecutedActionResult(result)
-                return if (result.success) ToolProtocolResult.accepted("Tap delivered; observation deferred to batch boundary.")
+                return if (result.success) ToolProtocolResult.accepted("Tap delivered.")
                     else actionFailed(result.diagnosticCode ?: "TAP_FAILED", result.message)
             }
             performVerifiedTap(
@@ -81,7 +81,7 @@ class TouchInputService(
             )
             recordExecutedActionResult(result)
             if (!result.success) return actionFailed(result.diagnosticCode ?: "SWIPE_FAILED", result.message)
-            if (!observeAfter) return ToolProtocolResult.accepted("Swipe delivered; inspect the final group observation.")
+            if (!observeAfter) return ToolProtocolResult.accepted("Swipe delivered.")
             val actual = result.actionEvent as? ExecutedActionEvent.Swipe
             val after = captureSettledObservation()
             stagePostActionObservation(after)

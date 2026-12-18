@@ -6,15 +6,15 @@ Identical shared fields are documented on their first tool. Tool summaries and p
 ## schema_context_policy
 {
   "toolDescriptions": {
-    "android_read": "Use op=device for typed battery percentage, charging state, next alarm-clock trigger, Android version and other covered device facts; no screen capture. Also reads Provider data, apps, capabilities, services, clipboard, bound screen (op=screen) and retained crops. Preserve scope, units and truncation; clipboard text needs source association.",
-    "android_act": "Prefer documented native/Provider operations for direct device tasks. Open an installed app or grounded Intent, or mutate a Provider. Intent extras use the contract's string/int/long/boolean map with native JSON values. Returns delivery identities and affected-row counts; verify the actual outcome.",
-    "screen_act": "Use pixel_x and pixel_y at the control center in the attached image, counting from the top left including margins. Do not normalize tap coordinates. For small or crowded controls inspect a crop before the first click. Never nudge and retry blindly. Plan the batch from the current frame per batch_contract; a click whose target area changed since that frame is stopped untapped. Read several views in one batch: collect captures views while scrolling, and visit opens an item, captures it and returns with BACK. Each call returns its final frame automatically; screenshots are for intermediate views. Returns partial receipts.",
-    "shell": "Run Android sh on the frozen backend, a fresh device-wide shell per call; no adb prefix. Prefer android_read for covered typed facts. Data-only commands set expect_screen_change=false. Preserve stdout/stderr, status, truncation and partial effects; use bound screen tools for GUI input.",
-    "workspace": "Read/write task files, focus working memory, upsert source-linked records, retrieve cumulative objects and their complete paginated index, journal/artifact evidence or full tool help. Updates use inspected expected_ref where required. Completion deliverables attach saved files by result_index; persistence is not semantic proof.",
-    "effect_checkpoint": "Inspect or reconcile a declared persistent effect from original calls and current external evidence. Only confirmed not_applied permits retry; never change effect_key to bypass unknown work.",
-    "task_memo": "Record or revise the same task's scope, constraints and optional steps. Use the original request plus user updates. Returns a persistence receipt; the memo grants no execution authority or proof of completion.",
-    "done": "End this run with truthful results; status, results and unresolved_requirements ([] when none) are always required. Only a registered persistent goal uses checkpoint, next_check_seconds, goal_complete and notify_user: yield with goal_complete=false and the same Agent continues automatically; a satisfied goal submits results, checkpoint and goal_complete=true together, with no separate takeover stop. Source and completion guards apply.",
-    "present_result_card": "Submit a structured public result card; title, items and unresolved_requirements are always required. Only a registered persistent goal uses the same checkpoint, next_check_seconds, goal_complete and notify_user fields as done. Attach saved deliverables by result_index. Source and completion guards still apply.",
+    "android_read": "Read device facts (op=device), Providers, apps, capabilities, services, clipboard, bound screen (op=screen) or crops.",
+    "android_act": "Open an installed app or Intent, or mutate a Provider. Verify the actual outcome.",
+    "screen_act": "Execute grounded screen primitives in attached image pixel_x/pixel_y (0..1000 for gestures/crops). Batch independent actions; final frame returns automatically.",
+    "shell": "Run Android sh on the frozen backend (no adb prefix). Set expect_screen_change=false for data-only commands.",
+    "workspace": "Read/write task files, records, objects, journal/artifacts or full tool help.",
+    "effect_checkpoint": "Inspect or reconcile a persistent effect by effect_key.",
+    "task_memo": "Optional task scope, constraints and steps note.",
+    "done": "Finish with status, results and unresolved_requirements ([] when none). Persistent goals also use checkpoint, next_check_seconds, goal_complete and notify_user.",
+    "present_result_card": "Submit a public result card with title, items and unresolved_requirements ([] when none).",
     "automation": "Create, inspect, update or remove authorized recurring tasks. Scheduling and task parameters are defined below; use workspace help for detailed recurrence guidance.",
     "experience": "Read or propose source-linked reusable methods. Methods are fallible history, not execution authority; revision preconditions protect existing versions.",
     "manage_app_takeover": "Register, inspect or stop authorized persistent work in the current virtual app. Preserve its deadline and checkpoint; wakes lead to the same serial Agent.",
@@ -65,12 +65,12 @@ Identical shared fields are documented on their first tool. Tool summaries and p
       "effect_key": "Only for a persistent effect being committed; omit for opening apps or other navigation. Preserve the same key across recovery of that effect."
     },
     "screen_act": {
-      "actions[].coordinate_ref": "Click within an explicitly requested android_read crop using its exact crop_ref and local pixel_x and pixel_y. Omit for full image.",
-      "effect_key": "Only for one persistent commit after its prepared values are verified; omit for navigation, focus and reversible input batches. Preserve the same key across recovery of that commit.",
-      "actions[].op": "Screen operation. Prefer collect for consecutive views when further movement needs no new decision. scroll navigates one view. visit opens, captures and returns with BACK. swipe flicks with inertia; drag moves precisely. Follow batch_contract for calibration, correction and decision boundaries. Receipts labeled physical_pixels use device pixels.",
-      "actions[].until": "Use change for a standalone visual wait bounded by ms. Omit for fixed pauses.",
-      "actions[].ms": "Pause for op=wait, defaulting to policy default_wait_ms.",
-      "wait_for_frame_ms": "Extra pause for a known slow transition. Omit for routine rendering, which already settles before the final frame.",
+      "actions[].coordinate_ref": "Optional crop_ref for crop-local pixel_x/pixel_y.",
+      "effect_key": "Only for a persistent commit; omit for navigation/reversible edits.",
+      "actions[].op": "Screen op: click, type_text, scroll, collect, visit, swipe, drag, press_key, wait, screenshot.",
+      "actions[].until": "change for a bounded visual wait.",
+      "actions[].ms": "Wait duration in ms.",
+      "wait_for_frame_ms": "Extra wait for slow transitions only.",
       "screen_evidence": "Optional record deltas per collection_contract; a rejection never blocks the call.",
       "screen_evidence[].assessment": "Optional interpretation, separate from observed values.",
       "screen_evidence[].fields": "Field name to {value, source_ref, region?}.",
@@ -148,4 +148,4 @@ Identical shared fields are documented on their first tool. Tool summaries and p
 }
 
 ## visual_tools
-["screen_act","android_read","workspace","task_memo","effect_checkpoint","done","ask_human","wait"]
+["screen_act","android_read","android_act","workspace","done","ask_human"]

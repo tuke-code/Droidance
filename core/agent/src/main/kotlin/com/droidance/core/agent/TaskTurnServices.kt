@@ -147,10 +147,7 @@ internal class TaskTurnServices @Inject constructor(
                 (ReasoningEffortProtocol.ARGUMENT to it)) } ?: tool }
         } else titledTools
         return OperatorTooling(
-            tools = TaskProgressProtocol.add(
-                com.droidance.core.agent.tools.ToolSchemaContext.compact(submissionTools, schemaPolicy),
-                ruleConfigManager.readMarkdownSection("workspace.md", "progress_parameter")
-            ),
+            tools = com.droidance.core.agent.tools.ToolSchemaContext.compact(submissionTools, schemaPolicy),
             contentTools = tools,
             scheduler = OperatorRoundScheduler(
                 registrations = registeredOperatorTools.map { it.contract },

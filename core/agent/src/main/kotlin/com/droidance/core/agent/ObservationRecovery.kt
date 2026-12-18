@@ -107,8 +107,18 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         }
     }
 
+    private data class DeadTap(
+        var x: Int,
+        var y: Int,
+        var count: Int,
+        var signature: ScreenChangeSignature,
+        var firstObservationId: String,
+        var latestObservationId: String
+    )
+
     private class ScopeHistory(policy: ObservationRecoveryPolicy) {
         val tapCycle = TapCycleGuard(policy)
+        val deadTaps = mutableListOf<DeadTap>()
         val drags = mutableListOf<Drag>()
         val stationarySteps = mutableListOf<List<String>>()
         var escalated = false
@@ -200,6 +210,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
             history.pending = emptyList()
             history.stationarySteps.clear()
             history.drags.clear()
+            history.deadTaps.clear()
             return
         }
 
@@ -248,10 +259,31 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
                     val visibleEffect = materiallyChanged(pending.signature, changeSignature)
                     val x = (it.latestArguments["x"] as? JsonPrimitive)?.intOrNull
                     val y = (it.latestArguments["y"] as? JsonPrimitive)?.intOrNull
-                    it.unchangedTap = it.unchangedTap && similarViewport && !visibleEffect &&
+                    val tapUnchanged = it.unchangedTap && similarViewport && !visibleEffect &&
                         x != null && y != null && changeSignature != null &&
                         pending.signature?.unchangedAround(changeSignature, x, y, policy.coordinateTolerance,
                             policy.effectChannelDelta) == true
+                    it.unchangedTap = tapUnchanged
+                    if (tapUnchanged) {
+                        val tx = checkNotNull(x)
+                        val ty = checkNotNull(y)
+                        val sig = checkNotNull(changeSignature)
+                        val existing = history.deadTaps.firstOrNull { dead ->
+                            kotlin.math.abs(dead.x - tx) <= policy.coordinateTolerance &&
+                                kotlin.math.abs(dead.y - ty) <= policy.coordinateTolerance
+                        }
+                        if (existing != null) {
+                            existing.x = tx
+                            existing.y = ty
+                            existing.count += pending.executions
+                            existing.signature = sig
+                            existing.latestObservationId = observationId
+                        } else {
+                            if (history.deadTaps.size >= 8) history.deadTaps.removeAt(0)
+                            history.deadTaps.add(DeadTap(tx, ty, pending.executions, sig,
+                                pending.observationId, observationId))
+                        }
+                    }
                     it.count = if (similarViewport && !visibleEffect) it.count + pending.executions else 0
                     it.latestObservationId = observationId
                     it.signature = changeSignature
@@ -260,6 +292,17 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
             }
         }
         history.pending = emptyList()
+        // A dead tap survives edits elsewhere on the same overlay/panel and clears only when its
+        // own region changes visually or the whole screen transitions to a different view.
+        if (changeSignature == null) {
+            history.deadTaps.clear()
+        } else {
+            history.deadTaps.removeAll { dead ->
+                dead.signature.changedFraction(changeSignature, policy.effectChannelDelta)?.let { it >= 0.30 } == true ||
+                    dead.signature.unchangedAround(changeSignature, dead.x, dead.y, policy.coordinateTolerance,
+                        policy.effectChannelDelta) != true
+            }
+        }
         // An exhausted method applies to the view it was exhausted on. Once that view changed
         // materially, through another action or by itself, the method is available again.
         history.attempts.forEach { (key, attempt) ->
@@ -540,6 +583,23 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         }
     }
 
+    private fun matchingDeadTap(history: ScopeHistory, actionKeys: List<ActionKey>): DeadTap? {
+        val currentSig = history.signature ?: return null
+        return actionKeys.firstNotNullOfOrNull { action ->
+            if (action.arguments["op"] != JsonPrimitive("click")) return@firstNotNullOfOrNull null
+            val x = (action.arguments["x"] as? JsonPrimitive)?.intOrNull ?: return@firstNotNullOfOrNull null
+            val y = (action.arguments["y"] as? JsonPrimitive)?.intOrNull ?: return@firstNotNullOfOrNull null
+            history.deadTaps.firstOrNull { dead ->
+                dead.count >= 2 &&
+                    kotlin.math.abs(dead.x - x) <= policy.coordinateTolerance &&
+                    kotlin.math.abs(dead.y - y) <= policy.coordinateTolerance &&
+                    dead.signature.changedFraction(currentSig, policy.effectChannelDelta)?.let { it < 0.04 } == true &&
+                    dead.signature.unchangedAround(currentSig, dead.x, dead.y, policy.coordinateTolerance,
+                        policy.effectChannelDelta)
+            }
+        }
+    }
+
     fun blocked(tool: String, arguments: String): Boolean {
         if (blockedFailure(tool, arguments) != null || stalledDrag(tool, arguments) != null) return true
         val history = current ?: return false
@@ -548,8 +608,8 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         val actionKeys = keys(history, tool, arguments)
         if (actionKeys.isEmpty()) return false
         // A delivered single tap with an unchanged post-frame is stronger evidence
-        // than a coarse viewport match. Only block a near-identical replay, never
-        // an independently grounded crop or a different display.
+        // than a coarse viewport match. Block near-identical replays immediately, and block
+        // cross-step dead taps once the same unchanged control failed twice on the same view.
         if (policy.unchangedTapTolerance > 0 && actionKeys.any { action ->
                 val attempt = history.attempts[action.key] ?: return@any false
                 attempt.unchangedTap && attempt.count > 0 && listOf("x", "y").all { axis ->
@@ -559,6 +619,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
                         kotlin.math.abs(before.toLong() - next) <= policy.unchangedTapTolerance
                 }
             }) return true
+        if (matchingDeadTap(history, actionKeys) != null) return true
         // Only shorten the retry window for a whole repeated batch on two separately
         // sampled, stationary views. Movement, partial overlap and missing samples do not qualify.
         if (history.stationaryPeriod() == 1 &&
@@ -592,7 +653,24 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
             }
         }
         val history = current ?: return JsonObject(emptyMap())
-        val action = keys(history, tool, arguments).maxByOrNull { history.attempts[it.key]?.count ?: 0 }
+        val matchedKeys = keys(history, tool, arguments)
+        matchingDeadTap(history, matchedKeys)?.let { dead ->
+            return buildJsonObject {
+                put("restriction_scope", "tap_area")
+                put("repeated_visual_attempts", dead.count)
+                put("first_observation_ref", dead.firstObservationId)
+                put("latest_observation_ref", dead.latestObservationId)
+                history.frameSize?.let { size ->
+                    val px = com.droidance.core.agent.tools.ModelCoordinateMapper.normalizedToFrame(dead.x, dead.y, size)
+                    put("blocked_area_near", buildJsonObject {
+                        put("pixel_x", px.x)
+                        put("pixel_y", px.y)
+                    })
+                }
+                put("recovery_condition", "different_control_dismiss_overlay_or_back")
+            }
+        }
+        val action = matchedKeys.maxByOrNull { history.attempts[it.key]?.count ?: 0 }
         val attempt = action?.let { history.attempts[it.key] }
         val isOscillating = history.oscillationCycles >= policy.maxOscillationCycles
         return buildJsonObject {

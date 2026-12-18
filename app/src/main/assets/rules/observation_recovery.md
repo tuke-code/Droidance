@@ -1,7 +1,7 @@
 # Observation recovery
 
 ## policy
-{"attempts":3,"stationaryTapLimit":3,"maxTapCycleRejections":2,"dragHistorySize":4,"unchangedDragLimit":2,"maxCurrentFrameCrops":2,"maxFingerprintDistance":4,"historyLimit":32,"scopeHistoryLimit":8,"coordinateTolerance":30,"unchangedTapTolerance":6,"maxOscillationCycles":2,"refreshAfterTools":["wait"],"refreshAfterDiagnostics":["INPUT_DELIVERY_FAILED","OBSERVATION_RECOVERY_REQUIRED","PRE_ACTION_OBSERVATION_UNAVAILABLE","POST_ACTION_OBSERVATION_UNAVAILABLE","PRE_ACTION_OBSERVATION_CHANGED","STALE_OBSERVATION","COORDINATE_REFERENCE_STALE","CROP_CURRENT_FRAME_BUDGET_EXHAUSTED","BATCH_EXECUTION_SURFACE_CHANGED","VISIT_RETURN_NOT_CONFIRMED","BATCH_CAPTURE_UNAVAILABLE","BATCH_CAPTURE_FAILED","BATCH_INPUT_FOCUS_UNAVAILABLE","EXACT_ACTION_REPEATED","TEXT_INPUT_TARGET_FOCUS_UNVERIFIED","PRE_ACTION_TARGET_OCCLUDED","DRAG_REPEAT_NO_CHANGE"],"actions":{"wait":[],"screen_act:scroll":["op","direction","region"],"screen_act:click":["op","coordinate_ref","x","y"],"screen_act:swipe":["op","startX","startY","endX","endY"],"screen_act:drag":["op","startX","startY","endX","endY"],"screen_act:type_text":["op","x","y","text","clear"],"screen_act:press_key":["op","key"]},"observationScopedActions":["screen_act:scroll"],"effectChangeFraction":0.002,"effectChannelDelta":24,"revisitSameFraction":0.0005,"revisitMinAppearances":3}
+{"attempts":3,"stationaryTapLimit":3,"maxTapCycleRejections":2,"dragHistorySize":4,"unchangedDragLimit":2,"maxCurrentFrameCrops":2,"maxFingerprintDistance":4,"historyLimit":32,"scopeHistoryLimit":8,"coordinateTolerance":30,"unchangedTapTolerance":15,"maxOscillationCycles":2,"refreshAfterTools":["wait"],"refreshAfterDiagnostics":["INPUT_DELIVERY_FAILED","OBSERVATION_RECOVERY_REQUIRED","PRE_ACTION_OBSERVATION_UNAVAILABLE","POST_ACTION_OBSERVATION_UNAVAILABLE","PRE_ACTION_OBSERVATION_CHANGED","STALE_OBSERVATION","COORDINATE_REFERENCE_STALE","CROP_CURRENT_FRAME_BUDGET_EXHAUSTED","BATCH_EXECUTION_SURFACE_CHANGED","VISIT_RETURN_NOT_CONFIRMED","BATCH_CAPTURE_UNAVAILABLE","BATCH_CAPTURE_FAILED","BATCH_INPUT_FOCUS_UNAVAILABLE","EXACT_ACTION_REPEATED","TEXT_INPUT_TARGET_FOCUS_UNVERIFIED","PRE_ACTION_TARGET_OCCLUDED","DRAG_REPEAT_NO_CHANGE"],"actions":{"wait":[],"screen_act:scroll":["op","direction","region"],"screen_act:click":["op","coordinate_ref","x","y"],"screen_act:swipe":["op","startX","startY","endX","endY"],"screen_act:drag":["op","startX","startY","endX","endY"],"screen_act:type_text":["op","x","y","text","clear"],"screen_act:press_key":["op","key"]},"observationScopedActions":["screen_act:scroll"],"effectChangeFraction":0.002,"effectChannelDelta":24,"revisitSameFraction":0.0005,"revisitMinAppearances":3}
 
 ## feedback
 An explicit user stopping condition takes precedence: once reached, deliver the supported partial result and the unresolved work. Otherwise only this method is exhausted on this view, not the task. The blocked action was NOT executed.
@@ -34,19 +34,19 @@ Choose a materially different grounded method for the remaining requirement, or 
 
 
 ## gesture_capture_policy
-{"initialWaitMs":150,"timeoutMs":600,"intervalMs":80,"stableSamples":2,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":1500,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":100}
+{"initialWaitMs":100,"timeoutMs":500,"intervalMs":60,"stableSamples":2,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":1000,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":60}
 
 ## drag_capture_policy
 {"initialWaitMs":100,"timeoutMs":950,"intervalMs":70,"stableSamples":3,"pixelDelta":8,"changedFraction":0.001,"localizedMotionMaxFraction":0.0,"localizedMotionSamples":3,"settleExtensionMs":650,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":140}
 
 ## action_capture_policy
-{"initialWaitMs":140,"timeoutMs":800,"intervalMs":80,"stableSamples":3,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":2500,"lateChangeProbeMs":600,"newViewChangedFraction":0.3,"quietViewChangedFraction":0.01,"minStableMs":160}
+{"initialWaitMs":80,"timeoutMs":600,"intervalMs":60,"stableSamples":2,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":1500,"lateChangeProbeMs":300,"newViewChangedFraction":0.3,"quietViewChangedFraction":0.01,"minStableMs":80}
 
 ## text_input_capture_policy
-{"initialWaitMs":60,"timeoutMs":500,"intervalMs":60,"stableSamples":2,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":800,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":60}
+{"initialWaitMs":40,"timeoutMs":400,"intervalMs":50,"stableSamples":2,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":500,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":50}
 
 ## collection_capture_policy
-{"initialWaitMs":180,"timeoutMs":850,"intervalMs":80,"stableSamples":3,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":600,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":160}
+{"initialWaitMs":120,"timeoutMs":650,"intervalMs":60,"stableSamples":2,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":500,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":100}
 
 ## input_settle_policy
 {"initialWaitMs":0,"timeoutMs":1500,"intervalMs":60,"stableSamples":3,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":0,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":120}
