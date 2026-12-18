@@ -58,11 +58,18 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
         }
     }
 
-    fun lastTapNormalized(frameWidth: Int, frameHeight: Int): Pair<Int, Int>? {
+    fun lastTapInFrame(
+        physicalWidth: Int,
+        physicalHeight: Int,
+        modelWidth: Int,
+        modelHeight: Int
+    ): Pair<Int, Int>? {
         val tap = taps.lastOrNull() ?: return null
-        if (frameWidth <= 1 || frameHeight <= 1) return null
-        val x = ((tap.injectedPhysicalX.toDouble() * 1000.0) / (frameWidth - 1)).roundToInt().coerceIn(0, 1000)
-        val y = ((tap.injectedPhysicalY.toDouble() * 1000.0) / (frameHeight - 1)).roundToInt().coerceIn(0, 1000)
+        if (physicalWidth <= 1 || physicalHeight <= 1 || modelWidth <= 1 || modelHeight <= 1) return null
+        val x = ((tap.injectedPhysicalX.toDouble() * (modelWidth - 1)) / (physicalWidth - 1))
+            .roundToInt().coerceIn(0, modelWidth - 1)
+        val y = ((tap.injectedPhysicalY.toDouble() * (modelHeight - 1)) / (physicalHeight - 1))
+            .roundToInt().coerceIn(0, modelHeight - 1)
         return x to y
     }
 

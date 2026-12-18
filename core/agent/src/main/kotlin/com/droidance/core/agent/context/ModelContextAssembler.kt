@@ -81,10 +81,11 @@ class ModelContextAssembler(
         // An image identifies an immutable source. Only the following decision tail binds
         // that source to current controls; neither belongs in the reusable history prefix.
         val image = attachedImages.takeIf { it.isNotEmpty() }?.let {
+            val sizeTag = frameSize?.let { (w, h) -> " size=${w}x${h}px" }.orEmpty()
             ChatMessage(
                 role = Role.USER,
                 content = rawObservationId?.trim()?.takeIf(String::isNotBlank)
-                    ?.let { ref -> "[image_source observation_ref=$ref current_screen=true coordinate_space=0..1000]" } ?: "[image_source]",
+                    ?.let { ref -> "[image_source observation_ref=$ref current_screen=true$sizeTag]" } ?: "[image_source$sizeTag]",
                 imageBase64 = it.singleOrNull(),
                 imageBase64List = it.takeIf { images -> images.size > 1 }.orEmpty()
             )
@@ -168,13 +169,29 @@ class ModelContextAssembler(
             appendLine(prompt("current_screen_state"))
         }
         if (frameSize != null) {
+            appendLine(
+                prompt(
+                    "frame_dimensions",
+                    mapOf(
+                        "width" to frameSize.first.toString(),
+                        "height" to frameSize.second.toString(),
+                        "maxX" to (frameSize.first - 1).coerceAtLeast(0).toString(),
+                        "maxY" to (frameSize.second - 1).coerceAtLeast(0).toString()
+                    )
+                )
+            )
             appendLine(prompt("action_coordinates"))
         }
         if (hasAttachedImage && !screenUnchanged && lastTapMarker != null) {
             appendLine(
                 prompt(
                     "last_tap_crosshair",
-                    mapOf("x" to lastTapMarker.first.toString(), "y" to lastTapMarker.second.toString())
+                    mapOf(
+                        "x" to lastTapMarker.first.toString(),
+                        "y" to lastTapMarker.second.toString(),
+                        "width" to (frameSize?.first?.toString() ?: ""),
+                        "height" to (frameSize?.second?.toString() ?: "")
+                    )
                 )
             )
         }

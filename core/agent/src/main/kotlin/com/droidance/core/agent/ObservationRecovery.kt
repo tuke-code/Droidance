@@ -393,11 +393,29 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
             val action = element as? JsonObject ?: return@mapNotNull null
             val primitive = com.droidance.core.agent.tools.ScreenActionBatchProtocol.primitive(action) ?: return@mapNotNull null
             val local = try { pixels.point(primitive)?.normalized } catch (_: IllegalArgumentException) { return@mapNotNull null }
-                ?: return@mapNotNull primitive
-            val ref = (primitive["coordinate_ref"] as? JsonPrimitive)?.content
-            val point = if (ref == null) local else coordinateResolver?.invoke(ref, local.x, local.y) ?: return@mapNotNull null
-            JsonObject(primitive.filterKeys { it !in setOf("coordinate_ref", "x", "y") } + mapOf(
-                "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y)))
+            if (local != null) {
+                val ref = (primitive["coordinate_ref"] as? JsonPrimitive)?.content
+                val point = if (ref == null) local else coordinateResolver?.invoke(ref, local.x, local.y) ?: return@mapNotNull null
+                return@mapNotNull JsonObject(primitive.filterKeys { it !in setOf("coordinate_ref", "x", "y") } + mapOf(
+                    "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y)))
+            }
+            val op = (primitive["op"] as? JsonPrimitive)?.content
+            val size = current?.frameSize
+            if (op in setOf("swipe", "drag") && size != null && size.first > 0 && size.second > 0) {
+                val sx = (primitive["startX"] as? JsonPrimitive)?.intOrNull
+                val sy = (primitive["startY"] as? JsonPrimitive)?.intOrNull
+                val ex = (primitive["endX"] as? JsonPrimitive)?.intOrNull
+                val ey = (primitive["endY"] as? JsonPrimitive)?.intOrNull
+                if (sx != null && sy != null && ex != null && ey != null) {
+                    val s = com.droidance.core.agent.tools.ModelCoordinateMapper.frameToNormalized(sx, sy, size)
+                    val e = com.droidance.core.agent.tools.ModelCoordinateMapper.frameToNormalized(ex, ey, size)
+                    return@mapNotNull JsonObject(primitive + mapOf(
+                        "startX" to JsonPrimitive(s.x), "startY" to JsonPrimitive(s.y),
+                        "endX" to JsonPrimitive(e.x), "endY" to JsonPrimitive(e.y)
+                    ))
+                }
+            }
+            primitive
         }
     }
 
@@ -416,11 +434,22 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
 
     private fun drag(action: JsonObject, delivered: Long, changed: Long, before: ScreenChangeSignature?): Drag? {
         if (action["op"] != JsonPrimitive("drag")) return null
-        fun coordinate(field: String) = (action[field] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..1000 }
-        val x = coordinate("startX") ?: return null
-        val y = coordinate("startY") ?: return null
-        return Drag(x, y, (coordinate("endX") ?: return null) - x, (coordinate("endY") ?: return null) - y,
-            delivered, changed, before)
+        val size = current?.frameSize
+        val rawSx = (action["startX"] as? JsonPrimitive)?.intOrNull ?: return null
+        val rawSy = (action["startY"] as? JsonPrimitive)?.intOrNull ?: return null
+        val rawEx = (action["endX"] as? JsonPrimitive)?.intOrNull ?: return null
+        val rawEy = (action["endY"] as? JsonPrimitive)?.intOrNull ?: return null
+        val (x, y, ex, ey) = if (size != null && size.first > 0 && size.second > 0) {
+            if (rawSx !in 0 until size.first || rawSy !in 0 until size.second ||
+                rawEx !in 0 until size.first || rawEy !in 0 until size.second) return null
+            val s = com.droidance.core.agent.tools.ModelCoordinateMapper.frameToNormalized(rawSx, rawSy, size)
+            val e = com.droidance.core.agent.tools.ModelCoordinateMapper.frameToNormalized(rawEx, rawEy, size)
+            listOf(s.x, s.y, e.x, e.y)
+        } else {
+            if (rawSx !in 0..1000 || rawSy !in 0..1000 || rawEx !in 0..1000 || rawEy !in 0..1000) return null
+            listOf(rawSx, rawSy, rawEx, rawEy)
+        }
+        return Drag(x, y, ex - x, ey - y, delivered, changed, before)
     }
 
     // A changed gesture, even in an otherwise identical view, breaks the stationary run.
@@ -534,9 +563,12 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         put("tap_cycle_detected", true)
         put("observation_refs", JsonArray(cycle.observationIds.map { JsonPrimitive(it) }))
         cycle.lastPoint()?.let { point ->
+            val displayed = current?.frameSize?.let { size ->
+                com.droidance.core.agent.tools.ModelCoordinateMapper.normalizedToFrame(point.x, point.y, size)
+            } ?: point
             put("blocked_area_near", buildJsonObject {
-                put("x", point.x)
-                put("y", point.y)
+                put("x", displayed.x)
+                put("y", displayed.y)
             })
         }
         put("rejected_repeats", cycle.rejections)
@@ -660,9 +692,12 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
                 put("repeated_visual_attempts", dead.count)
                 put("first_observation_ref", dead.firstObservationId)
                 put("latest_observation_ref", dead.latestObservationId)
+                val displayed = history.frameSize?.let { size ->
+                    com.droidance.core.agent.tools.ModelCoordinateMapper.normalizedToFrame(dead.x, dead.y, size)
+                }
                 put("blocked_area_near", buildJsonObject {
-                    put("x", dead.x)
-                    put("y", dead.y)
+                    put("x", displayed?.x ?: dead.x)
+                    put("y", displayed?.y ?: dead.y)
                 })
                 put("recovery_condition", "different_control_dismiss_overlay_or_back")
             }

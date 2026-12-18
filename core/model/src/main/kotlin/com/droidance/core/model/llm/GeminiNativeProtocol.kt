@@ -576,9 +576,18 @@ object GeminiNativeProtocol {
     internal fun normalizeMobileComputerAction(action: JsonObject, frameSize: Pair<Int, Int>?): JsonObject? {
         val type = (action["action"] ?: action["type"] ?: action["name"])?.jsonPrimitive?.contentOrNull?.lowercase()
             ?: return null
-        fun normalized(key: String): Int? = action[key]?.jsonPrimitive?.intOrNull?.takeIf { it in 0..1000 }
-        val x = normalized("x")
-        val y = normalized("y")
+        fun pixel(key: String, length: Int?): Int? {
+            if (length == null || length <= 0) return null
+            val value = action[key]?.jsonPrimitive?.intOrNull?.takeIf { it in 0..1000 } ?: return null
+            return ((value.toLong() * (length - 1) + 500) / 1000).toInt()
+        }
+        fun pixelFrom(raw: Int?, length: Int?): Int? {
+            if (raw == null || length == null || length <= 0) return null
+            val clamped = raw.coerceIn(0, 1000)
+            return ((clamped.toLong() * (length - 1) + 500) / 1000).toInt()
+        }
+        val x = pixel("x", frameSize?.first)
+        val y = pixel("y", frameSize?.second)
         return when (type) {
             "click_at", "click", "tap" -> {
                 if (x == null || y == null) return null
@@ -601,10 +610,10 @@ object GeminiNativeProtocol {
                 buildJsonObject { put("op", "scroll"); put("direction", dir); put("amount", "medium") }
             }
             "drag_and_drop" -> {
-                val sx = (action["x"] ?: action["start_x"])?.jsonPrimitive?.intOrNull?.coerceIn(0, 1000) ?: return null
-                val sy = (action["y"] ?: action["start_y"])?.jsonPrimitive?.intOrNull?.coerceIn(0, 1000) ?: return null
-                val ex = (action["destination_x"] ?: action["end_x"])?.jsonPrimitive?.intOrNull?.coerceIn(0, 1000) ?: return null
-                val ey = (action["destination_y"] ?: action["end_y"])?.jsonPrimitive?.intOrNull?.coerceIn(0, 1000) ?: return null
+                val sx = pixelFrom((action["x"] ?: action["start_x"])?.jsonPrimitive?.intOrNull, frameSize?.first) ?: return null
+                val sy = pixelFrom((action["y"] ?: action["start_y"])?.jsonPrimitive?.intOrNull, frameSize?.second) ?: return null
+                val ex = pixelFrom((action["destination_x"] ?: action["end_x"])?.jsonPrimitive?.intOrNull, frameSize?.first) ?: return null
+                val ey = pixelFrom((action["destination_y"] ?: action["end_y"])?.jsonPrimitive?.intOrNull, frameSize?.second) ?: return null
                 buildJsonObject {
                     put("op", "drag"); put("startX", sx); put("startY", sy); put("endX", ex); put("endY", ey)
                 }

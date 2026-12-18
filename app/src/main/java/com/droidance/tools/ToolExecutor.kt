@@ -633,11 +633,15 @@ class ToolExecutor @Inject constructor(
                                         val stillSameView = sameActivity &&
                                             (pixelDiff?.let { it < 0.35 } ?: (result.validation?.progressState == "UNCHANGED"))
                                         if (stillSameView) {
-                                            autoFrame.physicalSize?.let { (fw, fh) -> tapFeedback.lastTapNormalized(fw, fh) }
+                                            val physical = autoFrame.physicalSize
+                                            val model = invocationState.observations.modelFrameSize(autoFrame)
+                                            if (physical != null && model != null) {
+                                                tapFeedback.lastTapInFrame(physical.first, physical.second, model.first, model.second)
+                                            } else null
                                         } else null
                                     } else null
                                     val postActionModelFrame = if (visionProviderAvailable) {
-                                        invocationState.observations.prepareVisionFrame(autoFrame, lastTapNormalized = crosshair)
+                                        invocationState.observations.prepareVisionFrame(autoFrame, lastTapPixel = crosshair)
                                     } else {
                                         null
                                     }
@@ -801,7 +805,8 @@ class ToolExecutor @Inject constructor(
             ?: return null
         val beforeSignature = checkNotNull(before).let { it.changeSignature ?: screenChangeSignature(it.pngBytes) } ?: return null
         val afterSignature = (after.changeSignature ?: screenChangeSignature(after.pngBytes)) ?: return null
-        val still = com.droidance.core.agent.tools.GestureEffect.still(arguments, beforeSignature, afterSignature) ?: return null
+        val frameSize = observationSession.decisionObservation?.frameSize
+        val still = com.droidance.core.agent.tools.GestureEffect.still(arguments, beforeSignature, afterSignature, frameSize) ?: return null
         executionContextStore.current()?.executionId?.let { stalledGesture = it to still }
         return com.droidance.core.agent.tools.GestureEffect.describe(still)
     }
@@ -815,7 +820,8 @@ class ToolExecutor @Inject constructor(
         val (executionId, still) = stalledGesture ?: return null
         if (executionId != executionContextStore.current()?.executionId) return null
         val signature = (current.changeSignature ?: screenChangeSignature(current.pngBytes)) ?: return null
-        if (!com.droidance.core.agent.tools.GestureEffect.repeats(still, arguments, signature)) return null
+        val frameSize = observationSession.decisionObservation?.frameSize
+        if (!com.droidance.core.agent.tools.GestureEffect.repeats(still, arguments, signature, frameSize)) return null
         return ToolProtocolResult.notExecuted("GESTURE_AT_END", retryable = true, details = buildJsonObject {
             put("finger_direction", JsonPrimitive(still.fingerDirection))
             put("content_moved", JsonPrimitive(false))
@@ -1252,7 +1258,8 @@ class ToolExecutor @Inject constructor(
         }
         val cropped = try {
             val bytes = programBlobs.read(source.contentRef, com.droidance.core.agent.HistoricalObservationImages.MAX_IMAGE_BYTES)
-            observeScreenTool.executeCropZoom(arguments, bytes)
+            val coordinateSpaceSize = if (source.sourceRegion == null) frame?.frameSize else null
+            observeScreenTool.executeCropZoom(arguments, bytes, coordinateSpaceSize)
         } catch (error: Exception) {
             if (currentSource) budget.releaseFailed(checkNotNull(frame).observationId)
             throw error

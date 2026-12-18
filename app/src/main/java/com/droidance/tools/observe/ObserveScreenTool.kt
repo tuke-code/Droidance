@@ -217,8 +217,12 @@ class ObserveScreenTool @Inject constructor(
         )
     }
 
-    fun executeCropZoom(arguments: String, original: ByteArray): RetainedImageCrop.Image =
-        RetainedImageCrop.crop(arguments, original)
+    fun executeCropZoom(
+        arguments: String,
+        original: ByteArray,
+        coordinateSpaceSize: Pair<Int, Int>? = null
+    ): RetainedImageCrop.Image =
+        RetainedImageCrop.crop(arguments, original, coordinateSpaceSize)
 
     suspend fun execute(providedFrame: DeviceScreenFrame? = null): ToolExecutionResult {
         val totalStarted = System.currentTimeMillis()

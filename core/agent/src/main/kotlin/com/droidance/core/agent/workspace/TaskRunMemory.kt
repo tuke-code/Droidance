@@ -140,7 +140,7 @@ class TaskRunMemory {
             lines += "WARNING: Returned to a previously seen screen (visit #$visitCount). Do NOT repeat steps already listed above; inspect what changed or try a different control."
         }
         if (lastDeviceActionStalled) {
-            lines += "WARNING: Last action did not advance the screen (UNCHANGED or not executed). Re-read exact 0..1000 ruler coordinates (or red crosshair offset) or switch method."
+            lines += "WARNING: Last action did not advance the screen (UNCHANGED or not executed). Re-check exact pixel coordinates (or red crosshair offset) or switch method."
         }
         if (unresolved) {
             lines += "WARNING: Previous action effect is unknown; verify the current screenshot before retrying."
@@ -214,7 +214,7 @@ class TaskRunMemory {
         val raw = (element as? JsonPrimitive)?.intOrNull
             ?: (element as? JsonPrimitive)?.doubleOrNull?.toInt()
             ?: return -1
-        return ((raw + 20) / 40) * 40
+        return ((raw + 15) / 30) * 30
     }
 
     private fun formatLedgerEntry(call: ToolCallEventPayload, result: ToolExecutionResult): String {

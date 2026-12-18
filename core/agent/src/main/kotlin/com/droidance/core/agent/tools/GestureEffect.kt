@@ -33,7 +33,7 @@ object GestureEffect {
 
     private data class Gesture(val op: String, val startX: Int, val startY: Int, val endX: Int, val endY: Int)
 
-    private fun gesture(arguments: String): Gesture? {
+    private fun gesture(arguments: String, frameSize: Pair<Int, Int>? = null): Gesture? {
         val actions = runCatching { Json.parseToJsonElement(arguments) as? JsonObject }.getOrNull()
             ?.get("actions") as? JsonArray ?: return null
         val objects = actions.map { it as? JsonObject ?: return null }
@@ -41,16 +41,30 @@ object GestureEffect {
         val action = active.singleOrNull() ?: return null
         val op = action["op"]?.jsonPrimitive?.contentOrNull?.takeIf { it in GESTURES } ?: return null
         fun value(name: String) = action[name]?.jsonPrimitive?.intOrNull
-        return Gesture(op, value("startX") ?: return null, value("startY") ?: return null,
-            value("endX") ?: return null, value("endY") ?: return null)
+        val rawSx = value("startX") ?: return null
+        val rawSy = value("startY") ?: return null
+        val rawEx = value("endX") ?: return null
+        val rawEy = value("endY") ?: return null
+        return if (frameSize != null && frameSize.first > 0 && frameSize.second > 0) {
+            val s = ModelCoordinateMapper.frameToNormalized(rawSx, rawSy, frameSize)
+            val e = ModelCoordinateMapper.frameToNormalized(rawEx, rawEy, frameSize)
+            Gesture(op, s.x, s.y, e.x, e.y)
+        } else {
+            Gesture(op, rawSx, rawSy, rawEx, rawEy)
+        }
     }
 
     /** Drags observe their own repetitions; only a lone swipe uses the group-level guard. */
     fun applies(arguments: String): Boolean = gesture(arguments)?.op == "swipe"
 
     /** Pixel change around the dragged rows, not a measured displacement or selected value. */
-    fun changed(arguments: String, before: ScreenChangeSignature, after: ScreenChangeSignature): Boolean? {
-        val g = gesture(arguments) ?: return null
+    fun changed(
+        arguments: String,
+        before: ScreenChangeSignature,
+        after: ScreenChangeSignature,
+        frameSize: Pair<Int, Int>? = null
+    ): Boolean? {
+        val g = gesture(arguments, frameSize) ?: return null
         val vertical = kotlin.math.abs(g.endY - g.startY) >= kotlin.math.abs(g.endX - g.startX)
         val (crossStart, crossEnd) = band(g, if (vertical) before.width else before.height)
         val start = if (vertical) g.startY else g.startX
@@ -86,8 +100,13 @@ object GestureEffect {
     }
 
     /** The gesture in [arguments] when content inside its band did not change between the frames. */
-    fun still(arguments: String, before: ScreenChangeSignature, after: ScreenChangeSignature): StillGesture? {
-        val g = gesture(arguments) ?: return null
+    fun still(
+        arguments: String,
+        before: ScreenChangeSignature,
+        after: ScreenChangeSignature,
+        frameSize: Pair<Int, Int>? = null
+    ): StillGesture? {
+        val g = gesture(arguments, frameSize) ?: return null
         val dx = g.endX - g.startX
         val dy = g.endY - g.startY
         val vertical = kotlin.math.abs(dy) >= kotlin.math.abs(dx)
@@ -122,8 +141,13 @@ object GestureEffect {
      * Whether [arguments] repeats [still] in the same direction over most of the same stretch of
      * the same band, while that band still shows exactly what the stalled gesture left.
      */
-    fun repeats(still: StillGesture, arguments: String, current: ScreenChangeSignature): Boolean {
-        val g = gesture(arguments) ?: return false
+    fun repeats(
+        still: StillGesture,
+        arguments: String,
+        current: ScreenChangeSignature,
+        frameSize: Pair<Int, Int>? = null
+    ): Boolean {
+        val g = gesture(arguments, frameSize) ?: return false
         val dx = g.endX - g.startX
         val dy = g.endY - g.startY
         val vertical = kotlin.math.abs(dy) >= kotlin.math.abs(dx)

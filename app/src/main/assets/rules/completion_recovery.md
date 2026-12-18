@@ -31,7 +31,7 @@ Batch all independent actions grounded in the current frame up to the first unse
 - Order controls so overlays do not cover later targets; read newly opened menus, dialogs or keyboards next round. BACK closes overlays or returns.
 - Pair each visible editor tap with untargeted type_text(clear=true); ENTER can submit search. On BATCH_TEXT_READBACK_REQUIRED inspect the returned frame and resume at the first incomplete field.
 - Use collect(direction, amount, pages) for consecutive list pages without intervening decisions; use visit(x, y) to open, capture and BACK-return from details.
-- For wheels/sliders prefer numeric input; otherwise drag inside the control region (0..1000), calibrate with repeat=1 then repeat=2..5. End a batch at swipe, path or drag (drag-only batches allow independent non-overlapping regions up to max_regional_drags).
+- For wheels/sliders prefer numeric input; otherwise drag inside the control region (in displayed image pixels), calibrate with repeat=1 then repeat=2..5. End a batch at swipe, path or drag (drag-only batches allow independent non-overlapping regions up to max_regional_drags).
 - Only if required content is visibly loading, send {"actions":[{"op":"wait","until":"change","ms":1500}]} alone; do not repeat waits without new loading evidence.
 
 User stopping conditions and result-dependent choices end a batch. A stopped suffix preserves completed_prefix; inspect receipts and send only remaining actions. VISIT_RETURN_NOT_CONFIRMED means BACK did not return to the list; restore it before the next visit.

@@ -292,7 +292,7 @@ object ScreenActionBatchPlanner {
             when (operations[index]) {
                 "visit" -> {
                     if ("x" !in action || "y" !in action)
-                        invalid("action[$index] op=visit requires x and y (0..1000)")
+                        invalid("action[$index] op=visit requires x and y in image pixels")
                     listOf(
                         "$label.click" to JsonObject(action + ("op" to JsonPrimitive("click"))),
                         "$label.screenshot" to screenshot,
@@ -323,10 +323,23 @@ object ScreenActionBatchPlanner {
 
     private fun invalid(reason: String): Nothing = throw InvalidActionArgument(reason)
 
-    private fun JsonObject.normalized(name: String): Int? {
-        if (name !in this) return null
-        val value = int(name) ?: invalid("$name must be an integer within 0..1000, got ${this[name]}")
-        return value.takeIf { it in 0..1000 } ?: invalid("$name=$value is outside the normalized range 0..1000")
+    private fun JsonObject.requirePixelInt(name: String): Int =
+        int(name) ?: invalid("$name must be an integer pixel coordinate, got ${this[name]}")
+
+    private fun JsonObject.parsePixelRegion(pixels: ScreenTargetPixels): Pair<ModelCoordinateMapper.Bounds, ModelCoordinateMapper.Bounds> {
+        if (keys != setOf("left", "top", "right", "bottom")) {
+            invalid("region requires exactly left, top, right and bottom")
+        }
+        val left = requirePixelInt("left")
+        val top = requirePixelInt("top")
+        val right = requirePixelInt("right")
+        val bottom = requirePixelInt("bottom")
+        val normalized = try {
+            pixels.frameBoundsToNormalized(left, top, right, bottom)
+        } catch (error: IllegalArgumentException) {
+            invalid(error.message.orEmpty())
+        }
+        return ModelCoordinateMapper.Bounds(left, top, right, bottom) to normalized
     }
 
     private fun mapAction(
@@ -348,7 +361,7 @@ object ScreenActionBatchPlanner {
                 (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.takeIf(String::isNotBlank)
                     ?: invalid("coordinate_ref must be a non-empty crop_ref string")
             }
-            if (x == null || y == null) invalid("requires both x and y (0..1000)")
+            if (x == null || y == null) invalid("requires both x and y in image pixels")
             MappedScreenAction(
                 sourceOperation = type,
                 operation = ScreenBatchOperation.CLICK,
@@ -403,13 +416,13 @@ object ScreenActionBatchPlanner {
                 ?: invalid("speed must be one of slow|normal|fast") else "normal"
             val region = action["region"]?.let { value ->
                 val bounds = value as? JsonObject ?: invalid("region must be an object")
-                if (bounds.keys != setOf("left", "top", "right", "bottom")) invalid("region requires exactly left, top, right and bottom")
-                val left = bounds.normalized("left")!!
-                val top = bounds.normalized("top")!!
-                val right = bounds.normalized("right")!!
-                val bottom = bounds.normalized("bottom")!!
-                if (left >= right || top >= bottom) invalid("region requires left < right and top < bottom")
-                bounds
+                val (_, normalized) = bounds.parsePixelRegion(pixels)
+                buildJsonObject {
+                    put("left", normalized.left)
+                    put("top", normalized.top)
+                    put("right", normalized.right)
+                    put("bottom", normalized.bottom)
+                }
             }
             MappedScreenAction(type, ScreenBatchOperation.SCROLL, buildJsonObject {
                 put("direction", direction)
@@ -431,17 +444,13 @@ object ScreenActionBatchPlanner {
         }
         "swipe", "drag", "path" -> {
             // Region is a precondition owned by the batch, not a touch-driver argument.
-            val payload = action.filterKeys { it != "op" && it != "region" }
-            val region = action["region"]?.let { value ->
+            val payload = action.filterKeys { it != "op" && it != "region" }.toMutableMap()
+            val regionPair = action["region"]?.let { value ->
                 val bounds = value as? JsonObject ?: invalid("region must be an object")
-                if (bounds.keys != setOf("left", "top", "right", "bottom"))
-                    invalid("region requires exactly left, top, right and bottom")
-                ModelCoordinateMapper.Bounds(bounds.normalized("left")!!, bounds.normalized("top")!!,
-                    bounds.normalized("right")!!, bounds.normalized("bottom")!!).also {
-                    if (it.left >= it.right || it.top >= it.bottom)
-                        invalid("region requires left < right and top < bottom")
-                }
+                bounds.parsePixelRegion(pixels)
             }
+            val pixelRegion = regionPair?.first
+            val normalizedRegion = regionPair?.second
             if (type == "drag" && "repeat" in action) {
                 val repeat = action.int("repeat") ?: invalid("repeat must be an integer")
                 if (repeat !in 1..policy.maxDragRepeat) invalid("repeat=$repeat is outside 1..${policy.maxDragRepeat}")
@@ -451,30 +460,63 @@ object ScreenActionBatchPlanner {
             if (type == "path") {
                 val points = action["points"] as? JsonArray ?: invalid("points must be an array")
                 if (points.size !in 2..128) invalid("points requires 2..128 entries, got ${points.size}")
-                points.forEachIndexed { pointIndex, value ->
+                val normalizedPoints = points.mapIndexed { pointIndex, value ->
                     val point = value as? JsonObject
                     if (point == null || point.keys != setOf("x", "y")) invalid("points[$pointIndex] requires exactly x and y")
-                    point.normalized("x"); point.normalized("y")
+                    val px = point.requirePixelInt("x")
+                    val py = point.requirePixelInt("y")
+                    val norm = try {
+                        pixels.framePointToNormalized(px, py, "points[$pointIndex].x", "points[$pointIndex].y")
+                    } catch (error: IllegalArgumentException) {
+                        invalid(error.message.orEmpty())
+                    }
+                    buildJsonObject { put("x", norm.x); put("y", norm.y) }
                 }
-            } else listOf("startX", "startY", "endX", "endY").forEach {
-                action.normalized(it) ?: invalid("$it is required")
-            }
-            if (region != null) {
-                listOf("startX", "endX").firstOrNull { checkNotNull(action.int(it)) !in region.left..region.right }?.let {
-                    invalid("$it=${action.int(it)} is outside region left..right ${region.left}..${region.right}; " +
-                        "drag endpoints must stay inside region, or omit region for a single drag")
+                payload["points"] = JsonArray(normalizedPoints)
+            } else {
+                val sx = if ("startX" in action) action.requirePixelInt("startX") else invalid("startX is required")
+                val sy = if ("startY" in action) action.requirePixelInt("startY") else invalid("startY is required")
+                val ex = if ("endX" in action) action.requirePixelInt("endX") else invalid("endX is required")
+                val ey = if ("endY" in action) action.requirePixelInt("endY") else invalid("endY is required")
+                val startNorm = try {
+                    pixels.framePointToNormalized(sx, sy, "startX", "startY")
+                } catch (error: IllegalArgumentException) {
+                    invalid(error.message.orEmpty())
                 }
-                listOf("startY", "endY").firstOrNull { checkNotNull(action.int(it)) !in region.top..region.bottom }?.let {
-                    invalid("$it=${action.int(it)} is outside region top..bottom ${region.top}..${region.bottom}; " +
-                        "drag endpoints must stay inside region, or omit region for a single drag")
+                val endNorm = try {
+                    pixels.framePointToNormalized(ex, ey, "endX", "endY")
+                } catch (error: IllegalArgumentException) {
+                    invalid(error.message.orEmpty())
                 }
+                if (pixelRegion != null) {
+                    if (sx !in pixelRegion.left..pixelRegion.right) {
+                        invalid("startX=$sx is outside region left..right ${pixelRegion.left}..${pixelRegion.right}; " +
+                            "drag endpoints must stay inside region, or omit region for a single drag")
+                    }
+                    if (ex !in pixelRegion.left..pixelRegion.right) {
+                        invalid("endX=$ex is outside region left..right ${pixelRegion.left}..${pixelRegion.right}; " +
+                            "drag endpoints must stay inside region, or omit region for a single drag")
+                    }
+                    if (sy !in pixelRegion.top..pixelRegion.bottom) {
+                        invalid("startY=$sy is outside region top..bottom ${pixelRegion.top}..${pixelRegion.bottom}; " +
+                            "drag endpoints must stay inside region, or omit region for a single drag")
+                    }
+                    if (ey !in pixelRegion.top..pixelRegion.bottom) {
+                        invalid("endY=$ey is outside region top..bottom ${pixelRegion.top}..${pixelRegion.bottom}; " +
+                            "drag endpoints must stay inside region, or omit region for a single drag")
+                    }
+                }
+                payload["startX"] = JsonPrimitive(startNorm.x)
+                payload["startY"] = JsonPrimitive(startNorm.y)
+                payload["endX"] = JsonPrimitive(endNorm.x)
+                payload["endY"] = JsonPrimitive(endNorm.y)
             }
             val operation = when (type) {
                 "swipe" -> ScreenBatchOperation.SWIPE
                 "drag" -> ScreenBatchOperation.DRAG
                 else -> ScreenBatchOperation.PATH
             }
-            MappedScreenAction(type, operation, JsonObject(payload).toString(), gestureRegion = region)
+            MappedScreenAction(type, operation, JsonObject(payload).toString(), gestureRegion = normalizedRegion)
         }
         "screenshot" -> MappedScreenAction(type, ScreenBatchOperation.SCREENSHOT, "{}")
             else -> invalid("is not supported")

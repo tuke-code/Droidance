@@ -627,11 +627,18 @@ internal class ToolObservationSession(
             .fromPolicy(ruleConfigManager.harnessPolicy().visionFrame)
             .scalerConfig()
 
+    fun modelFrameSize(frame: DeviceScreenFrame): Pair<Int, Int>? {
+        val (pw, ph) = frame.physicalSize ?: return null
+        val config = frameConfig()
+        val scale = VisionFrameScaler.computeScale(pw, ph, config)
+        return VisionFrameScaler.targetSize(pw, ph, scale)
+    }
+
     fun prepareVisionFrame(
         frame: DeviceScreenFrame,
-        lastTapNormalized: Pair<Int, Int>? = null
+        lastTapPixel: Pair<Int, Int>? = null
     ): VisionFrameScaler.ScaledFrame? {
-        val config = frameConfig().copy(lastTapNormalized = lastTapNormalized)
+        val config = frameConfig().copy(lastTapPixel = lastTapPixel)
         return frame.modelFrame(config)
     }
 
@@ -647,7 +654,7 @@ internal class ToolObservationSession(
         lastTapMarker: Pair<Int, Int>? = null
     ): Boolean {
         val frame = if (includeImage) {
-            preparedFrame ?: prepareVisionFrame(nativeFrame, lastTapNormalized = lastTapMarker)
+            preparedFrame ?: prepareVisionFrame(nativeFrame, lastTapPixel = lastTapMarker)
         } else {
             null
         }

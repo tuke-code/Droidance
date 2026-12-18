@@ -94,11 +94,11 @@ class UnifiedDeviceToolRegistrar(
                     items = ToolParameter("string", "Selection argument.", false)),
                 "sort_order" to ToolParameter("string", "Provider sort order.", false),
                 "limit" to ToolParameter("integer", "Maximum rows: op=apps uses its configured page size; op=content allows 1-100.", false),
-                "left" to ToolParameter("integer", "Normalized crop left edge, 0-1000.", false),
-                "source_ref" to ToolParameter("string", "For crop: exact retained observation ID or image content_ref. Omit for the latest retained original. Bounds belong to that image; explicit crop references allow nested transforms. Cropping never refreshes the screen. To click within a crop, pass its crop_ref as the click's coordinate_ref and local normalized x/y; a stale original is rejected.", false),
-                "top" to ToolParameter("integer", "Normalized crop top edge, 0-1000.", false),
-                "right" to ToolParameter("integer", "Normalized crop right edge, 0-1000.", false),
-                "bottom" to ToolParameter("integer", "Normalized crop bottom edge, 0-1000.", false),
+                "left" to ToolParameter("integer", "Crop left edge in displayed image pixels (0..width).", false),
+                "source_ref" to ToolParameter("string", "For crop: exact retained observation ID or image content_ref. Omit for the latest retained original. Bounds use pixels of that displayed image; explicit crop references allow nested transforms. Cropping never refreshes the screen. To click within a crop, pass its crop_ref as the click's coordinate_ref and local pixel x/y (0..pixel_width-1, 0..pixel_height-1); a stale original is rejected.", false),
+                "top" to ToolParameter("integer", "Crop top edge in displayed image pixels (0..height).", false),
+                "right" to ToolParameter("integer", "Crop right edge in displayed image pixels (0..width).", false),
+                "bottom" to ToolParameter("integer", "Crop bottom edge in displayed image pixels (0..height).", false),
                 "zoom" to ToolParameter("number", "Crop zoom factor, 1-4.", false)
             )
         )

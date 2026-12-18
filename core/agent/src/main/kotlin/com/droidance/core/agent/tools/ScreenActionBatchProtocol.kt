@@ -28,9 +28,9 @@ object ScreenActionBatchProtocol {
 
     fun parameters(clearDescription: String) = linkedMapOf(
         "op" to ToolParameter("string", "Screen operation. visit opens the target, captures it and returns with BACK. collect captures the current view, then scrolls and captures for each further page.", true, operations),
-        "coordinate_ref" to ToolParameter("string", "For click only: exact crop_ref from android_read(crop). Read x and y (0..1000) off that crop's coordinate ruler. Omit for current full-screen coordinates.", false),
-        "x" to ToolParameter("integer", "Target center X on the 0..1000 ruler (0=left edge, 1000=right edge). Pair with y.", false, minimum = 0, maximum = 1000),
-        "y" to ToolParameter("integer", "Target center Y on the 0..1000 ruler (0=top edge, 1000=bottom edge). Pair with x.", false, minimum = 0, maximum = 1000),
+        "coordinate_ref" to ToolParameter("string", "For click only: exact crop_ref from android_read(crop). Use x and y in that crop's pixel coordinates (0..pixel_width-1, 0..pixel_height-1). Omit for current full-screen pixels.", false),
+        "x" to ToolParameter("integer", "Target center X in pixels of the displayed image (0..width-1 left-to-right). Pair with y.", false, minimum = 0),
+        "y" to ToolParameter("integer", "Target center Y in pixels of the displayed image (0..height-1 top-to-bottom). Pair with x.", false, minimum = 0),
         "text" to ToolParameter("string", "Exact input text.", false, requiredWhen = mapOf("op" to listOf("type_text"))),
         "clear" to ToolParameter("boolean", clearDescription, false, requiredWhen = mapOf("op" to listOf("type_text"))),
         "method" to ToolParameter("string", "Display-scoped text delivery: shortcut (default) uses Ctrl+V; paste_key uses Android's Paste key. Neither switches the user's system keyboard. Injected is not verified delivery; inspect the resulting editor before retrying.", false, listOf(TextInputMethod.SHORTCUT.wireName, TextInputMethod.PASTE_KEY.wireName)),
@@ -38,23 +38,23 @@ object ScreenActionBatchProtocol {
         "direction" to ToolParameter("string", "Viewport direction: down reveals lower content (finger upward); up reveals higher content.", false, listOf("up", "down", "left", "right"), requiredWhen = mapOf("op" to listOf("scroll", "collect"))),
         "amount" to ToolParameter("string", "Scroll distance; defaults to medium.", false, listOf("small", "medium", "large", "full")),
         "speed" to ToolParameter("string", "Scroll speed; defaults to normal.", false, listOf("slow", "normal", "fast")),
-        "region" to ToolParameter("object", "Normalized bounds of an observed control or pane. For drag, enclose the whole control and both endpoints; independent non-overlapping regions can share a bounded drag-only batch. Runtime requires unchanged structured pixels in each region and the same foreground window. Omit for normal full-page scrolling.", false,
+        "region" to ToolParameter("object", "Pixel bounds of an observed control or pane on the displayed image. For drag, enclose the whole control and both endpoints; independent non-overlapping regions can share a bounded drag-only batch. Runtime requires unchanged structured pixels in each region and the same foreground window. Omit for normal full-page scrolling.", false,
             properties = listOf("left", "top", "right", "bottom").associateWith {
-                ToolParameter("integer", "Normalized bound, 0..1000.", true, minimum = 0, maximum = 1000)
+                ToolParameter("integer", "Image pixel bound (0..width or 0..height).", true, minimum = 0)
             }, additionalProperties = false),
         "pages" to ToolParameter("integer", "Views op=collect captures, 2 to the capture limit; defaults to 3.", false),
         "until" to ToolParameter("string", "Wait alone for a visual change, up to ms.", false, listOf("change")),
         "ms" to ToolParameter("integer", "Bounded duration for op=wait; defaults to policy default_wait_ms.", false),
-        "startX" to ToolParameter("integer", "Normalized gesture start X, 0..1000.", false, minimum = 0, maximum = 1000, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),
-        "startY" to ToolParameter("integer", "Normalized gesture start Y, 0..1000.", false, minimum = 0, maximum = 1000, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),
-        "endX" to ToolParameter("integer", "Normalized gesture end X, 0..1000.", false, minimum = 0, maximum = 1000, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),
-        "endY" to ToolParameter("integer", "Normalized gesture end Y, 0..1000.", false, minimum = 0, maximum = 1000, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),
+        "startX" to ToolParameter("integer", "Gesture start X in displayed image pixels (0..width-1).", false, minimum = 0, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),
+        "startY" to ToolParameter("integer", "Gesture start Y in displayed image pixels (0..height-1).", false, minimum = 0, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),
+        "endX" to ToolParameter("integer", "Gesture end X in displayed image pixels (0..width-1).", false, minimum = 0, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),
+        "endY" to ToolParameter("integer", "Gesture end Y in displayed image pixels (0..height-1).", false, minimum = 0, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),
         "duration" to ToolParameter("integer", "Gesture duration in milliseconds.", false),
         "repeat" to ToolParameter("integer", "Identical drags, default 1, bounded by policy max_drag_repeat. Receipts count pixel changes and delivery, not recognized or verified values.", false),
-        "points" to ToolParameter("array", "2..128 ordered normalized points in one continuous touch.", false,
+        "points" to ToolParameter("array", "2..128 ordered points in displayed image pixels for one continuous touch.", false,
             items = ToolParameter("object", "Path point.", properties = linkedMapOf(
-                "x" to ToolParameter("integer", "Normalized X, 0..1000."),
-                "y" to ToolParameter("integer", "Normalized Y, 0..1000.")
+                "x" to ToolParameter("integer", "Image pixel X (0..width-1).", minimum = 0),
+                "y" to ToolParameter("integer", "Image pixel Y (0..height-1).", minimum = 0)
             ), additionalProperties = false), requiredWhen = mapOf("op" to listOf("path")))
     ).mapValues { (name, field) ->
         if (name == "op") field else field.copy(allowedWhen = mapOf(
