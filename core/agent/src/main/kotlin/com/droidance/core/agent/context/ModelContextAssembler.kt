@@ -55,7 +55,8 @@ class ModelContextAssembler(
         taskExecutionFacts: String = "",
         taskWorkspaceContext: String = "",
         screenUnchanged: Boolean = false,
-        userUpdates: List<String> = emptyList()
+        userUpdates: List<String> = emptyList(),
+        lastTapMarker: Pair<Int, Int>? = null
     ): List<ChatMessage> {
         val attachedImages = imageBase64List.ifEmpty {
             imageBase64?.takeIf(String::isNotBlank)?.let(::listOf).orEmpty()
@@ -73,7 +74,8 @@ class ModelContextAssembler(
             rawObservationId = rawObservationId,
             taskExecutionFacts = taskExecutionFacts,
             taskWorkspaceContext = taskWorkspaceContext,
-            screenUnchanged = screenUnchanged
+            screenUnchanged = screenUnchanged,
+            lastTapMarker = lastTapMarker
         )
         if (tailMessage.isBlank()) return messages.toList()
         // An image identifies an immutable source. Only the following decision tail binds
@@ -103,7 +105,8 @@ class ModelContextAssembler(
         rawObservationId: String?,
         taskExecutionFacts: String = "",
         taskWorkspaceContext: String = "",
-        screenUnchanged: Boolean = false
+        screenUnchanged: Boolean = false,
+        lastTapMarker: Pair<Int, Int>? = null
     ): String = buildString {
         if (taskGoal.isNotBlank()) {
             appendLine("<active_task>")
@@ -120,7 +123,7 @@ class ModelContextAssembler(
             appendLine()
             appendLine(
                 currentVisionFrameMessage(
-                    hasAttachedImage, imageMode, frameSize, frameOrigin, freshScreenState, screenUnchanged
+                    hasAttachedImage, imageMode, frameSize, frameOrigin, freshScreenState, screenUnchanged, lastTapMarker
                 )
             )
             rawObservationId?.trim()?.takeIf(String::isNotBlank)?.let { observationId ->
@@ -153,7 +156,8 @@ class ModelContextAssembler(
         frameSize: Pair<Int, Int>?,
         frameOrigin: Pair<Int, Int>,
         freshScreenState: String?,
-        screenUnchanged: Boolean = false
+        screenUnchanged: Boolean = false,
+        lastTapMarker: Pair<Int, Int>? = null
     ): String = buildString {
         appendLine("[CURRENT_VISION_FRAME]")
         if (screenUnchanged) {
@@ -165,6 +169,14 @@ class ModelContextAssembler(
         }
         if (frameSize != null) {
             appendLine(prompt("action_coordinates"))
+        }
+        if (hasAttachedImage && !screenUnchanged && lastTapMarker != null) {
+            appendLine(
+                prompt(
+                    "last_tap_crosshair",
+                    mapOf("x" to lastTapMarker.first.toString(), "y" to lastTapMarker.second.toString())
+                )
+            )
         }
         if (frameOrigin != (0 to 0)) {
             appendLine(prompt("cropped_frame"))

@@ -526,7 +526,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val memory = TaskRunMemory()
     val executionProgressForRound = TaskExecutionProgress.project(
         turnEventsForContext, durableTurn.scope, recoveryPolicy.refreshAfterDiagnostics, memory)
-    val imageHash = pendingScreenshot?.takeIf { canAttachScreenshot }?.let { imageDigestCache.sha256(it) }.orEmpty()
+    val imageHash = pendingObservation?.nativeFrameSha256?.takeIf(String::isNotBlank)
+        ?: pendingScreenshot?.takeIf { canAttachScreenshot }?.let { imageDigestCache.sha256(it) }.orEmpty()
     val sameViewVisits = memory.visits(imageHash)
     val progressReview = memory.reviewDue(taskExecutionPolicy) || sameViewVisits >= recoveryPolicy.revisitMinAppearances
     val settledHistoryRetainedEarly = !focusedReview && !focusedRecovery && !finalizationRepair &&
@@ -840,12 +841,18 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         // Compact in blocks to avoid invalidating a provider prefix on every new action.
         val block = thresholds.contextReceiptBlockSize
         val olderThrough = finishedForImages.getOrNull((finishedForImages.size / block - 1) * block - 1)?.sequence
+        val reasoningByRoundId = if (focusedReview || focusedRecovery || finalizationRepair) {
+            emptyMap()
+        } else {
+            DurableContextMessageProjector.reasoningByRoundId(postCheckpointEvents)
+        }
         val rawHistory = DurableContextMessageProjector.build(
             projection = durableProjection,
             firstTaskPrompt = stepPrompt,
             imagesByObservationSequence = historicalImages.images,
             imageContentRefsByObservationSequence = historicalImages.imageContentRefs,
             imagesByUserItemId = retainedUserImages,
+            reasoningByRoundId = reasoningByRoundId,
             memoryContextText = requestMemoryText,
         )
         val rebuilt = if (focusedReview || finalizationRepair) rawHistory
@@ -957,7 +964,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         taskExecutionFacts = listOf(taskExecutionFacts.takeUnless { focusedReview }.orEmpty(), liveRoundContext, deferredToolFacts)
             .filter(String::isNotBlank).joinToString("\n"),
         taskWorkspaceContext = listOf(taskWorkspaceContext, workspaceContent).filter(String::isNotBlank).joinToString("\n"),
-        screenUnchanged = false
+        screenUnchanged = false,
+        lastTapMarker = pendingObservation?.lastTapMarker?.takeIf { canAttachScreenshot }
     ) + listOfNotNull(effectiveTitleContext.takeIf(String::isNotBlank)?.let { ChatMessage(Role.SYSTEM, it) })
     val schemaParameters = run {
         val budget = durableContextCheckpointCoordinator.requestCapacity(
@@ -1008,6 +1016,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         "progress_review_due" to progressReview.toString(),
         "working_state_chars" to workingState.orEmpty().length.toString(),
         "same_frame_visits_since_record" to sameViewVisits.toString(),
+        "detected_action_cycle" to memory.detectedActionCycle.orEmpty(),
         "device_mutations_allowed" to (!restrictMutations).toString(),
         "source_context_isolated" to (isolatedHistory || restrictMutations).toString(),
         "protocol_repair_active" to observationReplanContext.protocolRepair.toString(),
@@ -1034,8 +1043,10 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             .intersect(completionReviewGate.pendingSources()).joinToString(","),
         "assembled_history_text_bytes" to messagesForLLM.sumOf {
             it.content.toByteArray(Charsets.UTF_8).size +
+                (it.reasoningContent?.toByteArray(Charsets.UTF_8)?.size ?: 0) +
                 it.toolCalls.orEmpty().sumOf { call -> call.arguments.toByteArray(Charsets.UTF_8).size }
         }.toString(),
+        "replayed_reasoning_rounds" to messagesForLLM.count { !it.reasoningContent.isNullOrBlank() }.toString(),
         "deferred_tool_count" to (tools.size - toolsForRound.size).toString(),
         "automatic_history_images" to captureHistory.images.size.toString(),
         "feedback_bytes_retained_locally" to latestResults.flatMap { it.actionFeedback }.filterNot {
@@ -1146,7 +1157,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             else -> observationRecovery.takeReplanRequest() ||
                 progressReview ||
                 sameViewVisits >= 2 ||
-                memory.lastDeviceActionStalled
+                memory.lastDeviceActionStalled ||
+                memory.detectedActionCycle != null
         }
         suspend fun collectResponse() =
             operatorStreamCollector.collect(

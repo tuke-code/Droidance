@@ -627,8 +627,11 @@ internal class ToolObservationSession(
             .fromPolicy(ruleConfigManager.harnessPolicy().visionFrame)
             .scalerConfig()
 
-    fun prepareVisionFrame(frame: DeviceScreenFrame): VisionFrameScaler.ScaledFrame? {
-        val config = frameConfig()
+    fun prepareVisionFrame(
+        frame: DeviceScreenFrame,
+        lastTapNormalized: Pair<Int, Int>? = null
+    ): VisionFrameScaler.ScaledFrame? {
+        val config = frameConfig().copy(lastTapNormalized = lastTapNormalized)
         return frame.modelFrame(config)
     }
 
@@ -640,10 +643,11 @@ internal class ToolObservationSession(
         screenText: String? = null,
         includeImage: Boolean = true,
         producedAtMs: Long? = null,
-        nativeFrame: DeviceScreenFrame
+        nativeFrame: DeviceScreenFrame,
+        lastTapMarker: Pair<Int, Int>? = null
     ): Boolean {
         val frame = if (includeImage) {
-            preparedFrame ?: prepareVisionFrame(nativeFrame)
+            preparedFrame ?: prepareVisionFrame(nativeFrame, lastTapNormalized = lastTapMarker)
         } else {
             null
         }
@@ -665,7 +669,8 @@ internal class ToolObservationSession(
             nativeVisualFingerprint = if (includeImage) nativeFrame.visualFingerprint else null,
             foregroundComponent = nativeFrame.foregroundComponent,
             modelImageBytes = if (includeImage) frame?.jpegBytes else null,
-            nativeChangeSignature = if (includeImage) nativeFrame.changeSignature else null
+            nativeChangeSignature = if (includeImage) nativeFrame.changeSignature else null,
+            lastTapMarker = if (includeImage) lastTapMarker else null
         )
         if (frame != null) {
             val kb = frame.byteCount / 1024

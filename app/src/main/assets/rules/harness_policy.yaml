@@ -71,7 +71,8 @@ runtime_thresholds:
   # Keep only the current screenshot in routine visual requests so fast VLMs never confuse
   # prior overlays or loading frames with the active screen; rely on the compact execution ledger.
   context_recent_image_limit: 0
-  context_receipt_block_size: 4
+  # Keep typical visual runs append-only so provider KV-cache prefix reuse stays hot across steps.
+  context_receipt_block_size: 24
   # Deliver each new collection in full once. Older pages remain explicitly readable.
   context_capture_history_max_images: 0
   context_capture_history_max_bytes: 0

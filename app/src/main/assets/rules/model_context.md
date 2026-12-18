@@ -46,3 +46,6 @@ The current screen is byte-identical to the previous-round screenshot. No duplic
 
 ## current_vision_pure_vlm
 Pure VLM mode. Read coordinates from the 0..1000 outer ruler border.
+
+## last_tap_crosshair
+Last tap landed at the hollow red crosshair (x={x}, y={y}) on this screen (red ticks mark the same x and y on the outer ruler). If it missed your target, shift coordinates relative to the crosshair.

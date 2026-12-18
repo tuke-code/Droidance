@@ -25,6 +25,7 @@ object DurableContextMessageProjector {
         imagesByObservationSequence: Map<Long, String> = emptyMap(),
         imageContentRefsByObservationSequence: Map<Long, String> = emptyMap(),
         imagesByUserItemId: Map<String, List<String>> = emptyMap(),
+        reasoningByRoundId: Map<String, String> = emptyMap(),
         toolResultText: (ToolResultAgentItem) -> String = ToolResultContextRenderer::render
     ): List<ChatMessage> {
         require(firstTaskPrompt.isNotBlank()) { "Durable context requires a first task prompt" }
@@ -69,6 +70,7 @@ object DurableContextMessageProjector {
                 .groupBy(ObservationRefAgentItem::callId)
 
             if (outputs.isNotEmpty() || calls.isNotEmpty()) {
+                val roundId = calls.firstOrNull()?.roundId ?: outputs.firstOrNull()?.roundId
                 messages += ChatMessage(
                     role = Role.ASSISTANT,
                     content = outputs.joinToString("\n") { it.text },
@@ -78,7 +80,9 @@ object DurableContextMessageProjector {
                             name = call.call.providerCall.name,
                             arguments = call.call.providerCall.argumentsJson
                         )
-                    }
+                    },
+                    reasoningContent = roundId?.let(reasoningByRoundId::get)
+                        ?.takeIf { it.isNotBlank() && calls.isNotEmpty() }
                 )
             }
 
@@ -185,6 +189,44 @@ object DurableContextMessageProjector {
             image.sourceObservationId?.let { put("source_observation_id", it) }
             image.sourceContentRef?.let { put("source_content_ref", it) }
             image.sourceRegion?.let { put("source_region_px", kotlinx.serialization.json.Json.encodeToJsonElement(it)) }
+        }
+    }
+
+    /**
+     * Collects committed model reasoning for rounds started after the latest user steer so
+     * thinking-mode tool-call providers (e.g. DeepSeek) preserve chain-of-thought within
+     * the active user turn while clearing prior turns after a new user steer.
+     */
+    fun reasoningByRoundId(
+        events: List<com.droidance.core.agent.event.AgentEventEnvelope>,
+        maxCharsPerRound: Int = 6_000
+    ): Map<String, String> {
+        val lastSteerSeq = events
+            .filter { it.eventKind == com.droidance.core.agent.event.AgentEventKind.USER_STEER }
+            .maxOfOrNull { it.sequence } ?: Long.MIN_VALUE
+        val roundStartSeq = events
+            .filter { it.eventKind == com.droidance.core.agent.event.AgentEventKind.MODEL_ROUND_STARTED && it.roundId != null }
+            .associate { it.roundId!! to it.sequence }
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        return buildMap {
+            events.forEach { event ->
+                if (event.eventKind == com.droidance.core.agent.event.AgentEventKind.MODEL_ROUND_COMPLETED) {
+                    val roundId = event.roundId ?: return@forEach
+                    val startedSeq = roundStartSeq[roundId] ?: event.sequence
+                    if (startedSeq <= lastSteerSeq) return@forEach
+                    val payload = runCatching {
+                        json.decodeFromString(
+                            com.droidance.core.agent.event.ModelRoundCompletedEventPayload.serializer(),
+                            event.payloadJson
+                        )
+                    }.getOrNull() ?: return@forEach
+                    val reasoning = (payload.finishMetadata["reasoning"]
+                        ?: payload.finishMetadata["model_thought"])?.trim()
+                    if (!reasoning.isNullOrBlank()) {
+                        put(roundId, reasoning.take(maxCharsPerRound))
+                    }
+                }
+            }
         }
     }
 }

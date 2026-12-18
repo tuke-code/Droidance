@@ -508,6 +508,11 @@ class ToolExecutor @Inject constructor(
             val decisionBefore = observationSession.decisionObservation?.takeIf {
                 deferredObservation && frameWaitMs == 0L && sequenceMember == null && toolCall.name == DeviceToolNames.SCREEN_ACT
             }
+            val preTapChangeSignature = decisionBefore?.nativeChangeSignature
+                ?: deviceBackend.lastScreenFrame()?.changeSignature
+            val preTapComponent = groupBefore?.semanticState?.pageKey
+                ?: decisionBefore?.foregroundComponent
+                ?: deviceBackend.lastScreenFrame()?.foregroundComponent
             val gestureBeforeFrame = if (groupBefore != null && toolCall.name == DeviceToolNames.SCREEN_ACT &&
                 com.droidance.core.agent.tools.GestureEffect.applies(toolCall.arguments)) deviceBackend.lastScreenFrame() else null
             val repeatedStillGesture = gestureBeforeFrame?.let { stalledGestureRepeat(toolCall.arguments, it) }
@@ -611,8 +616,28 @@ class ToolExecutor @Inject constructor(
                                     }
                                     // Always publish a clean full-screen post-action frame. A prior
                                     // explicit crop mapper is stale for this new observation.
+                                    // When a tap-ended action stayed on the same page/view, draw a hollow
+                                    // red crosshair at the exact injected landing point for 1-frame calibration.
+                                    val crosshair = if (visionProviderAvailable &&
+                                        result.executionStatus == ToolExecutionStatus.SUCCEEDED &&
+                                        endsWithTapLikeAction(toolCall.name, toolCall.arguments)
+                                    ) {
+                                        val beforePage = groupBefore?.semanticState?.pageKey
+                                        val afterPage = result.validation?.pageKey
+                                        val sameActivity = (beforePage != null && afterPage != null && beforePage == afterPage) ||
+                                            (preTapComponent != null && autoFrame.foregroundComponent != null &&
+                                                preTapComponent == autoFrame.foregroundComponent)
+                                        val pixelDiff = preTapChangeSignature?.let { prev ->
+                                            autoFrame.changeSignature?.let { cur -> prev.changedFraction(cur, 24) }
+                                        }
+                                        val stillSameView = sameActivity &&
+                                            (pixelDiff?.let { it < 0.35 } ?: (result.validation?.progressState == "UNCHANGED"))
+                                        if (stillSameView) {
+                                            autoFrame.physicalSize?.let { (fw, fh) -> tapFeedback.lastTapNormalized(fw, fh) }
+                                        } else null
+                                    } else null
                                     val postActionModelFrame = if (visionProviderAvailable) {
-                                        invocationState.observations.prepareVisionFrame(autoFrame)
+                                        invocationState.observations.prepareVisionFrame(autoFrame, lastTapNormalized = crosshair)
                                     } else {
                                         null
                                     }
@@ -626,7 +651,8 @@ class ToolExecutor @Inject constructor(
                                         screenText = null,
                                         includeImage = visionProviderAvailable,
                                         producedAtMs = autoFrame.producedAtMs,
-                                        nativeFrame = autoFrame
+                                        nativeFrame = autoFrame,
+                                        lastTapMarker = crosshair
                                     )
                                 }
                             }
@@ -751,6 +777,18 @@ class ToolExecutor @Inject constructor(
         pendingExecutionFallback = null
         textInputIdempotencyGuard.reset()
         synchronized(actionDeliveryByToolCall) { actionDeliveryByToolCall.clear() }
+    }
+
+    private fun endsWithTapLikeAction(toolName: String, arguments: String): Boolean {
+        if (toolName != DeviceToolNames.SCREEN_ACT) return false
+        val root = runCatching { Json.parseToJsonElement(arguments).jsonObject }.getOrNull() ?: return false
+        val actions = root["actions"] as? kotlinx.serialization.json.JsonArray
+        val lastOp = if (!actions.isNullOrEmpty()) {
+            ((actions.last() as? JsonObject)?.get("op") as? JsonPrimitive)?.contentOrNull
+        } else {
+            (root["op"] as? JsonPrimitive)?.contentOrNull
+        }
+        return lastOp in setOf("click", "tap", "long_press", "visit", "type_text")
     }
 
     /** The latest gesture of this execution whose content did not move, keyed by execution id. */

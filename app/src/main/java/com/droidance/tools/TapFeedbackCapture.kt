@@ -20,6 +20,7 @@ import com.droidance.core.persistence.agent.event.*
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -55,6 +56,14 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
             launch(Dispatchers.Default) { rendered }
             observe()
         }
+    }
+
+    fun lastTapNormalized(frameWidth: Int, frameHeight: Int): Pair<Int, Int>? {
+        val tap = taps.lastOrNull() ?: return null
+        if (frameWidth <= 1 || frameHeight <= 1) return null
+        val x = ((tap.injectedPhysicalX.toDouble() * 1000.0) / (frameWidth - 1)).roundToInt().coerceIn(0, 1000)
+        val y = ((tap.injectedPhysicalY.toDouble() * 1000.0) / (frameHeight - 1)).roundToInt().coerceIn(0, 1000)
+        return x to y
     }
 
     fun attach(result: ToolExecutionResult, blobs: BlobStore): ToolExecutionResult {

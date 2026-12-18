@@ -37,7 +37,9 @@ data class ObservationEnvelope(
     /** Pre-encoded model JPEG bytes retained to avoid Base64 round-trips in the model round. */
     val modelImageBytes: ByteArray? = null,
     /** Pre-computed luminance signature paired with [nativeVisualFingerprint] from one decode pass. */
-    val nativeChangeSignature: com.droidance.core.agent.ScreenChangeSignature? = null
+    val nativeChangeSignature: com.droidance.core.agent.ScreenChangeSignature? = null,
+    /** Normalized 0..1000 landing point of the last tap when a hollow red crosshair is drawn on the model frame. */
+    val lastTapMarker: Pair<Int, Int>? = null
 )
 
 class ObservationEnvelopeStore {
@@ -108,7 +110,8 @@ class ObservationEnvelopeStore {
         nativeVisualFingerprint: Long? = null,
         foregroundComponent: String? = null,
         modelImageBytes: ByteArray? = null,
-        nativeChangeSignature: com.droidance.core.agent.ScreenChangeSignature? = null
+        nativeChangeSignature: com.droidance.core.agent.ScreenChangeSignature? = null,
+        lastTapMarker: Pair<Int, Int>? = null
     ): Boolean {
         if ((imageBase64.isNullOrBlank() && readableText.isNullOrBlank() && screenText.isNullOrBlank()) ||
             token != latestToken || token.generation != generation
@@ -139,7 +142,8 @@ class ObservationEnvelopeStore {
             nativeVisualFingerprint = nativeVisualFingerprint.takeIf { nativeImagePng != null },
             foregroundComponent = foregroundComponent,
             modelImageBytes = modelImageBytes?.copyOf(),
-            nativeChangeSignature = nativeChangeSignature.takeIf { nativeImagePng != null }
+            nativeChangeSignature = nativeChangeSignature.takeIf { nativeImagePng != null },
+            lastTapMarker = lastTapMarker.takeIf { !imageBase64.isNullOrBlank() }
         )
         return true
     }

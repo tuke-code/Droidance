@@ -21,7 +21,8 @@ object VisionFrameScaler {
         val maxLongEdge: Int,
         val maxPixels: Int,
         val jpegQuality: Int,
-        val drawCoordinateRuler: Boolean = true
+        val drawCoordinateRuler: Boolean = true,
+        val lastTapNormalized: Pair<Int, Int>? = null
     )
 
     data class ScaledFrame(
@@ -82,7 +83,7 @@ object VisionFrameScaler {
                 }
             }
             val rendered = if (config.drawCoordinateRuler) {
-                drawCoordinateRuler(scaled).also { if (it !== scaled) scaled.recycle() }
+                drawCoordinateRuler(scaled, config.lastTapNormalized).also { if (it !== scaled) scaled.recycle() }
             } else scaled
             val output = ByteArrayOutputStream(65536)
             // Limit unusually dense frames without changing the coordinate transform.
@@ -141,9 +142,11 @@ object VisionFrameScaler {
 
     /**
      * Wraps a scaled UI screenshot or crop in an external 0..1000 coordinate ruler border so pure-VLM
-     * models can read x,y directly off all four edges without occluding any UI pixels.
+     * models can read x,y directly off all four edges without occluding any UI pixels. When
+     * [lastTapNormalized] is supplied on a same-page post-action frame, also draws a crisp hollow
+     * red crosshair at the exact landing coordinate for single-frame visual calibration.
      */
-    fun drawCoordinateRuler(source: Bitmap): Bitmap {
+    fun drawCoordinateRuler(source: Bitmap, lastTapNormalized: Pair<Int, Int>? = null): Bitmap {
         val w = source.width
         val h = source.height
         if (w < 32 || h < 32) return source
@@ -261,6 +264,42 @@ object VisionFrameScaler {
         }
         canvas.drawText("0", (marginX / 2).toFloat(), (marginY / 2 + 4).toFloat(), cornerTextPaint)
         canvas.drawText("1000", (marginX + w + marginX / 2).toFloat(), (marginY + h + marginY / 2 + 4).toFloat(), cornerTextPaint)
+        lastTapNormalized?.let { (rawX, rawY) ->
+            val cx = marginX + rawX.coerceIn(0, 1000) * (w - 1) / 1000f
+            val cy = marginY + rawY.coerceIn(0, 1000) * (h - 1) / 1000f
+            val ringRadius = (minOf(w, h) * 0.019f).coerceIn(8f, 13f)
+            val armInner = ringRadius + 2f
+            val armOuter = ringRadius + 9f
+            val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                color = Color.WHITE
+                strokeWidth = 4.5f
+                strokeCap = Paint.Cap.ROUND
+            }
+            val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                color = Color.rgb(235, 32, 48)
+                strokeWidth = 2.2f
+                strokeCap = Paint.Cap.ROUND
+            }
+            listOf(haloPaint, corePaint).forEach { paint ->
+                canvas.drawCircle(cx, cy, ringRadius, paint)
+                canvas.drawLine(cx - armOuter, cy, cx - armInner, cy, paint)
+                canvas.drawLine(cx + armInner, cy, cx + armOuter, cy, paint)
+                canvas.drawLine(cx, cy - armOuter, cx, cy - armInner, paint)
+                canvas.drawLine(cx, cy + armInner, cx, cy + armOuter, paint)
+            }
+            // Matching red alignment notches on the outer ruler edges for instant x/y sighting.
+            val edgeNotchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                color = Color.rgb(255, 64, 80)
+                strokeWidth = 2.4f
+            }
+            canvas.drawLine(cx, (marginY - 6).toFloat(), cx, (marginY + 3).toFloat(), edgeNotchPaint)
+            canvas.drawLine(cx, (marginY + h - 3).toFloat(), cx, (marginY + h + 6).toFloat(), edgeNotchPaint)
+            canvas.drawLine((marginX - 6).toFloat(), cy, (marginX + 3).toFloat(), cy, edgeNotchPaint)
+            canvas.drawLine((marginX + w - 3).toFloat(), cy, (marginX + w + 6).toFloat(), cy, edgeNotchPaint)
+        }
         return out
     }
 }
