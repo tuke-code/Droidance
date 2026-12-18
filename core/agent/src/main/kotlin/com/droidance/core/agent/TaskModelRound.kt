@@ -638,9 +638,17 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             it.eventKind == AgentEventKind.TOOL_CALL && it.payloadJson.contains("effect_key")
         }
         val primary = if (hasEffectKey) basePrimary + "effect_checkpoint" else basePrimary
-        tools.filter { it.name in primary }.takeIf { subset ->
-            subset.any { it.name == "workspace" } && subset.any { it.name == DeviceToolNames.SCREEN_ACT }
-        } ?: tools
+        val subset = tools.filter { it.name in primary }.takeIf { s ->
+            s.any { it.name == DeviceToolNames.SCREEN_ACT } && s.any { it.name == "done" }
+        }
+        if (subset != null) {
+            com.droidance.core.agent.tools.VisualToolSchema.compact(
+                tools = subset,
+                takeoverManaged = takeoverManaged,
+                hasTaskMemo = executionProgressForRound.plan != null,
+                hasEffectKey = hasEffectKey
+            )
+        } else tools
     } else tools
     val presentedToolNames = toolsForRound.mapTo(linkedSetOf(), ToolDefinition::name)
     if (pendingScreenshot != null && !canAttachScreenshot && !visionUnavailableNotified) {

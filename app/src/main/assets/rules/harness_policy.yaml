@@ -68,9 +68,9 @@ runtime_thresholds:
   post_action_reusable_frame_ttl_ms: 8000
   # Token watermark for the active input budget. Reserve output and estimation margins before automatic model compaction.
   context_budget_percent: 90
-  # Send the current frame plus requested sources/collection pages. Superseded navigation
-  # frames stay retrievable, without an automatic previous-frame attachment on every round.
-  context_recent_image_limit: 0
+  # Retain the 1 most recent prior frame alongside the current screen (2-frame visual window)
+  # outside the cached prefix so the model can verify before->after transitions without breaking cache.
+  context_recent_image_limit: 1
   context_receipt_block_size: 4
   # Deliver each new collection in full once. Older pages remain explicitly readable.
   context_capture_history_max_images: 0

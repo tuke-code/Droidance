@@ -57,5 +57,19 @@ class WorkspaceToolHandler @Inject constructor(
             }
         }, rules = { section -> ruleConfigManager.readMarkdownSection("workspace.md", section) }))
 
+        register(NotesTool(
+            workspace = taskWorkspace,
+            scope = {
+                toolTurnServices.requireCurrent().sessionContext.let {
+                    com.droidance.core.agent.event.TurnEventScope(it.threadId, it.turnId)
+                }
+            },
+            policy = {
+                kotlinx.serialization.json.Json.decodeFromString(
+                    ruleConfigManager.readMarkdownSection("workspace.md", "policy")
+                )
+            }
+        ))
+
     }
 }

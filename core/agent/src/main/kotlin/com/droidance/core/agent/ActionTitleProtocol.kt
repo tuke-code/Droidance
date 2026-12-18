@@ -33,7 +33,8 @@ object ActionTitleProtocol {
         require(description.isNotBlank())
         return tools.map { tool ->
             require(ARGUMENT !in tool.parameters)
-            if (tool.name == com.droidance.core.agent.tools.DeviceToolNames.SCREEN_ACT) return@map tool
+            if (tool.name == com.droidance.core.agent.tools.DeviceToolNames.SCREEN_ACT ||
+                tool.name == com.droidance.core.agent.tools.NotesTool.NAME) return@map tool
             tool.copy(parameters = tool.parameters + (ARGUMENT to ToolParameter(
                 type = "string", description = description, required = true
             )))

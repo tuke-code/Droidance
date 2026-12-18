@@ -138,7 +138,8 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
     val parsedToolCalls = actionTitles.toolCalls
     val unavailableTitleCount = parsedToolCalls.indices.count { index ->
         index !in actionTitles.titlesByProviderOrder &&
-            !(parsedToolCalls[index].name == DeviceToolNames.SCREEN_ACT &&
+            !((parsedToolCalls[index].name == DeviceToolNames.SCREEN_ACT ||
+                parsedToolCalls[index].name == com.droidance.core.agent.tools.NotesTool.NAME) &&
                 actionTitles.statusByProviderOrder[index] == ActionTitleProtocol.Status.ABSENT)
     }
     if (unavailableTitleCount > 0) {

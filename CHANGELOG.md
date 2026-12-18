@@ -17,7 +17,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
-- Slim the system prompt, routine visual tool catalog, and action receipts to improve latency and prompt-cache stability; add cross-step dead-tap loop blocking, faster post-action frame settling, interval progress review, tighter pre-action target stability checks, deduplicated memory recall, and unfinished task continuation.
+- Adopt a leaner computer-use visual loop: add a zero-friction `notes` Markdown scratchpad persisted across turns and recovery, compact visual tool schemas and prompts, retain a 2-frame sliding screenshot window (previous + current) outside the cached prefix, compact older action receipts, and guard against cross-step dead taps and noisy layout toggles.
 - Stop repeated taps in one area when they switch the screen back and forth. Other controls remain available.
 - **Breaking:** For screen_act click, visit and targeted type_text, replace normalized x/y with pixel_x/pixel_y in the supplied image or referenced crop. Out-of-image targets stop the batch before input.
 - Map taps to the original screen in a single step and keep precise crop coordinates through input delivery. Small controls can be inspected before the first tap.

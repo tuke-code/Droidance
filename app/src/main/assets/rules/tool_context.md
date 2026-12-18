@@ -11,6 +11,7 @@ Identical shared fields are documented on their first tool. Tool summaries and p
     "screen_act": "Execute grounded screen primitives in attached image pixel_x/pixel_y (0..1000 for gestures/crops). Batch independent actions; final frame returns automatically.",
     "shell": "Run Android sh on the frozen backend (no adb prefix). Set expect_screen_change=false for data-only commands.",
     "workspace": "Read/write task files, records, objects, journal/artifacts or full tool help.",
+    "notes": "Append or replace your persistent Markdown scratchpad (notes.md) with progress, collected items, or controls to avoid.",
     "effect_checkpoint": "Inspect or reconcile a persistent effect by effect_key.",
     "task_memo": "Optional task scope, constraints and steps note.",
     "done": "Finish with status, results and unresolved_requirements ([] when none). Persistent goals also use checkpoint, next_check_seconds, goal_complete and notify_user.",
@@ -148,4 +149,4 @@ Identical shared fields are documented on their first tool. Tool summaries and p
 }
 
 ## visual_tools
-["screen_act","android_read","android_act","workspace","done","ask_human"]
+["screen_act","android_act","android_read","notes","ask_human","done"]

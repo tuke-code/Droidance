@@ -36,8 +36,11 @@ class TaskRunMemory {
     }
 
     internal fun settled(call: ToolCallEventPayload, result: ToolExecutionResult, event: AgentEventEnvelope) {
-        if (call.name == "workspace" && result.isVerifiedSuccess &&
-            runCatching { Json.parseToJsonElement(call.argumentsJson).jsonObject["op"] }.getOrNull() == JsonPrimitive("records")
+        if (result.isVerifiedSuccess && (
+                call.name == com.droidance.core.agent.tools.NotesTool.NAME ||
+                    (call.name == "workspace" &&
+                        runCatching { Json.parseToJsonElement(call.argumentsJson).jsonObject["op"] }.getOrNull() == JsonPrimitive("records"))
+            )
         ) {
             record(event.sequence)
         }

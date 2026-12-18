@@ -57,7 +57,7 @@ object ToolCatalog {
         screenChangingToolNames + skillExecutionToolNames
 
     val operatorToolNames: Set<String> = linkedSetOf(
-        "program", "workspace", "automation", "manage_app_takeover",
+        "program", "workspace", "notes", "automation", "manage_app_takeover",
         DeviceToolNames.ANDROID_READ,
         DeviceToolNames.ANDROID_ACT,
         DeviceToolNames.SHELL,
@@ -68,7 +68,7 @@ object ToolCatalog {
     )
 
     val localKnowledgeToolNames: Set<String> = linkedSetOf(
-        "session_search", "session_read", "recall_skill", "save_skill", "read_skill_file", "skill_source", "verify_skill", "run_skill", "update_memory", "task_memo", "effect_checkpoint", "report_result", "experience", "workspace", "program", "automation", "done"
+        "session_search", "session_read", "recall_skill", "save_skill", "read_skill_file", "skill_source", "verify_skill", "run_skill", "update_memory", "task_memo", "notes", "effect_checkpoint", "report_result", "experience", "workspace", "program", "automation", "done"
     )
 
     val backgroundAutomationToolNames: Set<String> = setOf(

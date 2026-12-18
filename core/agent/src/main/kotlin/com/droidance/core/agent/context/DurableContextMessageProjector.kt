@@ -149,7 +149,8 @@ object DurableContextMessageProjector {
                 messages += ChatMessage(
                     role = Role.USER,
                     content = "[historical_observation evidence_ref=${observation.observationId} " +
-                        "source_round=${observation.roundId} source_sequence=${observation.sequence} current_screen=false]" +
+                        "source_round=${observation.roundId} source_sequence=${observation.sequence} current_screen=false " +
+                        "note=\"Previous screen for visual comparison only; target taps strictly on current_screen=true below.\"]" +
                         (if (source.modelContentRef != null) "\n[image_representation source_ref=${source.imageRef} displayed_image_ref=$displayedRef]" else "") +
                         transformDescription(observation.content),
                     imageBase64 = image, historicalImage = true

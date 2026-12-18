@@ -35,7 +35,9 @@ internal object CompactExecutionHistory {
             val item = receipts.single()
             if (item.sequence > olderThrough) continue
             val call = calls.single().call
-            if (call.callId != item.callId || call.providerCall.name != DeviceToolNames.SCREEN_ACT) continue
+            if (call.callId != item.callId ||
+                call.providerCall.name !in setOf(DeviceToolNames.SCREEN_ACT, DeviceToolNames.ANDROID_READ)
+            ) continue
             val (index, message) = outbound.getOrNull(start) ?: return rebuilt
             val assistant = rebuilt.getOrNull(index - 1) ?: return rebuilt
             val sent = assistant.toolCalls?.singleOrNull() ?: return rebuilt
@@ -58,6 +60,14 @@ internal object CompactExecutionHistory {
             r.data != null || r.dataRef != null || r.coverage != null || r.schema != null || r.preview != null ||
             r.stateChanged != null || r.validation?.goalProgress == true || r.platformContractAccepted
         ) return null
+        if (item.result.executionStatus == ToolExecutionStatus.SUCCEEDED &&
+            arguments.contains("\"op\":\"screen\"") && sources.isNotEmpty()
+        ) {
+            return buildString {
+                append("[screen_captured event_ref=${item.itemId}]")
+                for (source in sources) append("\n[observation evidence_ref=${source.observationId}]")
+            }
+        }
         val args = try { Json.parseToJsonElement(arguments) as? JsonObject } catch (_: IllegalArgumentException) { null }
             ?: return null
         if (args.keys.any { it !in setOf("actions", "wait_for_frame_ms", "next_reasoning_effort", "action_title",
@@ -85,7 +95,7 @@ internal object CompactExecutionHistory {
                 r.metrics["batch_completed_actions"] == actions.size.toLong() &&
                 r.metrics["batch_requested_actions"] == actions.size.toLong() ->
                 buildString {
-                    append("completed=${actions.size} ${evidence.delivery} ${evidence.transition}")
+                    append("ok n=${actions.size} ${evidence.transition}")
                     append(" evidence=${r.evidenceStatus} progress=${evidence.goalProgress}")
                     r.validation?.noProgressCount?.takeIf { it > 0 }?.let { append(" noProgress=$it") }
                     if (r.tapCoordinates.isNotEmpty()) append(" taps=" + r.tapCoordinates.joinToString(";") { it.receiptPoint() })
