@@ -469,92 +469,8 @@ internal fun ChatInputBar(
                             dictating = false
                         }
                     } else {
-                        val editorScroll = rememberScrollState()
-                        BasicTextField(
-                            state = editorState,
-                            enabled = isEnabled,
-                            interactionSource = inputInteractionSource,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester)
-                                .onFocusChanged { isInputFocused = it.isFocused }
-                                .semantics {
-                                    onClick {
-                                        if (isEnabled) requestKeyboardActivation()
-                                        true
-                                    }
-                                }
-                                .pointerInput(isEnabled) {
-                                    awaitEachGesture {
-                                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                                        val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
-                                        if (up != null && isEnabled) requestKeyboardActivation()
-                                    }
-                                }
-                                .onPreviewKeyEvent { event ->
-                                    if (!showMentionPicker || manualSkillPicker || editorState.composition != null ||
-                                        event.type != KeyEventType.KeyDown) false
-                                    else when (event.key) {
-                                        Key.Escape -> { dismissSkillPicker(); true }
-                                        Key.DirectionDown, Key.DirectionUp -> if (suggestions.isEmpty()) false else {
-                                            highlightedSkill = (highlightedSkill + if (event.key == Key.DirectionDown) 1 else -1)
-                                                .mod(suggestions.size)
-                                            true
-                                        }
-                                        Key.Enter -> suggestions.getOrNull(highlightedSkill.coerceAtMost(suggestions.lastIndex))
-                                            ?.let { selectSkill(it); true } ?: false
-                                        else -> false
-                                    }
-                                },
-                            scrollState = editorScroll,
-                            decorator = { innerTextField ->
-                                OutlinedTextFieldDefaults.DecorationBox(
-                                    value = inputText,
-                                    innerTextField = innerTextField,
-                                    enabled = isEnabled,
-                                    singleLine = false,
-                                    visualTransformation = VisualTransformation.None,
-                                    interactionSource = inputInteractionSource,
-                                    contentPadding = PaddingValues(
-                                        start = 14.dp,
-                                        end = 14.dp,
-                                        top = if (selectedSkills.isEmpty()) 12.dp else 4.dp,
-                                        bottom = 4.dp
-                                    ),
-                                    placeholder = {
-                                        Text(
-                                            text = stringResource(R.string.composer_input_hint),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                                        )
-                                    },
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = Color.Transparent,
-                                        unfocusedBorderColor = Color.Transparent,
-                                        disabledBorderColor = Color.Transparent,
-                                        focusedContainerColor = Color.Transparent,
-                                        unfocusedContainerColor = Color.Transparent,
-                                        disabledContainerColor = Color.Transparent
-                                    ),
-                                    container = {}
-                                )
-                            },
-                            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(
-                                imeAction = ImeAction.Send,
-                                keyboardType = KeyboardType.Text,
-                                showKeyboardOnFocus = keyboardFocusAuthorized
-                            ),
-                            onKeyboardAction = {
-                                if (showMentionPicker && !manualSkillPicker && suggestions.isNotEmpty())
-                                    selectSkill(suggestions[highlightedSkill.coerceIn(0, suggestions.lastIndex)])
-                                else submitMessage()
-                            }
-                        )
-
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        val singleRow = inputText.isEmpty() && selectedSkills.isEmpty()
+                        val attachButton: @Composable () -> Unit = {
                             Box {
                                 IconButton(
                                     onClick = {
@@ -607,7 +523,8 @@ internal fun ChatInputBar(
                                     )
                                 }
                             }
-                            Spacer(Modifier.weight(1f))
+                        }
+                        val trailingActions: @Composable () -> Unit = {
                             IconButton(onClick = { leaveEditor(); dictating = true },
                                 enabled = isEnabled && !liveRunning, modifier = Modifier.size(ComposerIconButtonSize)) {
                                 Icon(painterResource(R.drawable.ic_live_mic), stringResource(R.string.voice_input),
@@ -631,6 +548,103 @@ internal fun ChatInputBar(
                                     else Icon(painterResource(R.drawable.ic_live_wave),
                                         stringResource(R.string.composer_live), Modifier.size(22.dp), tint = palette.surface)
                                 }
+                            }
+                        }
+                        // Keep BasicTextField in the same Row slot across single-row and stacked modes so focus and IME survive.
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            if (singleRow) attachButton()
+                            val editorScroll = rememberScrollState()
+                            BasicTextField(
+                                state = editorState,
+                                enabled = isEnabled,
+                                interactionSource = inputInteractionSource,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(focusRequester)
+                                    .onFocusChanged { isInputFocused = it.isFocused }
+                                    .semantics {
+                                        onClick {
+                                            if (isEnabled) requestKeyboardActivation()
+                                            true
+                                        }
+                                    }
+                                    .pointerInput(isEnabled) {
+                                        awaitEachGesture {
+                                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                            val up = waitForUpOrCancellation(pass = PointerEventPass.Initial)
+                                            if (up != null && isEnabled) requestKeyboardActivation()
+                                        }
+                                    }
+                                    .onPreviewKeyEvent { event ->
+                                        if (!showMentionPicker || manualSkillPicker || editorState.composition != null ||
+                                            event.type != KeyEventType.KeyDown) false
+                                        else when (event.key) {
+                                            Key.Escape -> { dismissSkillPicker(); true }
+                                            Key.DirectionDown, Key.DirectionUp -> if (suggestions.isEmpty()) false else {
+                                                highlightedSkill = (highlightedSkill + if (event.key == Key.DirectionDown) 1 else -1)
+                                                    .mod(suggestions.size)
+                                                true
+                                            }
+                                            Key.Enter -> suggestions.getOrNull(highlightedSkill.coerceAtMost(suggestions.lastIndex))
+                                                ?.let { selectSkill(it); true } ?: false
+                                            else -> false
+                                        }
+                                    },
+                                scrollState = editorScroll,
+                                decorator = { innerTextField ->
+                                    OutlinedTextFieldDefaults.DecorationBox(
+                                        value = inputText,
+                                        innerTextField = innerTextField,
+                                        enabled = isEnabled,
+                                        singleLine = false,
+                                        visualTransformation = VisualTransformation.None,
+                                        interactionSource = inputInteractionSource,
+                                        contentPadding = if (singleRow) PaddingValues(horizontal = 2.dp, vertical = 8.dp)
+                                            else PaddingValues(
+                                                start = 14.dp,
+                                                end = 14.dp,
+                                                top = if (selectedSkills.isEmpty()) 12.dp else 4.dp,
+                                                bottom = 4.dp
+                                            ),
+                                        placeholder = {
+                                            Text(
+                                                text = stringResource(R.string.composer_input_hint),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                                            )
+                                        },
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedBorderColor = Color.Transparent,
+                                            unfocusedBorderColor = Color.Transparent,
+                                            disabledBorderColor = Color.Transparent,
+                                            focusedContainerColor = Color.Transparent,
+                                            unfocusedContainerColor = Color.Transparent,
+                                            disabledContainerColor = Color.Transparent
+                                        ),
+                                        container = {}
+                                    )
+                                },
+                                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(
+                                    imeAction = ImeAction.Send,
+                                    keyboardType = KeyboardType.Text,
+                                    showKeyboardOnFocus = keyboardFocusAuthorized
+                                ),
+                                onKeyboardAction = {
+                                    if (showMentionPicker && !manualSkillPicker && suggestions.isNotEmpty())
+                                        selectSkill(suggestions[highlightedSkill.coerceIn(0, suggestions.lastIndex)])
+                                    else submitMessage()
+                                }
+                            )
+                            if (singleRow) trailingActions()
+                        }
+                        if (!singleRow) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                attachButton()
+                                Spacer(Modifier.weight(1f))
+                                trailingActions()
                             }
                         }
                     }
