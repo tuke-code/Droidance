@@ -57,23 +57,27 @@ class SessionIndex @Inject constructor(
         return entity.toConsolidated()
     }
 
-    suspend fun search(query: String, limit: Int = 5): List<SessionSearchResult> {
-        val boundedLimit = limit.coerceIn(1, 10)
-        val tokens = tokenize(query)
-        return dao.allCandidates()
-            .asSequence()
+    /** Automatic recall ranks distinct goals. Explicit formatSearch retains every source episode. */
+    suspend fun episodeHints(query: String): List<ProgressiveMemoryEntry> {
+        val tokens = tokenizeMemoryQuery(query)
+        if (tokens.isEmpty()) return emptyList()
+        // Filter on the existing text index before decoding. The selector applies relevance to
+        // the goal alone, so an old model report can neither replace nor crowd out a matching goal.
+        return dao.allCandidates().asSequence()
             .filter { it.version == MEMORY_CANDIDATE_VERSION }
-            .map { entity -> entity to relevance(entity.searchText, tokens) }
-            .filter { (entity, score) ->
-                tokens.isEmpty() || MemoryQueryRelevance.isRelevant(score, tokens)
-            }
-            .sortedWith(
-                compareByDescending<Pair<MemoryCandidateEntity, Int>> { it.second }
-                    .thenByDescending { it.first.lastSeenAt }
-            )
-            .take(boundedLimit)
-            .map { (entity, _) -> entity.toSearchResult() }
-            .toList()
+            .filter { MemoryQueryRelevance.isRelevant(MemoryQueryRelevance.score(it.searchText, tokens), tokens) }
+            .map { entity ->
+                val episode = entity.toConsolidated()
+                ProgressiveMemoryEntry(
+                    ref = "episode:${entity.candidateHash}",
+                    scope = ProgressiveMemoryScope.EPISODE,
+                    category = "task",
+                    content = episode.candidate.userInput,
+                    updatedAt = entity.lastSeenAt.toString(),
+                    sourceThroughSequence = entity.sourceThroughSequence,
+                    completedWithSources = episode.promotionEligible
+                )
+            }.toList()
     }
 
     private data class HistoryEntry(val ref: String, val text: String)
@@ -256,11 +260,6 @@ class SessionIndex @Inject constructor(
         append(' ')
         append(candidate.steps.joinToString(" ", transform = MemoryCandidateStep::toolName))
     }.lowercase()
-
-    private fun relevance(searchText: String, tokens: List<String>): Int =
-        MemoryQueryRelevance.score(searchText, tokens)
-
-    private fun tokenize(text: String): List<String> = tokenizeMemoryQuery(text)
 
 }
 

@@ -358,14 +358,17 @@ internal class ToolObservationSession(
             // there, and a screen that is almost entirely moving keeps the rejection.
             val motion = motionTolerantDecision(execution, reference, points, currentSample, policy, ::decide)
             targetMetrics = targetMetrics + motion.metrics
+            if (currentModelObservationLease !== lease) return unavailable("lease_changed_during_motion_check")
             if (motion.allowed) {
                 return PreActionObservationCheck(null, targetMetrics, SystemClock.elapsedRealtime())
             }
-            // A control laid over moving content keeps its pixels across seconds while the content does
-            // not. Judge the tap once more on the samples that matched every earlier frame of the same
-            // surface; a page that really changed differs on exactly those samples.
-            if (target != null && scrollCheckpoint == null) {
-                val stable = stableInterfaceDecision(execution, lease, reference, policy, ::decide) { px, py -> colors.getValue(px to py) }
+            // Reopening a panel can look like recurring motion in the long history. Never let
+            // that history erase a target change which held still across the fresh readings.
+            if (target != null && scrollCheckpoint == null && motion.latestColors != null &&
+                PreActionFreshness.canUseMotionHistory(localComparison, motion.still, policy.preActionObservationChangeFraction)) {
+                val stable = stableInterfaceDecision(execution, lease, reference, policy, ::decide) { px, py ->
+                    motion.latestColors.getValue(px to py)
+                }
                 targetMetrics = targetMetrics + stable.metrics
                 if (stable.allowed) return PreActionObservationCheck(null, targetMetrics, SystemClock.elapsedRealtime())
             }
@@ -407,7 +410,12 @@ internal class ToolObservationSession(
         )
     }
 
-    private class MotionDecision(val allowed: Boolean, val metrics: Map<String, Long>)
+    private class MotionDecision(
+        val allowed: Boolean,
+        val metrics: Map<String, Long>,
+        val still: ObservationPixelReference? = null,
+        val latestColors: Map<Pair<Int, Int>, Int>? = null
+    )
 
     /**
      * Repeats [decide] without the decision samples in recurring motion across the time-ordered
@@ -514,9 +522,11 @@ internal class ToolObservationSession(
         val readings = mutableListOf(first.colors)
         repeat(policy.preActionMotionReadings) {
             kotlinx.coroutines.delay(policy.preActionMotionIntervalMs)
+            val requested = SystemClock.elapsedRealtime()
             val next = try { deviceBackend.samplePixels(points) } catch (cancelled: CancellationException) { throw cancelled
             } catch (_: Exception) { null }
-            if (next == null || next.displayId != execution.displayId || next.backendSessionId != execution.backendSessionId ||
+            if (next == null || next.capturedElapsedMs < requested ||
+                next.displayId != execution.displayId || next.backendSessionId != execution.backendSessionId ||
                 next.width != first.width || next.height != first.height || next.colors.size != first.colors.size ||
                 next.rotationDegrees != first.rotationDegrees) {
                 return MotionDecision(false, mapOf("pre_action_motion_readings_unavailable" to 1L))
@@ -539,7 +549,7 @@ internal class ToolObservationSession(
             "pre_action_motion_tolerated" to if (decision?.allowed == true) 1L else 0L,
             // Samples changed between the re-readings: part of the screen moves on its own.
             "pre_action_motion_moving" to if (still.samples.size < reference.samples.size) 1L else 0L
-        ))
+        ), still, latestColors)
     }
 
     private fun preActionObservationMetrics(

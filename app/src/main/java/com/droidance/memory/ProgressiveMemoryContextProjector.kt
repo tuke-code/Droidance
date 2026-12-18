@@ -26,39 +26,23 @@ class ProgressiveMemoryContextProjector @Inject constructor(
 ) {
     suspend fun project(query: String, policy: MemoryContextPolicy, foregroundPackage: String?): MemoryContextLoadedEventPayload {
         val durableEntries = durableMemoryStore.contextSnapshot().entries
-        val episodes = sessionIndex.search(query, policy.relatedMemoryMaxItems).map { result ->
-            ProgressiveMemoryEntry(
-                ref = "episode:${result.candidateHash}",
-                scope = ProgressiveMemoryScope.EPISODE,
-                category = "task",
-                // The bounded index is a retrieval hint, not a source of task facts. Keep the
-                // historical goal for matching, but defer the prior model report to explicit
-                // session_search so stale products, prices, or seller claims cannot be copied
-                // into a new task before a fresh observation is grounded.
-                content = result.userInput,
-                updatedAt = result.lastSeenAt.toString(),
-                sourceThroughSequence = result.sourceThroughSequence
-            )
-        }
+        val episodes = sessionIndex.episodeHints(query)
         val methods = experiences.contextHints(query, foregroundPackage, policy.experienceContextItems).map { row ->
-            val feedback = row.feedback.promptSummary(policy.summaryMaxChars * 2 / 3)
-            val remaining = (policy.summaryMaxChars - feedback.length - 2).coerceAtLeast(0)
-            val method = "Historical method; verify applicability. ${row.packageName}: ${row.title}"
-                .replace(Regex("\\s+"), " ").take(remaining)
-            MemoryContextItemPayload(row.ref, MemoryContextScope.EXPERIENCE,
-                "$method; $feedback".take(policy.summaryMaxChars))
+            MemoryContextItemPayload(row.ref, MemoryContextScope.EXPERIENCE, row.summary)
         }
+        val (history, durable) = ProgressiveMemorySelector.select(
+            entries = durableEntries + episodes,
+            query = query,
+            coreProfileCategories = policy.coreProfileCategories.toSet(),
+            coreProfileMaxItems = policy.coreProfileMaxItems,
+            relatedMemoryMaxItems = policy.relatedMemoryMaxItems,
+            summaryMaxChars = policy.summaryMaxChars
+        ).partition { it.scope == MemoryContextScope.EPISODE }
         return MemoryContextLoadedEventPayload(
             contractVersion = AGENT_READ_EVENT_CONTRACT_VERSION,
             queryHash = sha256(listOfNotNull(query, foregroundPackage).joinToString("\n")),
-            items = ProgressiveMemorySelector.select(
-                entries = durableEntries + episodes,
-                query = query,
-                coreProfileCategories = policy.coreProfileCategories.toSet(),
-                coreProfileMaxItems = policy.coreProfileMaxItems,
-                relatedMemoryMaxItems = policy.relatedMemoryMaxItems,
-                summaryMaxChars = policy.summaryMaxChars
-            ) + methods
+            // Preserve active preferences and method boundaries if the rendered index fills up.
+            items = durable + methods + history
         )
     }
 

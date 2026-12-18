@@ -82,7 +82,7 @@ class ModelContextAssembler(
             ChatMessage(
                 role = Role.USER,
                 content = rawObservationId?.trim()?.takeIf(String::isNotBlank)
-                    ?.let { ref -> "[image_source observation_ref=$ref current_screen=true coordinate_space=normalized_0_1000]" } ?: "[image_source]",
+                    ?.let { ref -> "[image_source observation_ref=$ref current_screen=true tap_space=image_pixels]" } ?: "[image_source]",
                 imageBase64 = it.singleOrNull(),
                 imageBase64List = it.takeIf { images -> images.size > 1 }.orEmpty()
             )

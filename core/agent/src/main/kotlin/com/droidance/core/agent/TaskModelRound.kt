@@ -12,6 +12,7 @@ import com.droidance.core.agent.event.AgentEventKind
 import com.droidance.core.agent.event.ToolCallEventPayload
 import com.droidance.core.agent.tools.DeviceToolNames
 import com.droidance.core.agent.workspace.TaskExecutionProgress
+import com.droidance.core.agent.workspace.TaskRunMemory
 import com.droidance.core.agent.workspace.TaskWorkspace
 import com.droidance.core.agent.workspace.WorkspaceBrowsingProgress
 
@@ -522,7 +523,13 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         turnEventsForContext, durableTurn.scope.threadId, durableTurn.scope.turnId)
     val workspaceBrowsingFacts = WorkspaceBrowsingProgress.project(
         turnEventsForContext, durableTurn.scope, workspaceContextPolicy)
-    val executionProgressForRound = TaskExecutionProgress.project(turnEventsForContext, durableTurn.scope, recoveryPolicy.refreshAfterDiagnostics)
+    val memory = TaskRunMemory()
+    val executionProgressForRound = TaskExecutionProgress.project(
+        turnEventsForContext, durableTurn.scope, recoveryPolicy.refreshAfterDiagnostics, memory)
+    val imageHash = pendingScreenshot?.takeIf { canAttachScreenshot }?.let { imageDigestCache.sha256(it) }.orEmpty()
+    val sameViewVisits = memory.visits(imageHash)
+    val progressReview = memory.reviewDue(taskExecutionPolicy) || sameViewVisits >= recoveryPolicy.revisitMinAppearances
+    val workingState = memory.snapshot(imageHash).takeIf { it.isNotEmpty() && !focusedReview }?.toString()
     // Only an exhausted turn resource budget restricts mutations here. Model-authored
     // plans, reviews and working-record checkpoints never grant execution authority.
     val executionMutationBlock = executionProgressForRound.mutationBlockCode(taskExecutionPolicy)
@@ -574,9 +581,9 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 ruleConfigManager.readMarkdownSection("observation_recovery.md", "navigation_facts") +
                 "\n</navigation_repetition>"
         },
-        if (executionProgressForRound.reviewDue(taskExecutionPolicy))
+        if (progressReview || executionProgressForRound.reviewDue(taskExecutionPolicy))
             ruleConfigManager.readMarkdownSection("workspace.md", "execution_review_advisory") else null,
-        if (workspaceBrowsingFacts.reviewDue(workspaceContextPolicy))
+        if (workspaceBrowsingFacts.reviewDue(workspaceContextPolicy) && progressReview)
             ruleConfigManager.readMarkdownSection("workspace.md", "browsing_review") else null,
         executionMutationBlock?.takeIf { restrictMutations }?.let { code ->
             "<execution_checkpoint>" + buildJsonObject {
@@ -605,16 +612,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     ), com.droidance.core.agent.workspace.TaskWorkspace.overview(
         turnEventsForContext, durableTurn.scope, MAX_TASK_NOTE_CHARS
     )).filter(String::isNotBlank).joinToString("\n")
-    val currentTaskNote = TaskWorkingState(
-        checkpoint = "",
-        latestClosedObservationId = terminalObservationRefVisibleToModel,
-        semanticContextKey = null,
-        verifiedEvidence = "",
-        recentActions = emptyList(),
-        blockedActions = blockedActionNarrative.toList()
-    ).render(maxChars = MAX_TASK_NOTE_CHARS)
     val workspaceContent = activeWorkspaceContext?.takeIf { it.totalChars > 0 }?.render().orEmpty()
-    val modelRoundWorkingMemory = listOf(taskExecutionFacts, currentTaskNote, taskWorkspaceContext, workspaceContent)
+    val modelRoundWorkingMemory = listOfNotNull(taskExecutionFacts, workingState, taskWorkspaceContext, workspaceContent)
         .filter(String::isNotBlank)
         .joinToString("\n")
     // Narrow presentation only during continued visual interaction. Help and recovery
@@ -815,7 +814,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             imagesByUserItemId = retainedUserImages,
             memoryContextText = requestMemoryText,
         )
-        val rebuilt = if (focusedReview || focusedRecovery || finalizationRepair) rawHistory
+        val rebuilt = if (focusedReview || finalizationRepair) rawHistory
             else CompactExecutionHistory.project(rawHistory, durableProjection, olderThrough)
         // The durable projector owns memory SYSTEM messages. Keep them request-local;
         // only runtime directives belong to the mutable loop history.
@@ -916,7 +915,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         frameSize = pendingFrameSize.takeIf { canAttachScreenshot },
         frameOrigin = pendingFrameOrigin.takeIf { canAttachScreenshot } ?: (0 to 0),
         freshScreenState = freshScreenStateForRound.takeUnless { focusedReview },
-        taskWorkingMemory = null,
+        taskWorkingMemory = workingState,
         // Ordinary decisions and method recovery retain bounded, source-linked
         // findings without requiring a file write. Candidate review uses originals.
         taskResearchNote = null,
@@ -972,6 +971,9 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         "completion_review_result_ids" to completionReviewGate.reviewedResultIds().joinToString(","),
         "completion_review_context" to if (focusedReview) "original_sources" else "execution_history",
         "execution_mutation_block" to executionMutationBlock.orEmpty(),
+        "progress_review_due" to progressReview.toString(),
+        "working_state_chars" to workingState.orEmpty().length.toString(),
+        "same_frame_visits_since_record" to sameViewVisits.toString(),
         "device_mutations_allowed" to (!restrictMutations).toString(),
         "source_context_isolated" to (isolatedHistory || restrictMutations).toString(),
         "protocol_repair_active" to observationReplanContext.protocolRepair.toString(),

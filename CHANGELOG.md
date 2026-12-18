@@ -17,6 +17,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Maintain compact working memory inline across multi-step tasks, review stalled or repeated views automatically, tighten pre-action target stability checks, deduplicate recalled task history with verified method boundaries, and allow continuing an immediately preceding unfinished task on request.
 - Stop repeated taps in one area when they switch the screen back and forth. Other controls remain available.
 - **Breaking:** For screen_act click, visit and targeted type_text, replace normalized x/y with pixel_x/pixel_y in the supplied image or referenced crop. Out-of-image targets stop the batch before input.
 - Map taps to the original screen in a single step and keep precise crop coordinates through input delivery. Small controls can be inspected before the first tap.

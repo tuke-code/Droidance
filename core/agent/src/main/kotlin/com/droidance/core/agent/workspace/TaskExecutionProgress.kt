@@ -227,7 +227,8 @@ data class TaskExecutionProgress(val plan: TaskExecutionPlan?, val attempts: Map
 
     companion object {
         fun project(events: List<AgentEventEnvelope>, scope: TurnEventScope,
-                    refreshDiagnostics: Set<String> = emptySet()): TaskExecutionProgress {
+                    refreshDiagnostics: Set<String> = emptySet(),
+                    memory: TaskRunMemory? = null): TaskExecutionProgress {
             val scoped = events.filter { it.threadId == scope.threadId && it.turnId == scope.turnId }
                 .distinctBy { it.eventId }.sortedBy { it.sequence }
             val calls = mutableMapOf<String, ToolCallEventPayload>()
@@ -242,7 +243,12 @@ data class TaskExecutionProgress(val plan: TaskExecutionPlan?, val attempts: Map
             var protocolKey: String? = null
             var rejectedTool: String? = null
             for (event in scoped) when (event.eventKind) {
-                AgentEventKind.USER_STEER -> { plan = null; reviewed.clear() } // attempts survive a user update
+                AgentEventKind.USER_STEER -> {
+                    plan = null
+                    reviewed.clear()
+                    memory?.steer()
+                }
+                AgentEventKind.MODEL_ROUND_COMPLETED -> memory?.round(event)
                 AgentEventKind.TOOL_CALL -> event.callId?.let {
                     calls[it] = Json.decodeFromString<ToolCallEventPayload>(event.payloadJson)
                 }
@@ -253,6 +259,7 @@ data class TaskExecutionProgress(val plan: TaskExecutionPlan?, val attempts: Map
                     else Json.decodeFromString<ToolCallRejectedEventPayload>(event.payloadJson).result
                     val recovery = ToolRecovery.classify(result, refreshDiagnostics)
                     val passiveObservation = UnifiedDeviceToolProtocol.isObservationOnlyAction(call.name, call.argumentsJson)
+                    if (!passiveObservation) memory?.settled(call, result, event)
                     if (recovery == ToolRecovery.OBSERVE) currentObservationRecoveries++
                     else if (event.eventKind == AgentEventKind.TOOL_FINISHED && recovery == ToolRecovery.NONE &&
                         result.executionStatus == ToolExecutionStatus.SUCCEEDED && !passiveObservation &&

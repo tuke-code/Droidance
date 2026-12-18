@@ -22,6 +22,9 @@ object TaskObservationJournal {
                         put("round_id", event.roundId)
                         put("kind", "model_authored_unverified")
                         put("public_blocks", JsonArray(round.publicBlocks.map(::JsonPrimitive)))
+                        round.finishMetadata[com.droidance.core.agent.TaskProgressProtocol.KEY]?.let {
+                            put("task_progress", Json.parseToJsonElement(it))
+                        }
                         put("observations", Json.parseToJsonElement(round.finishMetadata["model_observations"] ?: "[]"))
                         put("observation_id", round.finishMetadata["current_observation_id"].orEmpty())
                         put("round_detail_ref", round.roundDetailRef)
@@ -32,6 +35,9 @@ object TaskObservationJournal {
                     buildJsonObject {
                         put("sequence", event.sequence)
                         put("kind", "source_receipt_index")
+                        put("status", receipt.result.executionStatus.name)
+                        receipt.result.actionEvidence?.let { put("delivery", it.delivery.name) }
+                        receipt.result.diagnosticCode?.let { put("diagnostic", it) }
                         put("round_id", event.roundId)
                         put("call_id", event.callId)
                         put("observation_id", receipt.result.observationId)

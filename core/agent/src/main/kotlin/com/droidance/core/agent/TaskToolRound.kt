@@ -111,7 +111,8 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
         call
     }
     val reasoningMetadata = ReasoningEffortProtocol.extract(normalizedToolCalls)
-    val protocolSafeToolCalls = reasoningMetadata.calls
+    val progress = TaskProgressProtocol.extract(reasoningMetadata.calls)
+    val protocolSafeToolCalls = progress.calls
     val reasoningDecision = reasoningControl.propose(reasoningMetadata)
     val roundVisibleMessage = PublicAssistantText.sanitize(fullContent).trim()
     val groundedAction = GroundedActionProtocol.extractScreenEvidence(
@@ -156,7 +157,7 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
         val commit = roundSession.commit(
             handle, operatorTooling.registeredTools.associate { it.contract.name to it.presentation },
             presentedToolNames = presentedToolNames, publicBlocks = publicBlocks,
-            calls = calls, finishMetadata = actionControl.finishMetadata + modelRound.inputMetadata +
+            calls = calls, finishMetadata = actionControl.finishMetadata + modelRound.inputMetadata + progress.metadata +
                 reasoningDecision.metadata() +
                 mapOf("reasoning_control_mode" to if (reasoningControl.fixedEffort == null) "agent" else "fixed") +
                 modelRound.titleRequest.finishMetadata(conversationTitle) +

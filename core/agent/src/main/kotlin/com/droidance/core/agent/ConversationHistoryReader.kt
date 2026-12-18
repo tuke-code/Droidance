@@ -11,13 +11,34 @@ import com.droidance.core.agent.event.ConversationEntryReadModel
 import com.droidance.core.agent.event.reportedToolResults
 import com.droidance.core.model.llm.models.ChatMessage
 import com.droidance.core.model.llm.models.Role
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import javax.inject.Inject
 
 /** Model history is projected from durable facts, independently of chat UI formatting. */
 class ConversationHistoryReader @Inject constructor(private val events: AgentEventStore) {
-    suspend fun read(threadId: String, excludingTurnId: String? = null): List<ChatMessage> {
-        val thread = events.threadReadModel(threadId) ?: return emptyList()
-        if (thread.metadata?.tombstoned == true) return emptyList()
+    data class PriorContext(val messages: List<ChatMessage>, val unfinishedSource: JsonObject? = null)
+
+    suspend fun read(threadId: String): List<ChatMessage> = read(threadId, excludingTurnId = null).messages
+
+    suspend fun read(threadId: String, excludingTurnId: String?): PriorContext {
+        val thread = events.threadReadModel(threadId) ?: return PriorContext(emptyList())
+        if (thread.metadata.tombstoned || thread.metadata.threadId != threadId) return PriorContext(emptyList())
+        // Turns are projected in durable start order. Never search past a completed task or
+        // reuse the latest task from another conversation. Read its journal only on demand.
+        val previous = excludingTurnId?.let { current ->
+            val index = thread.turns.indexOfFirst { it.turnId == current }
+            thread.turns.getOrNull(index - 1)
+        }
+        val source = previous?.takeIf {
+            it.threadId == threadId && it.terminalStatus in setOf("cancelled", "interrupted", "need_more_info", "error")
+        }?.let { turn ->
+            buildJsonObject {
+                put("source_turn_id", turn.turnId)
+                put("status", turn.terminalStatus)
+            }
+        }
         val handovers = thread.turns.filter { it.turnId != excludingTurnId }.flatMap { turn ->
             reportedToolResults(turn.turnId, thread.activityByTurn[turn.turnId], thread.toolDetails).map { result ->
                 ConversationEntryReadModel(result.eventId, result.eventId, threadId, turn.turnId,
@@ -25,8 +46,9 @@ class ConversationHistoryReader @Inject constructor(private val events: AgentEve
                     result.text, result.roundIds.singleOrNull())
             }
         }
-        return project((thread.conversation.entries.filter { it.turnId != excludingTurnId } + handovers)
+        val messages = project((thread.conversation.entries.filter { it.turnId != excludingTurnId } + handovers)
             .sortedBy { it.sequence })
+        return PriorContext(messages, source)
     }
 
     internal fun project(entries: List<ConversationEntryReadModel>): List<ChatMessage> {

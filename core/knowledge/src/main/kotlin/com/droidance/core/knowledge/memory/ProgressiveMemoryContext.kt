@@ -26,7 +26,8 @@ data class ProgressiveMemoryEntry(
     val updatedAt: String = "",
     val sourceThroughSequence: Long? = null,
     val revision: String = "",
-    val expiresAt: String? = null
+    val expiresAt: String? = null,
+    val completedWithSources: Boolean = false
 )
 
 object ProgressiveMemorySelector {
@@ -77,10 +78,10 @@ object ProgressiveMemorySelector {
                 compareByDescending<Triple<ProgressiveMemoryEntry, Boolean, Int>> { it.second }
                     .thenByDescending { it.first.scope in setOf(ProgressiveMemoryScope.PROFILE, ProgressiveMemoryScope.LONG_TERM) }
                     .thenByDescending { it.third }
+                    .thenByDescending { it.first.completedWithSources }
                     .thenByDescending { it.first.updatedAt }
                     .thenBy { it.first.ref }
             )
-            .take(relatedMemoryMaxItems)
             .map { (entry, _, _) ->
                 entry.toPayload(
                     scope = when (entry.scope) {
@@ -92,6 +93,13 @@ object ProgressiveMemorySelector {
                     summaryMaxChars = summaryMaxChars
                 )
             }
+            // Deduplicate the exact text the Agent will see, before allocating recall slots.
+            // Explicit references, revisions and source sequences stay attached to one original.
+            .distinctBy { item ->
+                if (item.scope == MemoryContextScope.EPISODE) item.scope to item.summary.lowercase()
+                else item.scope to item.ref
+            }
+            .take(relatedMemoryMaxItems)
             .toList()
         return (core + related).distinctBy(MemoryContextItemPayload::ref)
     }
@@ -107,7 +115,8 @@ object ProgressiveMemorySelector {
     )
 
     private fun searchable(entry: ProgressiveMemoryEntry): String =
-        "${entry.ref} ${entry.category} ${entry.content}".lowercase()
+        if (entry.scope == ProgressiveMemoryScope.EPISODE) entry.content.lowercase()
+        else "${entry.ref} ${entry.category} ${entry.content}".lowercase()
 
     private fun relevance(searchable: String, tokens: List<String>): Int {
         if (tokens.isEmpty()) return 0

@@ -148,4 +148,4 @@ Identical shared fields are documented on their first tool. Tool summaries and p
 }
 
 ## visual_tools
-["screen_act","android_read","workspace","effect_checkpoint","done","ask_human","wait"]
+["screen_act","android_read","workspace","task_memo","effect_checkpoint","done","ask_human","wait"]

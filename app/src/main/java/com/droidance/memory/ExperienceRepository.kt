@@ -80,7 +80,7 @@ class ExperienceRepository @Inject constructor(
         ExperienceReflectionSources.applied(sources, sources.associate { it.receiptKey to dao.receipt(it.receiptKey)?.outcome })
     }
 
-    data class ContextHint(val ref: String, val packageName: String, val title: String, val feedback: SkillCandidateFeedback)
+    data class ContextHint(val ref: String, val summary: String, val feedback: SkillCandidateFeedback)
 
     fun appLabel(packageName: String): String? = packageName.takeIf(String::isNotBlank)?.let { name ->
         runCatching {
@@ -102,9 +102,11 @@ class ExperienceRepository @Inject constructor(
 
     /** The foreground package and its label lead the query when the current task has observed one. */
     suspend fun contextHints(query: String, foregroundPackage: String?, limit: Int): List<ContextHint> = try {
-        search(query, limit, foregroundPackage = foregroundPackage).map { row ->
-            val ref = "experience:${row.id}:${row.revision}"
-            ContextHint(ref, row.packageName, row.title, recentFeedback(row))
+        val maxChars = rules.harnessPolicy().memoryContext.summaryMaxChars
+        search(query, limit, foregroundPackage = foregroundPackage).mapNotNull { row ->
+            val record = row.record() ?: return@mapNotNull null
+            val feedback = recentFeedback(row)
+            ContextHint(record.ref, ExperienceRecall.hint(record, feedback, maxChars), feedback)
         }
     } catch (cancel: CancellationException) { throw cancel }
     catch (_: Exception) { storageFailed.value = true; emptyList() }
@@ -121,7 +123,7 @@ class ExperienceRepository @Inject constructor(
         val ranked = ExperienceRecall.rank(hits.map { hit ->
             val feedback = recentFeedback(hit.row)
             ExperienceRecall.Candidate(hit.row.id, hit.searchTokens.split(' ').toSet(), feedback.succeeded,
-                feedback.failed, hit.row.updatedAt)
+                feedback.failed, hit.row.updatedAt, hit.row.record()?.let(ExperienceRecall::originalOutcome) ?: "unknown")
         }, tokens, ExperienceRecall.Weights(policy.experienceRankSuccessWeight, policy.experienceRankFailureWeight))
         return ranked.drop(offset).take(size).map { rows.getValue(it.id) }
     }
@@ -148,6 +150,10 @@ class ExperienceRepository @Inject constructor(
             } }))
         }.toString()
     }
+
+    private fun ExperienceEntity.record(): ExperienceRecord? =
+        runCatching { json.decodeFromString<ExperienceRecord>(document) }.getOrNull()
+            ?.takeIf { it.revision == revision && it.update.id == id }
 
     private suspend fun recentFeedback(row: ExperienceEntity): SkillCandidateFeedback {
         val ref = "experience:${row.id}:${row.revision}"

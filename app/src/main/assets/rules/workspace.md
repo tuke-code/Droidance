@@ -24,10 +24,10 @@ Before another capture group, carry newly read fields, list order and sources in
 Reuse model_authored_objects; retrieve missing records with workspace(op="objects", record_ids=[...]). Fetch specific originals with workspace(op="artifact", ref=...) for gaps or conflicts, including omitted_images. A rejected note leaves originals and effects intact. Save requested files through workspace and attach them through completion deliverables.
 
 ## context_policy
-{"maxActiveChars":16000,"deviceChangesBeforeReview":999,"browsingOperations":{"screen_act":["scroll","swipe"]}}
+{"maxActiveChars":16000,"deviceChangesBeforeReview":6,"browsingOperations":{"screen_act":["scroll","swipe"]}}
 
 ## browsing_review
-Consider a note update only when it helps retain information for remaining work. A browsing count is an advisory, not a prerequisite for another action or completion.
+Keep distinct objects and source references in screen_evidence as you leave each view. After applying a condition, move on to inspecting results. Use individual details for missing fields and mark unavailable values explicitly. A rank, badge or lower bound cannot establish an exact value or a bounded interval.
 
 ## record_recovery
 Inspect the reported record or storage issue and preserve supported findings. Repair a rejected findings write before navigating away when later work depends on those findings; a rejected write did not save them. Read the current version before a conflicting edit; expected_ref must identify the version being corrected. Retrieve journal entries or original sources only for missing history or uncertainty. A record change is working state, not proof of progress or permission to browse. Do not replay completed device actions to rebuild notes. If storage is unavailable, retain accessible sources and report the actual limitation.
@@ -48,8 +48,11 @@ On rejection, repair the reported field, step or reference. A rejected update di
 ## execution_checkpoint
 The task's device mutation budget is exhausted. Inspect retained sources with read-only tools, then deliver supported findings with explicit unresolved requirements. A record, plan or review cannot renew this budget. Do not repeat the refused mutation.
 
+## progress_parameter
+Private update for multi-step work. Send only changed fields, up to 180 characters each. stage = current objective, completed = one observed milestone, remaining = outstanding requirements, next = next check, avoid = ineffective method. Describe the state before this call. Use screen_evidence for actual results.
+
 ## execution_review_advisory
-At the next natural action boundary, compare actual progress with the original request and relevant sources. Update the working record or optional method plan only when useful. This advisory requires no memo, review or file change before another grounded action. Resource and observation-recovery limits remain independent of method state.
+Review now, in this same decision. Compare the user conditions to the last observed result. Include task_progress on the next ordinary action. Keep accomplished steps unless contradicted. If the same view recurs without new findings, stop repeating the route. Verify one missing field through another source, advance to an unseen object or return supported partial results and the exact limitation. A change of layout or visible pixels alone proves no progress. Do not spend a separate call to narrate the review.
 
 ## output_contract
 When task_memo is useful, declare the original requirements, and any output restrictions; omit empty fields. Requirements keep IDs r1, r2, etc.; output_constraints keep separate IDs c1, c2, etc. Preserve their order and conditions. Only files the user explicitly asked to receive are requested_deliverables; retain each path and requirement_id. Append a missed requirement rather than rewriting scope to fit an answer; refresh an existing declaration after a user update. Without a declaration, keep following the original request and explicit updates; do not invent requirement IDs or create a memo merely to deliver a result.

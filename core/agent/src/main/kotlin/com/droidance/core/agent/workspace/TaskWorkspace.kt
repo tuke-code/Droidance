@@ -84,7 +84,16 @@ class TaskWorkspace @Inject constructor(private val events: AgentEventStore, pri
         val latest = history.maxOfOrNull { it.sequence } ?: 0L
         val through = throughSequence ?: latest
         require(through in 0..latest) { "INVALID_JOURNAL_SNAPSHOT" }
-        return TaskObservationJournal.page(TaskObservationJournal.text(history, scope, through), through, offset, pageChars)
+        val page = TaskObservationJournal.page(TaskObservationJournal.text(history, scope, through), through, offset, pageChars)
+        if (offset != 0) return page
+        val memory = TaskRunMemory()
+        val progress = TaskExecutionProgress.project(history.filter { it.sequence <= through }, scope, memory = memory)
+        val summary = kotlinx.serialization.json.buildJsonObject {
+            val state = memory.snapshot()
+            if (state.isNotEmpty()) put("previous_task_state", state)
+            progress.plan?.let { put("model_plan_state", kotlinx.serialization.json.JsonPrimitive(it.state.take(480))) }
+        }
+        return kotlinx.serialization.json.JsonObject(page + summary)
     }
 
     suspend fun list(scope: TurnEventScope): List<WorkspaceFileVersion> =

@@ -63,6 +63,23 @@ object PreActionFreshness {
     }
 
     /**
+     * Older frames may span several layouts of the same activity. Use their motion mask only
+     * when movement observed immediately before dispatch can explain the rejected target.
+     * Count still mismatches against the original local area, before any masking or widening.
+     */
+    fun canUseMotionHistory(
+        local: ObservationPixelComparison?,
+        still: ObservationPixelReference?,
+        changeFraction: Double
+    ): Boolean {
+        if (local == null || still == null || !ObservationPixelComparator.exceedsChangeFraction(local, changeFraction))
+            return false
+        val changed = local.changedSamples.toHashSet()
+        val stillMismatches = still.samples.count { it in changed }
+        return stillMismatches.toDouble() / local.sampledPixels <= changeFraction
+    }
+
+    /**
      * The decision-frame samples that are not in recurring motion across time-ordered frames of the
      * same surface. A playing video changes a sample again and again; a control laid over it does
      * not. A page change or a dialog changes a sample once and then holds, so that sample stays in

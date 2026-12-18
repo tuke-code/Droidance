@@ -1549,13 +1549,17 @@ class AgentRuntime @Inject constructor(
     private suspend fun recentConversationContext(activeTurn: AgentTurnLedger.ActiveTurn): String {
         val prior = conversationHistoryReader.read(activeTurn.scope.threadId,
             excludingTurnId = activeTurn.scope.turnId)
-        if (prior.isEmpty()) return ""
         return buildString {
-            appendLine("Recent conversation; use it only when the current request refers to earlier context:")
-            prior.forEach { message ->
-                appendLine(if (message.role == Role.USER) "User:" else "Assistant:")
-                appendLine(message.content)
-                appendLine()
+            if (prior.messages.isNotEmpty()) {
+                appendLine("Recent conversation; use it only when the current request refers to earlier context:")
+                prior.messages.forEach { message ->
+                    appendLine(if (message.role == Role.USER) "User:" else "Assistant:")
+                    appendLine(message.content)
+                    appendLine()
+                }
+            }
+            prior.unfinishedSource?.let { source ->
+                appendLine("<unfinished_turn_source>$source</unfinished_turn_source>")
             }
         }.trim()
     }
