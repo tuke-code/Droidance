@@ -1356,6 +1356,9 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                 observationRecoveryDirective?.let(messages::remove)
                 observationRecoveryDirective = null
             }
+            if (observationRecovery.tapCycleBudgetExhausted) {
+                return ToolRoundOutcome.Terminal(groundedGuardStop("TAP_CYCLE_REPEATED"))
+            }
             val recoveryProgress = if (recovery in setOf(ToolRecovery.PROTOCOL_REPAIR, ToolRecovery.OBSERVE))
                 TaskExecutionProgress.project(eventStore.eventsForTurn(durableTurn.scope.turnId),
                     durableTurn.scope, recoveryPolicy.refreshAfterDiagnostics) else null

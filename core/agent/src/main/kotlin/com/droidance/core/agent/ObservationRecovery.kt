@@ -41,6 +41,7 @@ data class ObservationRecoveryPolicy(
     val dragHistorySize: Int = 4,
     val unchangedDragLimit: Int = 2,
     val stationaryTapLimit: Int = 3,
+    val maxTapCycleRejections: Int = 2,
     val unchangedTapTolerance: Int = 0
 ) {
     fun validate() {
@@ -49,7 +50,7 @@ data class ObservationRecoveryPolicy(
         require(maxCurrentFrameCrops > 0)
         require(maxFingerprintDistance in 0..64 && coordinateTolerance > 0 && maxOscillationCycles > 0)
         require(revisitSameFraction >= 0.0 && revisitSameFraction < effectChangeFraction && revisitMinAppearances >= 2)
-        require(stationaryTapLimit in 2..6)
+        require(stationaryTapLimit in 2..6 && maxTapCycleRejections > 0)
         require(unchangedTapTolerance in 0..coordinateTolerance)
         require(unchangedDragLimit in 2..dragHistorySize && dragHistorySize <= 16)
         require(actions.isNotEmpty() && refreshAfterDiagnostics.isNotEmpty())
@@ -106,7 +107,8 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         }
     }
 
-    private class ScopeHistory {
+    private class ScopeHistory(policy: ObservationRecoveryPolicy) {
+        val tapCycle = TapCycleGuard(policy)
         val drags = mutableListOf<Drag>()
         val stationarySteps = mutableListOf<List<String>>()
         var escalated = false
@@ -117,6 +119,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         val attempts = linkedMapOf<String, Attempt>()
         var fingerprint: Long? = null
         var frameHash: String? = null
+        var frameSize: Pair<Int, Int>? = null
         var signature: ScreenChangeSignature? = null
         var observationId: String? = null
         var pending: List<PendingAttempt> = emptyList()
@@ -176,7 +179,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
             current?.drags?.clear()
         }
         this.scope = scope
-        val history = scopes.remove(scope) ?: ScopeHistory()
+        val history = scopes.remove(scope) ?: ScopeHistory(policy)
         if (scopes.size >= policy.scopeHistoryLimit) scopes.remove(scopes.keys.first())
         scopes[scope] = history
         // Encoded bytes can change for a caret, animation or clock. They identify evidence,
@@ -186,9 +189,11 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
             history.stationarySteps.clear()
         }
         history.frameHash = frameHash
+        history.frameSize = frameSize
         history.signature = changeSignature
         history.fingerprint = fingerprint
         history.observationId = observationId
+        history.tapCycle.observe(observationId, frameHash, changeSignature)
         recordVisualState(history, observationId, changeSignature)
         // Unknown images cannot establish stagnation.
         if (fingerprint == null || frameHash == null) {
@@ -411,6 +416,10 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     /** Failed delivery does not depend on image similarity: a video must not renew retries. */
     fun settled(tool: String, arguments: String, result: com.droidance.core.agent.event.ToolExecutionResult) {
         val actions = failureActions(tool, arguments)
+        if (result.diagnosticCode == "OBSERVATION_RECOVERY_REQUIRED" &&
+            result.executionStatus == com.droidance.core.agent.event.ToolExecutionStatus.NOT_EXECUTED) {
+            current?.tapCycle?.rejected(actions)
+        }
         if (tool == DeviceToolNames.SCREEN_ACT || tool == DeviceToolNames.ANDROID_ACT) recordDrags(actions, result)
         if (result.executionStatus == com.droidance.core.agent.event.ToolExecutionStatus.SUCCEEDED &&
             (UnifiedDeviceToolProtocol.isScreenAction(tool) || tool == DeviceToolNames.ANDROID_ACT) &&
@@ -474,9 +483,27 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         return true
     }
 
-    /** Revisited views do not establish semantic stagnation or an exhausted device method. */
+    val tapCycleBudgetExhausted: Boolean
+        get() = (current?.tapCycle?.rejections ?: 0) >= policy.maxTapCycleRejections
+
+    private fun tapCycleFacts(cycle: TapCycleGuard) = buildJsonObject {
+        put("restriction_scope", "tap_area")
+        put("tap_cycle_detected", true)
+        put("observation_refs", JsonArray(cycle.observationIds.map { JsonPrimitive(it) }))
+        cycle.lastPixel(current?.frameSize)?.let { point ->
+            put("blocked_area_near", buildJsonObject {
+                put("pixel_x", point.x)
+                put("pixel_y", point.y)
+            })
+        }
+        put("rejected_repeats", cycle.rejections)
+        put("goal_progress", "UNKNOWN")
+    }
+
+    /** A return alone is advisory. Two taps in one area that reversed each other restrict that area. */
     fun navigationFacts(): JsonObject {
         val history = current ?: return JsonObject(emptyMap())
+        if (history.tapCycle.active) return tapCycleFacts(history.tapCycle)
         val oscillating = history.oscillationCycles >= policy.maxOscillationCycles
         val revisited = history.revisited
         val stationaryPeriod = history.stationaryPeriod()
@@ -516,6 +543,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     fun blocked(tool: String, arguments: String): Boolean {
         if (blockedFailure(tool, arguments) != null || stalledDrag(tool, arguments) != null) return true
         val history = current ?: return false
+        if (history.tapCycle.active && history.tapCycle.blocks(failureActions(tool, arguments))) return true
         if (history.fingerprint == null || history.frameHash == null) return false
         val actionKeys = keys(history, tool, arguments)
         if (actionKeys.isEmpty()) return false
@@ -542,6 +570,9 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     }
 
     fun recoveryFacts(tool: String, arguments: String): JsonObject {
+        current?.tapCycle?.takeIf { it.active && it.blocks(failureActions(tool, arguments)) }?.let {
+            return tapCycleFacts(it)
+        }
         stalledDrag(tool, arguments)?.let {
             return buildJsonObject {
                 put("restriction_scope", "method")
@@ -596,6 +627,17 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     fun executed(tool: String, arguments: String, result: com.droidance.core.agent.event.ToolExecutionResult) {
         if (UnifiedDeviceToolProtocol.isObservationOnlyAction(tool, arguments)) return
         val history = current ?: return
+        if (tool == DeviceToolNames.SCREEN_ACT || tool == DeviceToolNames.ANDROID_ACT) {
+            val delivered = result.actionEvidence?.delivery == com.droidance.core.agent.event.ActionDeliveryEvidence.ACTION_DELIVERED
+            if (delivered || result.tapCoordinates.isNotEmpty()) {
+                val actions = failureActions(tool, arguments)
+                val count = result.metrics["batch_attempted_actions"]?.toInt() ?: actions.size
+                val inputs = actions.filterNot {
+                    (it["op"] as? JsonPrimitive)?.content in setOf("wait", "screenshot")
+                }
+                history.tapCycle.delivered(if (count == actions.size) inputs else emptyList())
+            }
+        }
         val image = history.fingerprint ?: return
         val observationId = history.observationId ?: return
         val root = runCatching { Json.parseToJsonElement(arguments).jsonObject }.getOrNull() ?: return

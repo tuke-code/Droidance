@@ -47,6 +47,7 @@ internal fun TurnResult.withRuntimeFailureNotice(text: (String) -> String): Turn
 
 /** Only execution diagnostics select these localized runtime notices; no task semantics. */
 internal fun guardStopNoticeKey(diagnostic: String?): String = when (diagnostic) {
+    "TAP_CYCLE_REPEATED" -> "termination_tap_cycle"
     "INPUT_PERMISSION_DENIED" -> "termination_input_permission_denied"
     "INPUT_DELIVERY_FAILED" -> "termination_input_delivery_failed"
     "FOREGROUND_IS_DROIDANCE", "CURRENT_SCREEN_REQUIRED" -> "termination_app_screen_required"

@@ -30,7 +30,7 @@ This message carries the latest Android UI ScreenState.
 Current image: {width} columns by {height} rows.
 
 ## action_coordinates
-For click, visit and targeted type_text use image pixels directly. pixel_x is the column from the left (0..{lastX}), pixel_y the row from the top (0..{lastY}). Aim halfway between the visible edges of the intended control. Include all margins. Do not rescale tap positions. For a small or ambiguous target inspect a tight android_read(op="crop") first, then use its coordinate_ref and local pixel dimensions. Gesture and crop bounds remain normalized.
+For click, visit and targeted type_text use image pixels directly. pixel_x is the column from the left (0..{lastX}), pixel_y the row from the top (0..{lastY}). Match the icon to the intended function and row before choosing its center. Check the controls directly above and below. Include all margins. Do not rescale tap positions. For a small or ambiguous target inspect a tight android_read(op="crop") first, then use its coordinate_ref and local pixel dimensions. Gesture and crop bounds remain normalized.
 
 ## cropped_frame
 Use this image's own origin and dimensions. The device offset is applied automatically.
