@@ -531,10 +531,6 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val progressReview = memory.reviewDue(taskExecutionPolicy) || sameViewVisits >= recoveryPolicy.revisitMinAppearances
     val settledHistoryRetainedEarly = !focusedReview && !focusedRecovery && !finalizationRepair &&
         turnEventsForContext.none { it.eventKind == AgentEventKind.CONTEXT_CHECKPOINT }
-    val workingState = memory.snapshot(imageHash).takeIf {
-        it.isNotEmpty() && !focusedReview &&
-            (progressReview || !settledHistoryRetainedEarly || memory.hasActionableState(imageHash))
-    }?.toString()
     // Only an exhausted turn resource budget restricts mutations here. Model-authored
     // plans, reviews and working-record checkpoints never grant execution authority.
     val executionMutationBlock = executionProgressForRound.mutationBlockCode(taskExecutionPolicy)
@@ -550,77 +546,6 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                     (Json.parseToJsonElement(call.argumentsJson).jsonObject["text"] as? JsonPrimitive)?.contentOrNull
                 }.getOrNull()?.lineSequence()?.map { it.trim().trimStart('#', ' ') }?.firstOrNull(String::isNotBlank)?.take(120) }
         }
-    // Reasoning facts accompany the effort hint only when this Turn's frozen tools offer it.
-    val reasoningHintsOffered = tools.any { ReasoningEffortProtocol.ARGUMENT in it.parameters }
-    val taskWorkspaceContext = listOfNotNull(
-        reasoningControl.context().takeIf { reasoningHintsOffered },
-        previousReasoningMetadata.filterKeys { it in setOf("sent_reasoning_effort", "reasoning_fallback_reason", "supported_reasoning_efforts") }
-            .takeIf { it.isNotEmpty() && reasoningHintsOffered }?.let { "<previous_reasoning_transport>${Json.encodeToString(it)}</previous_reasoning_transport>" },
-        captureBudgetContext,
-        deliveredResultHeadings.takeIf { it.isNotEmpty() }?.let { headings ->
-            "<delivered_results>" + Json.encodeToString(headings) + "\n" +
-                ruleConfigManager.readMarkdownSection("agent_core.md", "delivered_results_context") + "</delivered_results>"
-        },
-        if (modelRecordRepairs.pending.isNotEmpty()) ruleConfigManager.readMarkdownSection(
-            "workspace.md", "record_repair") + "\n" + buildJsonObject {
-                put("repair_suggested", JsonPrimitive(modelRecordRepairs.active(modelRecordRepairPolicy.maxRepairRounds)))
-                put("rounds_used", JsonPrimitive(modelRecordRepairs.roundsSinceRejection))
-                put("max_rounds", JsonPrimitive(modelRecordRepairPolicy.maxRepairRounds))
-            }.toString() else null,
-        workingRecordInitializationFailure?.takeIf { activeWorkspaceContext == null }?.let {
-            "<working_record_initialization>\n$it\n" +
-                ruleConfigManager.readMarkdownSection("workspace.md", "initialization_unavailable") +
-                "\n</working_record_initialization>"
-        },
-        pendingCompletionFacts?.let { "<pending_completion_candidate>\n$it\n</pending_completion_candidate>" },
-        capabilityContext.takeIf(String::isNotBlank)?.let {
-            ruleConfigManager.readMarkdownSection("device_tools.md", "capability_context") +
-                "\n<available_capability_index>\n$it\n</available_capability_index>"
-        },
-        executionProgressForRound.render(),
-        observationRecovery.failedMethodHistory().takeIf { it.isNotEmpty() }?.let {
-            "<failed_delivery_methods>\n$it\n</failed_delivery_methods>"
-        },
-        observationRecovery.navigationFacts().takeIf { it.isNotEmpty() }?.let {
-            "<navigation_repetition>\n$it\n" +
-                ruleConfigManager.readMarkdownSection("observation_recovery.md", "navigation_facts") +
-                "\n</navigation_repetition>"
-        },
-        if (progressReview || executionProgressForRound.reviewDue(taskExecutionPolicy))
-            ruleConfigManager.readMarkdownSection("workspace.md", "execution_review_advisory") else null,
-        if (workspaceBrowsingFacts.reviewDue(workspaceContextPolicy) && progressReview)
-            ruleConfigManager.readMarkdownSection("workspace.md", "browsing_review") else null,
-        executionMutationBlock?.takeIf { restrictMutations }?.let { code ->
-            "<execution_checkpoint>" + buildJsonObject {
-                put("code", JsonPrimitive(code))
-                put("instruction", JsonPrimitive(ruleConfigManager.readMarkdownSection("workspace.md", "execution_checkpoint")))
-            } + "</execution_checkpoint>"
-        },
-        workspaceBrowsingFacts.takeIf { it.browseCallsSinceRecordChange > 0 || it.deviceCallsSinceRecordChange > 0 }?.let {
-            "<workspace_browsing_facts>\n${it.facts()}\n</workspace_browsing_facts>"
-        }).joinToString("\n")
-    // Without a checkpoint or a focused projection, every settled call and receipt is already
-    // in the request history; the tail then carries only state that history does not hold.
-    val settledHistoryRetained = !focusedReview && !focusedRecovery && !finalizationRepair &&
-        turnEventsForContext.none { it.eventKind == AgentEventKind.CONTEXT_CHECKPOINT }
-    val taskExecutionFacts = listOf(com.droidance.core.agent.event.TaskExecutionFacts.render(
-        turnEventsForContext,
-        durableTurn.scope.threadId,
-        durableTurn.scope.turnId,
-        recentLimit = ruleConfigManager.readMarkdownSection("model_context.md", "recent_tool_feedback_limit")
-            .trim().toInt().also { require(it > 0) },
-        historyRetained = settledHistoryRetained
-    ), com.droidance.core.agent.event.TaskContinuationContext.render(
-        turnEventsForContext, durableTurn.scope.threadId, durableTurn.scope.turnId,
-        includeModelAuthoredMemo = !observationReplanContext.active || observationReplanContext.protocolRepair,
-        historyRetained = settledHistoryRetained
-    ), com.droidance.core.agent.workspace.TaskWorkspace.overview(
-        turnEventsForContext, durableTurn.scope, MAX_TASK_NOTE_CHARS
-    )).filter(String::isNotBlank).joinToString("\n")
-    val workspaceContent = activeWorkspaceContext?.takeIf { it.totalChars > 0 }?.render().orEmpty()
-    val modelRoundWorkingMemory = listOfNotNull(taskExecutionFacts, workingState, taskWorkspaceContext, workspaceContent)
-        .filter(String::isNotBlank)
-        .joinToString("\n")
     // Stay on the compact visual tool set once visual interaction is underway and the model has not
     // asked for deferred tool help or hit an unknown-tool/replan boundary, keeping the tool prefix
     // stable across visual rounds so provider prompt caching stays hot.
@@ -651,6 +576,95 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         } else tools
     } else tools
     val presentedToolNames = toolsForRound.mapTo(linkedSetOf(), ToolDefinition::name)
+    val titleToolsPresented = toolsForRound.any { "task_title" in it.parameters || "conversation_title" in it.parameters }
+    val effectiveTitleContext = titleContext.takeIf { titleToolsPresented }.orEmpty()
+    val slimVisualTail = visualWindow && !restrictMutations && !finalizationRepair
+    val workingState = if (slimVisualTail) {
+        memory.renderLedger(imageHash, progressReview).takeIf(String::isNotBlank)
+    } else {
+        memory.snapshot(imageHash).takeIf {
+            it.isNotEmpty() && !focusedReview &&
+                (progressReview || !settledHistoryRetainedEarly || memory.hasActionableState(imageHash))
+        }?.toString()
+    }
+    // Reasoning facts accompany the effort hint only when this Turn's frozen tools offer it.
+    val reasoningHintsOffered = !slimVisualTail && toolsForRound.any { ReasoningEffortProtocol.ARGUMENT in it.parameters }
+    val hasActiveCaptureBudget = currentCaptures.isNotEmpty() || captureHistory.images.isNotEmpty()
+    val taskWorkspaceContext = listOfNotNull(
+        reasoningControl.context().takeIf { reasoningHintsOffered },
+        previousReasoningMetadata.filterKeys { it in setOf("sent_reasoning_effort", "reasoning_fallback_reason", "supported_reasoning_efforts") }
+            .takeIf { it.isNotEmpty() && reasoningHintsOffered }?.let { "<previous_reasoning_transport>${Json.encodeToString(it)}</previous_reasoning_transport>" },
+        captureBudgetContext.takeIf { !slimVisualTail || hasActiveCaptureBudget },
+        deliveredResultHeadings.takeIf { it.isNotEmpty() }?.let { headings ->
+            "<delivered_results>" + Json.encodeToString(headings) + "\n" +
+                ruleConfigManager.readMarkdownSection("agent_core.md", "delivered_results_context") + "</delivered_results>"
+        },
+        if (modelRecordRepairs.pending.isNotEmpty()) ruleConfigManager.readMarkdownSection(
+            "workspace.md", "record_repair") + "\n" + buildJsonObject {
+                put("repair_suggested", JsonPrimitive(modelRecordRepairs.active(modelRecordRepairPolicy.maxRepairRounds)))
+                put("rounds_used", JsonPrimitive(modelRecordRepairs.roundsSinceRejection))
+                put("max_rounds", JsonPrimitive(modelRecordRepairPolicy.maxRepairRounds))
+            }.toString() else null,
+        workingRecordInitializationFailure?.takeIf { activeWorkspaceContext == null }?.let {
+            "<working_record_initialization>\n$it\n" +
+                ruleConfigManager.readMarkdownSection("workspace.md", "initialization_unavailable") +
+                "\n</working_record_initialization>"
+        },
+        pendingCompletionFacts?.let { "<pending_completion_candidate>\n$it\n</pending_completion_candidate>" },
+        capabilityContext.takeIf(String::isNotBlank)?.let {
+            ruleConfigManager.readMarkdownSection("device_tools.md", "capability_context") +
+                "\n<available_capability_index>\n$it\n</available_capability_index>"
+        },
+        executionProgressForRound.render().takeIf {
+            !slimVisualTail || executionProgressForRound.plan != null || executionProgressForRound.failedMethods.isNotEmpty()
+        },
+        observationRecovery.failedMethodHistory().takeIf { it.isNotEmpty() }?.let {
+            "<failed_delivery_methods>\n$it\n</failed_delivery_methods>"
+        },
+        observationRecovery.navigationFacts().takeIf { it.isNotEmpty() }?.let {
+            "<navigation_repetition>\n$it\n" +
+                ruleConfigManager.readMarkdownSection("observation_recovery.md", "navigation_facts") +
+                "\n</navigation_repetition>"
+        },
+        if (!slimVisualTail && (progressReview || executionProgressForRound.reviewDue(taskExecutionPolicy)))
+            ruleConfigManager.readMarkdownSection("workspace.md", "execution_review_advisory") else null,
+        if (!slimVisualTail && workspaceBrowsingFacts.reviewDue(workspaceContextPolicy) && progressReview)
+            ruleConfigManager.readMarkdownSection("workspace.md", "browsing_review") else null,
+        executionMutationBlock?.takeIf { restrictMutations }?.let { code ->
+            "<execution_checkpoint>" + buildJsonObject {
+                put("code", JsonPrimitive(code))
+                put("instruction", JsonPrimitive(ruleConfigManager.readMarkdownSection("workspace.md", "execution_checkpoint")))
+            } + "</execution_checkpoint>"
+        },
+        workspaceBrowsingFacts.takeIf { !slimVisualTail && (it.browseCallsSinceRecordChange > 0 || it.deviceCallsSinceRecordChange > 0) }?.let {
+            "<workspace_browsing_facts>\n${it.facts()}\n</workspace_browsing_facts>"
+        }).joinToString("\n")
+    // Without a checkpoint or a focused projection, every settled call and receipt is already
+    // in the request history; the tail then carries only state that history does not hold.
+    val settledHistoryRetained = !focusedReview && !focusedRecovery && !finalizationRepair &&
+        turnEventsForContext.none { it.eventKind == AgentEventKind.CONTEXT_CHECKPOINT }
+    val taskExecutionFacts = if (slimVisualTail && settledHistoryRetained) {
+        com.droidance.core.agent.workspace.TaskWorkspace.overview(
+            turnEventsForContext, durableTurn.scope, MAX_TASK_NOTE_CHARS
+        )
+    } else listOf(com.droidance.core.agent.event.TaskExecutionFacts.render(
+        turnEventsForContext,
+        durableTurn.scope.threadId,
+        durableTurn.scope.turnId,
+        recentLimit = ruleConfigManager.readMarkdownSection("model_context.md", "recent_tool_feedback_limit")
+            .trim().toInt().also { require(it > 0) },
+        historyRetained = settledHistoryRetained
+    ), com.droidance.core.agent.event.TaskContinuationContext.render(
+        turnEventsForContext, durableTurn.scope.threadId, durableTurn.scope.turnId,
+        includeModelAuthoredMemo = !observationReplanContext.active || observationReplanContext.protocolRepair,
+        historyRetained = settledHistoryRetained
+    ), com.droidance.core.agent.workspace.TaskWorkspace.overview(
+        turnEventsForContext, durableTurn.scope, MAX_TASK_NOTE_CHARS
+    )).filter(String::isNotBlank).joinToString("\n")
+    val workspaceContent = activeWorkspaceContext?.takeIf { it.totalChars > 0 }?.render().orEmpty()
+    val modelRoundWorkingMemory = listOfNotNull(taskExecutionFacts, workingState, taskWorkspaceContext, workspaceContent)
+        .filter(String::isNotBlank)
+        .joinToString("\n")
     if (pendingScreenshot != null && !canAttachScreenshot && !visionUnavailableNotified) {
         visionUnavailableNotified = true
         debugLogManager.appendEvent("vision_off_screenshots_not_sent")
@@ -660,7 +674,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val requestImageMode = if (canAttachScreenshot) pendingScreenshotMode
         else com.droidance.core.agent.tools.ObservationModes.NONE
     val deferredToolFacts = buildString {
-        if (toolsForRound.size < tools.size) {
+        if (toolsForRound.size < tools.size && (!slimVisualTail || sameViewVisits >= 2 || memory.lastDeviceActionStalled)) {
             append("[workspace_help_tools=")
             append(tools.filterNot { it.name in presentedToolNames }.joinToString(",") { it.name })
             append("]\n")
@@ -687,7 +701,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             hasAttachedImage = canAttachScreenshot,
             requiredImageCount = requestedHistoricalRefs.distinct().size,
             additionalContext = liveRoundContext + messages.filter { it.role == Role.SYSTEM }.joinToString("\n") { it.content } +
-                requestMemoryText + reviewSourceIndex + taskRequirements + titleContext,
+                requestMemoryText + reviewSourceIndex + taskRequirements + effectiveTitleContext,
             systemPrompt = systemPrompt,
             tools = toolsForRound
         ), onHistory = { events, history ->
@@ -944,7 +958,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             .filter(String::isNotBlank).joinToString("\n"),
         taskWorkspaceContext = listOf(taskWorkspaceContext, workspaceContent).filter(String::isNotBlank).joinToString("\n"),
         screenUnchanged = false
-    ) + ChatMessage(Role.SYSTEM, titleContext)
+    ) + listOfNotNull(effectiveTitleContext.takeIf(String::isNotBlank)?.let { ChatMessage(Role.SYSTEM, it) })
     val schemaParameters = run {
         val budget = durableContextCheckpointCoordinator.requestCapacity(
             activeTurn = durableTurn, systemPrompt = systemPrompt, tools = toolsForRound,
@@ -1129,7 +1143,10 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         val elevateReasoning = when {
             focusedReview -> completionReviewContext.deliveredRounds == 0
             focusedRecovery || finalizationRepair -> observationReplanContext.deliveredRounds == 0
-            else -> observationRecovery.takeReplanRequest()
+            else -> observationRecovery.takeReplanRequest() ||
+                progressReview ||
+                sameViewVisits >= 2 ||
+                memory.lastDeviceActionStalled
         }
         suspend fun collectResponse() =
             operatorStreamCollector.collect(

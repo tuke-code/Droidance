@@ -392,6 +392,7 @@ internal class ToolObservationSession(
                         put("changed_fraction_ppm", JsonPrimitive(metrics.getValue("pre_action_observation_changed_fraction_ppm")))
                         put("target_check", JsonPrimitive(if (localComparison == null) "unavailable" else "changed"))
                         target?.let {
+                            put("coordinate_space", JsonPrimitive("0..1000"))
                             put("target_x", JsonPrimitive(it.first))
                             put("target_y", JsonPrimitive(it.second))
                         }
@@ -752,6 +753,7 @@ internal class ToolObservationSession(
      */
     suspend fun awaitRenderingSettled(section: String): VisualFrameSampler.Result {
         val policy = capturePolicy(section)
+        if (policy.initialWaitMs > 0) kotlinx.coroutines.delay(policy.initialWaitMs)
         return com.droidance.core.device.tools.VisualFrameSampler(
             capture = { deviceBackend.sampleScreen() }, elapsedMillis = { SystemClock.elapsedRealtime() })
             .sample(policy.timeoutMs, policy.intervalMs, policy.stableSamples, policy.pixelDelta,
@@ -807,8 +809,7 @@ internal class ToolObservationSession(
                 val newView = if (old != null && grid != null && old.samples == grid.samples && size != null &&
                     current.displayId == priorFrame.displayId && current.physicalSize == size) {
                     ObservationPixelComparator.compareOrdered(old, size.first, size.second, grid.colors,
-                        policy.pixelDelta).takeIf { it.available && it.changedFraction >= policy.newViewChangedFraction }
-                        ?.changedFraction
+                        policy.pixelDelta).takeIf { it.available }?.changedFraction
                 } else null
                 newView ?: executionContextStore.current()?.let { execution ->
                     changedFractionPpm(execution)?.let { it / 1_000_000.0 }

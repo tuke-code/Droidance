@@ -28,10 +28,7 @@ internal class TapCycleGuard(private val policy: ObservationRecoveryPolicy) {
         listOf(it.first.before.id, it.second.before.id, it.after.id)
     }.orEmpty()
 
-    fun lastPixel(size: Pair<Int, Int>?): Point? {
-        val point = returned?.second?.point ?: return null
-        return size?.let { ModelCoordinateMapper.normalizedToFrame(point.x, point.y, it) }
-    }
+    fun lastPoint(): Point? = returned?.second?.point
 
     private fun Point.near(other: Point) = abs(x - other.x) <= policy.coordinateTolerance &&
         abs(y - other.y) <= policy.coordinateTolerance

@@ -1504,6 +1504,11 @@ class ToolExecutor @Inject constructor(
                                 val settled = observationSession.awaitRenderingSettled("action_capture_policy")
                                 batchMetrics["batch_pre_click_settle_ms"] = (batchMetrics["batch_pre_click_settle_ms"] ?: 0L) + settled.elapsedMs
                             }
+                        } else if (operation == ScreenBatchOperation.CLICK &&
+                            previousOperation in setOf(ScreenBatchOperation.CLICK, ScreenBatchOperation.TYPE_TEXT)) {
+                            // Give the target app's UI thread a brief handoff gap so consecutive clicks
+                            // or click-after-type on one page do not coalesce or race focus/layout updates.
+                            kotlinx.coroutines.delay(80L)
                         }
                         val click = if (operation == ScreenBatchOperation.CLICK) groundClick(payload, mappedAction.targetPixels) else null
                         val coordinateFailure = if (operation == ScreenBatchOperation.CLICK && click == null)
@@ -1517,10 +1522,12 @@ class ToolExecutor @Inject constructor(
                             targetRegion = mappedAction.gestureRegion
                         )
                         var observationCheck = checkTarget()
-                        // A click delivered just before in this batch can leave its press feedback on or
-                        // beside this target, such as neighbouring keypad keys. Let rendering settle and
-                        // check once more; a page that really changed still rejects the click.
-                        if (observationCheck?.rejection != null && mappedAction.followsClick(previousAction)) {
+                        // A click or text input delivered just before in this batch can leave press feedback
+                        // or IME/editor redraws on or beside this target. Let rendering settle and check once
+                        // more; a page that really changed still rejects the click.
+                        if (observationCheck?.rejection != null &&
+                            (mappedAction.followsClick(previousAction) ||
+                                (operation == ScreenBatchOperation.CLICK && previousOperation == ScreenBatchOperation.TYPE_TEXT))) {
                             val settled = observationSession.awaitRenderingSettled("action_capture_policy")
                             batchMetrics["batch_pre_click_recheck_settle_ms"] =
                                 (batchMetrics["batch_pre_click_recheck_settle_ms"] ?: 0L) + settled.elapsedMs

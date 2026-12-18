@@ -68,9 +68,9 @@ runtime_thresholds:
   post_action_reusable_frame_ttl_ms: 8000
   # Token watermark for the active input budget. Reserve output and estimation margins before automatic model compaction.
   context_budget_percent: 90
-  # Retain the 1 most recent prior frame alongside the current screen (2-frame visual window)
-  # outside the cached prefix so the model can verify before->after transitions without breaking cache.
-  context_recent_image_limit: 1
+  # Keep only the current screenshot in routine visual requests so fast VLMs never confuse
+  # prior overlays or loading frames with the active screen; rely on the compact execution ledger.
+  context_recent_image_limit: 0
   context_receipt_block_size: 4
   # Deliver each new collection in full once. Older pages remain explicitly readable.
   context_capture_history_max_images: 0

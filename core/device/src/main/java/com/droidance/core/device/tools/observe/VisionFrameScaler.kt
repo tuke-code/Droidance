@@ -5,6 +5,11 @@ package com.droidance.core.device.tools.observe
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
@@ -15,7 +20,8 @@ object VisionFrameScaler {
     data class Config(
         val maxLongEdge: Int,
         val maxPixels: Int,
-        val jpegQuality: Int
+        val jpegQuality: Int,
+        val drawCoordinateRuler: Boolean = true
     )
 
     data class ScaledFrame(
@@ -75,18 +81,21 @@ object VisionFrameScaler {
                     decoded.recycle()
                 }
             }
+            val rendered = if (config.drawCoordinateRuler) {
+                drawCoordinateRuler(scaled).also { if (it !== scaled) scaled.recycle() }
+            } else scaled
             val output = ByteArrayOutputStream(65536)
             // Limit unusually dense frames without changing the coordinate transform.
             // Leave sparse text at its original quality and retain the native source for crops.
             try {
                 val quality = config.jpegQuality.coerceIn(1, 100)
-                check(scaled.compress(Bitmap.CompressFormat.JPEG, quality, output))
+                check(rendered.compress(Bitmap.CompressFormat.JPEG, quality, output))
                 if (output.size() > 225_000 && quality > 54) {
                     val reduced = (quality * 225_000L / output.size()).toInt().coerceIn(54, quality - 1)
                     output.reset()
-                    check(scaled.compress(Bitmap.CompressFormat.JPEG, reduced, output))
+                    check(rendered.compress(Bitmap.CompressFormat.JPEG, reduced, output))
                 }
-            } finally { scaled.recycle() }
+            } finally { rendered.recycle() }
             val jpeg = output.toByteArray()
             ScaledFrame(
                 base64Jpeg = Base64.encodeToString(jpeg, Base64.NO_WRAP),
@@ -130,4 +139,128 @@ object VisionFrameScaler {
             max(1, (height * effectiveScale).roundToInt())
     }
 
+    /**
+     * Wraps a scaled UI screenshot or crop in an external 0..1000 coordinate ruler border so pure-VLM
+     * models can read x,y directly off all four edges without occluding any UI pixels.
+     */
+    fun drawCoordinateRuler(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w < 32 || h < 32) return source
+        val marginX = 36
+        val marginY = 26
+        val out = Bitmap.createBitmap(w + marginX * 2, h + marginY * 2, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawColor(Color.rgb(22, 26, 34))
+        canvas.drawBitmap(source, marginX.toFloat(), marginY.toFloat(), null)
+
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.rgb(123, 140, 168)
+            strokeWidth = 1f
+        }
+        canvas.drawRect(
+            marginX - 0.5f, marginY - 0.5f,
+            marginX + w + 0.5f, marginY + h + 0.5f,
+            borderPaint
+        )
+
+        // Subtle dashed 100-unit alignment hairlines inside the screenshot so mid-screen controls trace cleanly to edge labels.
+        val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.argb(46, 235, 70, 40)
+            strokeWidth = 1f
+            pathEffect = DashPathEffect(floatArrayOf(4f, 10f), 0f)
+        }
+        val inwardTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            color = Color.argb(120, 60, 150, 255)
+            strokeWidth = 1.2f
+        }
+        val majorTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 224, 122)
+            strokeWidth = 2f
+        }
+        val midTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(140, 200, 255)
+            strokeWidth = 1.5f
+        }
+        val minorTickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(100, 116, 139)
+            strokeWidth = 1f
+        }
+        val majorTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(255, 243, 184)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+        val midTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(168, 216, 255)
+            textSize = 11f
+            typeface = Typeface.DEFAULT
+            textAlign = Paint.Align.CENTER
+        }
+        val cornerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(148, 163, 184)
+            textSize = 10f
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+
+        val xLabelStep = if (w >= 360) 100 else 200
+        val labelY50 = h >= 500
+        val yMinorTicks = h >= 600
+        val majorBaselineOffset = -(majorTextPaint.descent() + majorTextPaint.ascent()) / 2f
+        val midBaselineOffset = -(midTextPaint.descent() + midTextPaint.ascent()) / 2f
+
+        for (v in 100..900 step 100) {
+            val px = marginX + v * (w - 1) / 1000f
+            val py = marginY + v * (h - 1) / 1000f
+            canvas.drawLine(px, marginY.toFloat(), px, (marginY + h - 1).toFloat(), gridPaint)
+            canvas.drawLine(marginX.toFloat(), py, (marginX + w - 1).toFloat(), py, gridPaint)
+        }
+
+        for (v in 0..1000 step 25) {
+            val px = marginX + v * (w - 1) / 1000f
+            val py = marginY + v * (h - 1) / 1000f
+            when {
+                v % 100 == 0 -> {
+                    canvas.drawLine(px, (marginY - 7).toFloat(), px, marginY.toFloat(), majorTickPaint)
+                    canvas.drawLine(px, (marginY + h).toFloat(), px, (marginY + h + 7).toFloat(), majorTickPaint)
+                    canvas.drawLine((marginX - 7).toFloat(), py, marginX.toFloat(), py, majorTickPaint)
+                    canvas.drawLine((marginX + w).toFloat(), py, (marginX + w + 7).toFloat(), py, majorTickPaint)
+                    if (v in 100..900) {
+                        val label = v.toString()
+                        if (v % xLabelStep == 0) {
+                            canvas.drawText(label, px, (marginY - 9).toFloat(), majorTextPaint)
+                            canvas.drawText(label, px, (marginY + h + 20).toFloat(), majorTextPaint)
+                        }
+                        canvas.drawText(label, (marginX - 21).toFloat(), py + majorBaselineOffset, majorTextPaint)
+                        canvas.drawText(label, (marginX + w + 21).toFloat(), py + majorBaselineOffset, majorTextPaint)
+                    }
+                }
+                v % 50 == 0 -> {
+                    canvas.drawLine(px, (marginY - 4).toFloat(), px, marginY.toFloat(), midTickPaint)
+                    canvas.drawLine(px, (marginY + h).toFloat(), px, (marginY + h + 4).toFloat(), midTickPaint)
+                    canvas.drawLine((marginX - 5).toFloat(), py, marginX.toFloat(), py, midTickPaint)
+                    canvas.drawLine((marginX + w).toFloat(), py, (marginX + w + 5).toFloat(), py, midTickPaint)
+                    canvas.drawLine(marginX.toFloat(), py, (marginX + 8).toFloat(), py, inwardTickPaint)
+                    canvas.drawLine((marginX + w - 8).toFloat(), py, (marginX + w).toFloat(), py, inwardTickPaint)
+                    if (labelY50) {
+                        val label = v.toString()
+                        canvas.drawText(label, (marginX - 20).toFloat(), py + midBaselineOffset, midTextPaint)
+                        canvas.drawText(label, (marginX + w + 20).toFloat(), py + midBaselineOffset, midTextPaint)
+                    }
+                }
+                yMinorTicks -> {
+                    canvas.drawLine((marginX - 3).toFloat(), py, marginX.toFloat(), py, minorTickPaint)
+                    canvas.drawLine((marginX + w).toFloat(), py, (marginX + w + 3).toFloat(), py, minorTickPaint)
+                }
+            }
+        }
+        canvas.drawText("0", (marginX / 2).toFloat(), (marginY / 2 + 4).toFloat(), cornerTextPaint)
+        canvas.drawText("1000", (marginX + w + marginX / 2).toFloat(), (marginY + h + marginY / 2 + 4).toFloat(), cornerTextPaint)
+        return out
+    }
 }

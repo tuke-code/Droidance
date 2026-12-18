@@ -10,12 +10,15 @@ import kotlinx.serialization.json.*
 /** Zero-schema execution state folded from committed events, including before checkpoints. */
 class TaskRunMemory {
     private val outcomes = ArrayDeque<JsonObject>()
+    private val ledger = ArrayDeque<String>()
     private var callsSinceUpdate = 0
     private var lastRecordSequence = 0L
     private var frame = ""
     private var lastActionFrame = ""
     private val departures = mutableMapOf<String, Int>()
     private var unresolved = false
+    var lastDeviceActionStalled: Boolean = false
+        private set
 
     internal fun round(event: AgentEventEnvelope) {
         val meta = Json.decodeFromString<ModelRoundCompletedEventPayload>(event.payloadJson).finishMetadata
@@ -28,7 +31,9 @@ class TaskRunMemory {
     internal fun steer() {
         lastRecordSequence = 0L
         unresolved = false
+        lastDeviceActionStalled = false
         outcomes.clear()
+        ledger.clear()
         callsSinceUpdate = 0
         departures.clear()
         frame = ""
@@ -61,6 +66,9 @@ class TaskRunMemory {
         val delivery = result.actionEvidence?.delivery
         unresolved = delivery == ActionDeliveryEvidence.UNKNOWN || result.evidenceStatus == ToolEvidenceStatus.UNKNOWN &&
             result.executionStatus != ToolExecutionStatus.SUCCEEDED && result.executionStatus != ToolExecutionStatus.NOT_EXECUTED
+        val progressState = result.validation?.progressState
+        lastDeviceActionStalled = progressState == "UNCHANGED" ||
+            result.executionStatus in setOf(ToolExecutionStatus.NOT_EXECUTED, ToolExecutionStatus.FAILED, ToolExecutionStatus.INTERRUPTED)
         outcomes.addLast(buildJsonObject {
             put("seq", event.sequence)
             put("op", operation)
@@ -72,6 +80,8 @@ class TaskRunMemory {
             }
         })
         if (outcomes.size > 3) outcomes.removeFirst()
+        ledger.addLast(formatLedgerEntry(call, result))
+        if (ledger.size > 6) ledger.removeFirst()
     }
 
     internal fun record(sequence: Long) {
@@ -99,5 +109,66 @@ class TaskRunMemory {
         if (lastRecordSequence > 0) put("last_record_seq", lastRecordSequence)
         if (unresolved) put("last_effect_unknown", true)
         if (visits(hash) > 1) put("same_frame_visits_since_record", visits(hash))
+    }
+
+    /** Compact, human-readable execution ledger so fast VLMs keep track of completed stages without parsing JSON. */
+    fun renderLedger(hash: String = "", reviewDue: Boolean = false): String {
+        if (ledger.isEmpty() && !unresolved && !reviewDue) return ""
+        val lines = mutableListOf<String>()
+        if (ledger.isNotEmpty()) {
+            lines += "Recent device actions (oldest -> newest):"
+            ledger.forEachIndexed { idx, entry -> lines += "${idx + 1}. $entry" }
+        }
+        val visitCount = visits(hash)
+        if (visitCount >= 2) {
+            lines += "WARNING: Returned to a previously seen screen (visit #$visitCount). Do NOT repeat steps already listed above; inspect what changed or try a different control."
+        }
+        if (lastDeviceActionStalled) {
+            lines += "WARNING: Last action did not advance the screen (UNCHANGED or not executed). Re-read exact 0..1000 ruler coordinates or switch method."
+        }
+        if (unresolved) {
+            lines += "WARNING: Previous action effect is unknown; verify the current screenshot before retrying."
+        }
+        if (reviewDue) {
+            lines += "CHECKPOINT: $callsSinceUpdate device steps since last notes update — save completed stages, collected items, or blockers with notes(...) now."
+        }
+        return lines.joinToString("\n")
+    }
+
+    private fun formatLedgerEntry(call: ToolCallEventPayload, result: ToolExecutionResult): String {
+        val args = runCatching { Json.parseToJsonElement(call.argumentsJson).jsonObject }.getOrNull()
+        val actionSummary = when (call.name) {
+            DeviceToolNames.SCREEN_ACT -> {
+                val actions = (args?.get("actions") as? JsonArray).orEmpty()
+                actions.take(5).mapNotNull { it as? JsonObject }.joinToString(" -> ") { a ->
+                    when (val op = (a["op"] as? JsonPrimitive)?.contentOrNull.orEmpty()) {
+                        "click", "visit" -> "$op(${a["x"]},${a["y"]})"
+                        "type_text" -> {
+                            val txt = (a["text"] as? JsonPrimitive)?.contentOrNull.orEmpty().take(24)
+                            "type(\"$txt\")"
+                        }
+                        "press_key" -> "key(${(a["key"] as? JsonPrimitive)?.contentOrNull.orEmpty()})"
+                        "scroll", "collect" -> "$op(${(a["direction"] as? JsonPrimitive)?.contentOrNull.orEmpty()})"
+                        "wait" -> "wait(${a["until"] ?: a["ms"] ?: ""})"
+                        else -> op
+                    }
+                }.ifBlank { "screen_act" }
+            }
+            DeviceToolNames.ANDROID_ACT -> {
+                val op = (args?.get("op") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                val target = (args?.get("app_name") as? JsonPrimitive)?.contentOrNull
+                    ?: (args?.get("package_name") as? JsonPrimitive)?.contentOrNull.orEmpty()
+                if (target.isNotBlank()) "$op(\"$target\")" else "android_act:$op"
+            }
+            else -> call.name
+        }
+        val outcome = when {
+            result.executionStatus != ToolExecutionStatus.SUCCEEDED ->
+                "${result.executionStatus.name}(${result.diagnosticCode ?: "ERROR"})"
+            result.validation?.progressState != null -> result.validation.progressState
+            else -> result.diagnosticCode ?: "OK"
+        }
+        val page = result.validation?.pageKey?.substringAfterLast('/')?.substringAfterLast('.')?.take(32)
+        return if (!page.isNullOrBlank()) "$actionSummary => $outcome [$page]" else "$actionSummary => $outcome"
     }
 }

@@ -576,17 +576,13 @@ object GeminiNativeProtocol {
     internal fun normalizeMobileComputerAction(action: JsonObject, frameSize: Pair<Int, Int>?): JsonObject? {
         val type = (action["action"] ?: action["type"] ?: action["name"])?.jsonPrimitive?.contentOrNull?.lowercase()
             ?: return null
-        fun pixel(key: String, length: Int?): Int? {
-            if (length == null || length <= 0) return null
-            val value = action[key]?.jsonPrimitive?.intOrNull?.takeIf { it in 0..1000 } ?: return null
-            return ((value.toLong() * (length - 1) + 500) / 1000).toInt()
-        }
-        val x = pixel("x", frameSize?.first)
-        val y = pixel("y", frameSize?.second)
+        fun normalized(key: String): Int? = action[key]?.jsonPrimitive?.intOrNull?.takeIf { it in 0..1000 }
+        val x = normalized("x")
+        val y = normalized("y")
         return when (type) {
             "click_at", "click", "tap" -> {
                 if (x == null || y == null) return null
-                buildJsonObject { put("op", "click"); put("pixel_x", x); put("pixel_y", y) }
+                buildJsonObject { put("op", "click"); put("x", x); put("y", y) }
             }
             "type_text_at" -> {
                 val text = action["text"]?.jsonPrimitive?.contentOrNull ?: return null
@@ -594,7 +590,7 @@ object GeminiNativeProtocol {
                 val clear = action["clear_before_typing"]?.jsonPrimitive?.booleanOrNull ?: false
                 buildJsonObject {
                     put("op", "type_text")
-                    if (x != null && y != null) { put("pixel_x", x); put("pixel_y", y) }
+                    if (x != null && y != null) { put("x", x); put("y", y) }
                     put("text", text)
                     put("clear", clear)
                 }

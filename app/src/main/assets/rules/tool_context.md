@@ -8,7 +8,7 @@ Identical shared fields are documented on their first tool. Tool summaries and p
   "toolDescriptions": {
     "android_read": "Read device facts (op=device), Providers, apps, capabilities, services, clipboard, bound screen (op=screen) or crops.",
     "android_act": "Open an installed app or Intent, or mutate a Provider. Verify the actual outcome.",
-    "screen_act": "Execute grounded screen primitives in attached image pixel_x/pixel_y (0..1000 for gestures/crops). Batch independent actions; final frame returns automatically.",
+    "screen_act": "Execute grounded screen primitives using unified 0..1000 ruler coordinates (x,y / bounds). Batch independent actions on the current page; final frame returns automatically.",
     "shell": "Run Android sh on the frozen backend (no adb prefix). Set expect_screen_change=false for data-only commands.",
     "workspace": "Read/write task files, records, objects, journal/artifacts or full tool help.",
     "notes": "Append or replace your persistent Markdown scratchpad (notes.md) with progress, collected items, or controls to avoid.",
@@ -66,7 +66,7 @@ Identical shared fields are documented on their first tool. Tool summaries and p
       "effect_key": "Only for a persistent effect being committed; omit for opening apps or other navigation. Preserve the same key across recovery of that effect."
     },
     "screen_act": {
-      "actions[].coordinate_ref": "Optional crop_ref for crop-local pixel_x/pixel_y.",
+      "actions[].coordinate_ref": "Optional crop_ref to use x,y (0..1000) read from that crop's ruler.",
       "effect_key": "Only for a persistent commit; omit for navigation/reversible edits.",
       "actions[].op": "Screen op: click, type_text, scroll, collect, visit, swipe, drag, press_key, wait, screenshot.",
       "actions[].until": "change for a bounded visual wait.",

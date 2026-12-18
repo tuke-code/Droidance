@@ -82,7 +82,7 @@ class ModelContextAssembler(
             ChatMessage(
                 role = Role.USER,
                 content = rawObservationId?.trim()?.takeIf(String::isNotBlank)
-                    ?.let { ref -> "[image_source observation_ref=$ref current_screen=true tap_space=image_pixels]" } ?: "[image_source]",
+                    ?.let { ref -> "[image_source observation_ref=$ref current_screen=true coordinate_space=0..1000]" } ?: "[image_source]",
                 imageBase64 = it.singleOrNull(),
                 imageBase64List = it.takeIf { images -> images.size > 1 }.orEmpty()
             )
@@ -164,11 +164,7 @@ class ModelContextAssembler(
             appendLine(prompt("current_screen_state"))
         }
         if (frameSize != null) {
-            appendLine(prompt("frame_dimensions", mapOf("width" to frameSize.first.toString(), "height" to frameSize.second.toString())))
-            appendLine(prompt("action_coordinates", mapOf(
-                "lastX" to (frameSize.first - 1).coerceAtLeast(1).toString(),
-                "lastY" to (frameSize.second - 1).coerceAtLeast(1).toString()
-            )))
+            appendLine(prompt("action_coordinates"))
         }
         if (frameOrigin != (0 to 0)) {
             appendLine(prompt("cropped_frame"))

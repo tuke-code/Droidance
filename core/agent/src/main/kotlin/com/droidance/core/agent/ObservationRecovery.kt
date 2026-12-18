@@ -396,7 +396,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
                 ?: return@mapNotNull primitive
             val ref = (primitive["coordinate_ref"] as? JsonPrimitive)?.content
             val point = if (ref == null) local else coordinateResolver?.invoke(ref, local.x, local.y) ?: return@mapNotNull null
-            JsonObject(primitive.filterKeys { it !in setOf("coordinate_ref", "pixel_x", "pixel_y") } + mapOf(
+            JsonObject(primitive.filterKeys { it !in setOf("coordinate_ref", "x", "y") } + mapOf(
                 "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y)))
         }
     }
@@ -533,10 +533,10 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         put("restriction_scope", "tap_area")
         put("tap_cycle_detected", true)
         put("observation_refs", JsonArray(cycle.observationIds.map { JsonPrimitive(it) }))
-        cycle.lastPixel(current?.frameSize)?.let { point ->
+        cycle.lastPoint()?.let { point ->
             put("blocked_area_near", buildJsonObject {
-                put("pixel_x", point.x)
-                put("pixel_y", point.y)
+                put("x", point.x)
+                put("y", point.y)
             })
         }
         put("rejected_repeats", cycle.rejections)
@@ -660,13 +660,10 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
                 put("repeated_visual_attempts", dead.count)
                 put("first_observation_ref", dead.firstObservationId)
                 put("latest_observation_ref", dead.latestObservationId)
-                history.frameSize?.let { size ->
-                    val px = com.droidance.core.agent.tools.ModelCoordinateMapper.normalizedToFrame(dead.x, dead.y, size)
-                    put("blocked_area_near", buildJsonObject {
-                        put("pixel_x", px.x)
-                        put("pixel_y", px.y)
-                    })
-                }
+                put("blocked_area_near", buildJsonObject {
+                    put("x", dead.x)
+                    put("y", dead.y)
+                })
                 put("recovery_condition", "different_control_dismiss_overlay_or_back")
             }
         }

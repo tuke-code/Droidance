@@ -67,7 +67,7 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
                 val marked = rendered ?: return@let
                 val blob = blobs.put(marked.bytes)
                 feedback = DetailAttachmentAddedEventPayload(
-                    AGENT_READ_EVENT_CONTRACT_VERSION, "$callId:tap-feedback", DetailAttachmentRole.RESULT,
+                    AGENT_READ_EVENT_CONTRACT_VERSION, "$callId:tap-feedback", DetailAttachmentRole.DIAGNOSTIC,
                     blob.contentRef, blob.contentHash, blob.sizeBytes, "image/png", marked.width, marked.height,
                     "$callId:tap-feedback", source.observationId, sourceBlob.contentRef,
                     ImageSourceRegion(0, 0, marked.width, marked.height, marked.width, marked.height))

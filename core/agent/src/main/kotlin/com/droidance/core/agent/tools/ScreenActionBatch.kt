@@ -291,8 +291,8 @@ object ScreenActionBatchPlanner {
             val screenshot = buildJsonObject { put("op", "screenshot") }
             when (operations[index]) {
                 "visit" -> {
-                    if ("pixel_x" !in action || "pixel_y" !in action)
-                        invalid("action[$index] op=visit requires pixel_x and pixel_y")
+                    if ("x" !in action || "y" !in action)
+                        invalid("action[$index] op=visit requires x and y (0..1000)")
                     listOf(
                         "$label.click" to JsonObject(action + ("op" to JsonPrimitive("click"))),
                         "$label.screenshot" to screenshot,
@@ -348,7 +348,7 @@ object ScreenActionBatchPlanner {
                 (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content?.takeIf(String::isNotBlank)
                     ?: invalid("coordinate_ref must be a non-empty crop_ref string")
             }
-            if (x == null || y == null) invalid("requires both pixel_x and pixel_y")
+            if (x == null || y == null) invalid("requires both x and y (0..1000)")
             MappedScreenAction(
                 sourceOperation = type,
                 operation = ScreenBatchOperation.CLICK,

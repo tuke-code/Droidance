@@ -99,7 +99,7 @@ object ModelToolCallArgumentsNormalizer {
 
     /**
      * An ime type_text needs its editor target. When the same batch has just clicked an editor
-     * at pixel_x/pixel_y and the ime input names no target, that click is the observed editor; reuse it
+     * at x/y and the ime input names no target, that click is the observed editor; reuse it
      * instead of returning a schema error for another model round.
      */
     private fun inheritImeTarget(arguments: JsonObject, onChange: () -> Unit): JsonObject {
@@ -110,10 +110,10 @@ object ModelToolCallArgumentsNormalizer {
             val op = (action["op"] as? JsonPrimitive)?.contentOrNull
             val ime = op == "type_text" && (action["method"] as? JsonPrimitive)?.contentOrNull == "ime"
             val click = previous?.takeIf { (it["op"] as? JsonPrimitive)?.contentOrNull == "click" &&
-                it["pixel_x"] != null && it["pixel_y"] != null && it["coordinate_ref"] == null }
-            val result = if (ime && click != null && listOf("pixel_x", "pixel_y").none(action::containsKey)) {
+                it["x"] != null && it["y"] != null && it["coordinate_ref"] == null }
+            val result = if (ime && click != null && listOf("x", "y").none(action::containsKey)) {
                 onChange()
-                JsonObject(action + mapOf("pixel_x" to click.getValue("pixel_x"), "pixel_y" to click.getValue("pixel_y")))
+                JsonObject(action + mapOf("x" to click.getValue("x"), "y" to click.getValue("y")))
             } else action
             previous = action
             result

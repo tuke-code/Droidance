@@ -18,7 +18,7 @@ Preloaded current Android ScreenState:
 Frame reference: {observationId}. The runtime retains this original image for later retrieval. Cite it when useful or requested; copying its reference is not a prerequisite for navigation or completion.
 
 ## current_screenshot
-Current Android UI screenshot. Only this frame binds controls. Batch grounded actions, including an editor's focus tap, type_text and next independent visible control. Use collect for consecutive views under collection_contract. For wheel correction follow batch_contract. Stop for new readings or submission checks. The observation_ref identifies this frame.
+Current Android UI screenshot wrapped in a 0..1000 coordinate ruler border. Only this frame binds controls. Batch independent visible actions on this page in one screen_act call; stop before unseen overlays, menus or submission checks.
 
 ## retained_findings
 These are source-linked observations previously written by this Agent. They preserve task memory across views, but may be mistaken or describe an earlier screen. Use the current frame for the next action and retrieve original sources when a value or conclusion needs verification. Source binding establishes provenance, not correctness.
@@ -27,22 +27,22 @@ These are source-linked observations previously written by this Agent. They pres
 This message carries the latest Android UI ScreenState.
 
 ## frame_dimensions
-Current image: {width} columns by {height} rows.
+Current image coordinate ruler: 0..1000 (x left-to-right, y top-to-bottom).
 
 ## action_coordinates
-For click, visit and targeted type_text use image pixels directly. pixel_x is the column from the left (0..{lastX}), pixel_y the row from the top (0..{lastY}). Match the icon to the intended function and row before choosing its center. Check the controls directly above and below. Include all margins. Do not rescale tap positions. For a small or ambiguous target inspect a tight android_read(op="crop") first, then use its coordinate_ref and local pixel dimensions. Gesture and crop bounds remain normalized.
+All screen_act coordinates (click, visit, type_text, scroll/drag regions, swipe, crop) use the 0..1000 scale printed on the outer ruler border (x: 0 left to 1000 right; y: 0 top to 1000 bottom; faint dashed grid every 100). Read the exact tick on the nearest edge ruler aligned with the target's center—check controls directly above and below. For tiny or crowded icons, use android_read(op="crop") and read its 0..1000 ruler with coordinate_ref.
 
 ## cropped_frame
-Use this image's own origin and dimensions. The device offset is applied automatically.
+Read x and y (0..1000) directly from this cropped image's own outer ruler; device offset is applied automatically.
 
 ## structured_mode
 Perception mode: structured screen state.
 
 ## missing_screen_state_entry
-No current screen is attached; retained display content is not current evidence.
+No target app screen is attached yet because Droidance is in the foreground. Do NOT call android_read(op="screen") first—if the task targets an Android app, open it directly with android_act(op="open", app_name=...) on step 1.
 
 ## screen_unchanged_frame
 The current screen is byte-identical to the previous-round screenshot. No duplicate image is attached; the frame fingerprint and screen state below refer to that same frame.
 
 ## current_vision_pure_vlm
-Pure VLM mode. The screenshot is the primary visual source.
+Pure VLM mode. Read coordinates from the 0..1000 outer ruler border.

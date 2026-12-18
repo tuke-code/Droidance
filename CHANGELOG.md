@@ -17,7 +17,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
-- Adopt a leaner computer-use visual loop: add a zero-friction `notes` Markdown scratchpad persisted across turns and recovery, compact visual tool schemas and prompts, retain a 2-frame sliding screenshot window (previous + current) outside the cached prefix, compact older action receipts, and guard against cross-step dead taps and noisy layout toggles.
+- Adopt a leaner, ruler-grounded pure-vision agent loop: unify all `screen_act` coordinates on `0..1000` with an external 4-edge coordinate ruler border on model screenshots and crops, keep `tap-feedback` diagnostic-only so raw full-resolution PNGs never pollute model vision context, retain a clean single current frame with a human-readable execution ledger and `notes` Markdown scratchpad, strip redundant visual-tail plumbing metadata, elevate reasoning to medium on planning/checkpoints/stalls, harden multi-control single-page batch handoffs, and restore quiet-screen late-popup probing.
 - Stop repeated taps in one area when they switch the screen back and forth. Other controls remain available.
 - **Breaking:** For screen_act click, visit and targeted type_text, replace normalized x/y with pixel_x/pixel_y in the supplied image or referenced crop. Out-of-image targets stop the batch before input.
 - Map taps to the original screen in a single step and keep precise crop coordinates through input delivery. Small controls can be inspected before the first tap.

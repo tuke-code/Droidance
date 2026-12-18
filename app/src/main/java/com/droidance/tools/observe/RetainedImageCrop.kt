@@ -38,12 +38,17 @@ object RetainedImageCrop {
             val cropped = Bitmap.createBitmap(bitmap, x, y, width, height)
             val zoomed = Bitmap.createScaledBitmap(cropped,
                 (width * zoom).toInt().coerceAtLeast(1), (height * zoom).toInt().coerceAtLeast(1), true)
+            val ruled = VisionFrameScaler.drawCoordinateRuler(zoomed)
             try {
                 val output = ByteArrayOutputStream()
-                zoomed.compress(Bitmap.CompressFormat.PNG, 100, output)
+                ruled.compress(Bitmap.CompressFormat.PNG, 100, output)
                 return Image(output.toByteArray(), zoomed.width, zoomed.height,
                     com.droidance.core.agent.event.ImageSourceRegion(x, y, width, height, bitmap.width, bitmap.height))
-            } finally { if (zoomed !== cropped) zoomed.recycle(); cropped.recycle() }
+            } finally {
+                if (ruled !== zoomed) ruled.recycle()
+                if (zoomed !== cropped) zoomed.recycle()
+                cropped.recycle()
+            }
         } finally { bitmap.recycle() }
     }
 }

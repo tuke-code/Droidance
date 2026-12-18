@@ -480,9 +480,11 @@ object OpenAIResponsesProtocol {
                 val x = requireNotNull(action["x"]?.jsonPrimitive?.intOrNull)
                 val y = requireNotNull(action["y"]?.jsonPrimitive?.intOrNull)
                 require(size.first > 0 && size.second > 0 && x in 0 until size.first && y in 0 until size.second)
+                val nx = ((x.toLong() * 1000 + (size.first - 1).coerceAtLeast(1) / 2) / (size.first - 1).coerceAtLeast(1)).toInt().coerceIn(0, 1000)
+                val ny = ((y.toLong() * 1000 + (size.second - 1).coerceAtLeast(1) / 2) / (size.second - 1).coerceAtLeast(1)).toInt().coerceIn(0, 1000)
                 put("op", "click")
-                put("pixel_x", x)
-                put("pixel_y", y)
+                put("x", nx)
+                put("y", ny)
             }
             "type" -> {
                 put("op", "type_text")
