@@ -40,6 +40,16 @@ internal class TapCycleGuard(private val policy: ObservationRecoveryPolicy) {
         signature.changedFraction(other.signature, policy.effectChannelDelta)
             ?.let { it < policy.effectChangeFraction } == true
 
+    private fun returnedToEarlierView(beforeFirst: Frame, beforeSecond: Frame, afterSecond: Frame): Boolean {
+        if (beforeFirst.matches(afterSecond)) return true
+        val toggleDelta = beforeFirst.signature.changedFraction(beforeSecond.signature, policy.effectChannelDelta)
+            ?: return false
+        val returnDelta = beforeFirst.signature.changedFraction(afterSecond.signature, policy.effectChannelDelta)
+            ?: return false
+        // A transient spinner or ad banner can differ slightly across A -> B -> A while the layout itself reversed.
+        return toggleDelta >= 0.15 && returnDelta < 0.08 && returnDelta * 3.0 < toggleDelta
+    }
+
     private fun resetSequence() {
         pending = null
         previous = null
@@ -70,7 +80,7 @@ internal class TapCycleGuard(private val policy: ObservationRecoveryPolicy) {
             previous = null
             return
         }
-        if (first != null && tap.point.near(first.point) && first.before.matches(now)) {
+        if (first != null && tap.point.near(first.point) && returnedToEarlierView(first.before, tap.before, now)) {
             returned = Return(first, tap, now)
             previous = null
         } else previous = tap

@@ -34,13 +34,13 @@ Choose a materially different grounded method for the remaining requirement, or 
 
 
 ## gesture_capture_policy
-{"initialWaitMs":100,"timeoutMs":500,"intervalMs":60,"stableSamples":2,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":1000,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":60}
+{"initialWaitMs":120,"timeoutMs":550,"intervalMs":70,"stableSamples":2,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":1200,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":80}
 
 ## drag_capture_policy
 {"initialWaitMs":100,"timeoutMs":950,"intervalMs":70,"stableSamples":3,"pixelDelta":8,"changedFraction":0.001,"localizedMotionMaxFraction":0.0,"localizedMotionSamples":3,"settleExtensionMs":650,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":140}
 
 ## action_capture_policy
-{"initialWaitMs":80,"timeoutMs":600,"intervalMs":60,"stableSamples":2,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":1500,"lateChangeProbeMs":300,"newViewChangedFraction":0.3,"quietViewChangedFraction":0.01,"minStableMs":80}
+{"initialWaitMs":140,"timeoutMs":800,"intervalMs":80,"stableSamples":3,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":2000,"lateChangeProbeMs":600,"newViewChangedFraction":0.3,"quietViewChangedFraction":0.01,"minStableMs":160}
 
 ## text_input_capture_policy
 {"initialWaitMs":40,"timeoutMs":400,"intervalMs":50,"stableSamples":2,"pixelDelta":8,"changedFraction":0.005,"localizedMotionMaxFraction":0.15,"localizedMotionSamples":3,"settleExtensionMs":500,"lateChangeProbeMs":0,"newViewChangedFraction":1.0,"quietViewChangedFraction":0.0,"minStableMs":50}

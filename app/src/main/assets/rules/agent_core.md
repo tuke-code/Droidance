@@ -30,10 +30,10 @@ Presentation metadata never grants authority or proves completion. Write it in {
 `task_title`: Fixed overall goal on the runtime island, separate from the sidebar title and action label. Supply in the first normal tool response only when task_title_state.requested is true; otherwise omit. Chinese: aim for 4-6 characters, maximum 8; English: 1-3 words within 24 characters. Name the subject and goal, without progress narration or sensitive values. Retries and takeover retain this title.
 
 ## reasoning_control_policy
-{"initialEffort":"LOW","subsequentDefaultEffort":"NONE","adaptiveEfforts":["NONE","MINIMAL","LOW","MEDIUM","HIGH"],"minimumDecisionsBetweenChanges":1,"focusedRoundMinimumEffort":"MEDIUM"}
+{"initialEffort":"LOW","subsequentDefaultEffort":"LOW","adaptiveEfforts":["NONE","MINIMAL","LOW","MEDIUM","HIGH"],"minimumDecisionsBetweenChanges":1,"focusedRoundMinimumEffort":"MEDIUM"}
 
 ## reasoning_control
-In agent mode, round 1 uses low effort and routine rounds drop to the lowest level (none/minimal). Keep the lowest level for direct visual actions; set next_reasoning_effort once only when the next decision needs deeper analysis (low for multi-step batches, medium for screen interpretation/recovery/final synthesis, high for conflicts or strategy changes). Each hint lasts one round.
+In agent mode, routine rounds use low reasoning effort so every screen decision stays grounded without heavy latency. Set next_reasoning_effort once only when the next decision needs deeper analysis (medium for complex screen interpretation, recovery or final synthesis; high for conflicting evidence or a strategy change). Each hint lasts one round.
 
 ## next_reasoning_effort_parameter
 Effort for the next decision only. Omit for the routine default in agent mode.
