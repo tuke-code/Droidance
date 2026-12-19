@@ -24,4 +24,11 @@
     <string name="voice_transcribing">Transcribing…</string>
     <string name="voice_synthesis_failed">Voice playback failed. Try again.</string>
     <string name="voice_task">Main · %1$s</string>
+    <string name="island_expand">Expand captions</string>
+    <string name="island_fold">Collapse captions</string>
+    <string name="island_mic_off">Mute microphone</string>
+    <string name="island_mic_on">Unmute microphone</string>
+    <string name="island_listening">Listening</string>
+    <string name="island_muted">Mic off</string>
+    <string name="island_working">Working</string>
 </resources>

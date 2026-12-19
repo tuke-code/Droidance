@@ -5,7 +5,6 @@ package com.droidance.voice
 import android.app.*
 import android.content.*
 import android.graphics.*
-import android.graphics.drawable.GradientDrawable
 import android.os.*
 import android.view.*
 import android.widget.*
@@ -18,6 +17,7 @@ import com.droidance.ui.viewmodel.composerModelPlan
 import com.droidance.core.device.agent.device.IMainScreenControl
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import java.util.UUID
 
 /** Started only after per-session consent from a visible activity. Never restored by Android. */
@@ -33,18 +33,21 @@ class LiveService : Service() {
     private val power by lazy { getSystemService(PowerManager::class.java) }
     private val keyguard by lazy { getSystemService(KeyguardManager::class.java) }
     private val client get() = (application as DroidanceApp).runtimeProcessClient
-    private val panel by lazy { LinearLayout(this) }
+    private val panel by lazy { SubtitleIsland(this, live = true) }
+    private val controls = LiveControls()
+    private var connectedOnce = false
+    private var changing = false
     private val stats = LiveStats()
     private var showStats = false
     private var caption = ""
     private fun updateCaption(value: String) {
         scope.launch {
             caption = value.takeLast(90)
-            if (!showStats) label.text = caption
+            if (!showStats) { label.text = caption; island.resize() }
         }
     }
 
-    private val label by lazy { TextView(this) }
+    private val label get() = panel.caption
     private val island by lazy { ShellControlIsland(this, client, panel, ::end) }
     @Volatile private var stopped = false
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
@@ -63,8 +66,13 @@ class LiveService : Service() {
     @Volatile private var authorizedRequest: String? = null
     private val control = object : IMainScreenControl.Stub() {
         override fun active(requestId: String) = authorizedRequest == requestId && visible()
-        override fun clearTarget(requestId: String, x: Int, y: Int): Boolean =
-            active(requestId) && island.bounds?.contains(x, y) == false
+        override fun clearTarget(requestId: String, x: Int, y: Int): Boolean {
+            if (!active(requestId) || controls.paused.value) return false
+            val area = island.bounds ?: return false
+            if (!area.contains(x, y)) return true
+            scope.launch { if (island.bounds === area) island.move() }
+            return false
+        }
     }
 
     override fun onBind(intent: Intent?) = null
@@ -92,11 +100,14 @@ class LiveService : Service() {
                 withContext(Dispatchers.IO) {
                     val connected: suspend () -> Unit = {
                         withContext(Dispatchers.Main) {
+                            if (connectedOnce) return@withContext
                             MainControlIsland.started.emit(Unit)
                             val foreground = (application as DroidanceApp).foregroundState.foreground
                             check(withTimeoutOrNull(3000) { foreground.first { !it } } == false)
                             delay(350)
                             check(!foreground.value)
+                            connectedOnce = true
+                            render()
                             updateCaption(title)
                         }
                     }
@@ -111,7 +122,7 @@ class LiveService : Service() {
                             val plan = composerModelPlan(ComposerPreferences(selected), configs)
                             ComboSession(this@LiveService, settings, client, thread, plan, control, { authorizedRequest = it },
                                 ::visible, ::updateCaption, getString(R.string.voice_stale),
-                                getString(R.string.voice_synthesis_failed), getString(R.string.live_agent_failed)).run(connected)
+                                getString(R.string.voice_synthesis_failed), getString(R.string.live_agent_failed), controls).run(connected)
                         } else {
                             authorizedRequest = id
                             val args = Bundle().apply {
@@ -122,8 +133,12 @@ class LiveService : Service() {
                             check(client.transfer("liveStart", args).getBoolean("ready"))
                             try {
                                 val instructions = assets.open("rules/live_voice.md").bufferedReader().use { it.readText() }
-                                LiveSession(checkNotNull(settings.realtime), client, id, ::visible, ::confirm,
-                                    stats = stats, caption = ::updateCaption).run(instructions, connected)
+                                controls.paused.collectLatest { paused ->
+                                    if (!paused) LiveSession(checkNotNull(settings.realtime), client, id,
+                                        { visible() && !controls.paused.value }, ::confirm,
+                                        stats = stats, caption = ::updateCaption, controls = controls)
+                                        .run(instructions, connected)
+                                }
                             } finally {
                                 authorizedRequest = null
                                 runCatching { client.transfer("liveEnd", Bundle().apply { putString("id", id) }) }
@@ -161,21 +176,67 @@ class LiveService : Service() {
         setOnClickListener { click() }
     }
 
+    private fun render() {
+        val paused = controls.paused.value
+        val mic = controls.microphone.value
+        panel.render(mic, controls.speaker.value, paused, when {
+            !connectedOnce -> R.string.live_connecting
+            paused -> R.string.voice_paused
+            !mic -> R.string.island_muted
+            else -> R.string.island_listening
+        })
+        panel.pause.isEnabled = connectedOnce && !changing
+        panel.mic.isEnabled = connectedOnce
+        panel.pause.alpha = if (panel.pause.isEnabled) 1f else .45f
+        panel.mic.alpha = if (panel.mic.isEnabled) 1f else .45f
+        island.paused = paused
+        island.resize()
+    }
+
+    private fun togglePause(combo: Boolean) {
+        if (changing || !connectedOnce) return
+        val target = !controls.paused.value
+        val turn = authorizedRequest.takeIf { combo }
+        if (turn == null) {
+            controls.paused.value = target
+            render()
+            return
+        }
+        changing = true
+        render()
+        scope.launch {
+            val accepted = withContext(Dispatchers.IO) {
+                runCatching {
+                    client.command("mainControl", Bundle().apply {
+                        putString("turnId", "turn:$turn")
+                        putBoolean("resume", !target)
+                    }).getBoolean("result")
+                }.getOrDefault(false)
+            }
+            if (accepted || authorizedRequest == null) controls.paused.value = target
+            else Toast.makeText(this@LiveService, R.string.voice_stale, Toast.LENGTH_SHORT).show()
+            changing = false
+            render()
+        }
+    }
+
     private fun showControls(combo: Boolean) {
-        panel.orientation = LinearLayout.VERTICAL
-        panel.gravity = Gravity.CENTER
-        panel.background = GradientDrawable().apply { setColor(Color.rgb(20, 21, 24)); cornerRadius = dp(24).toFloat() }
-        val row = LinearLayout(this)
+        panel.changed = island::resize
+        panel.mic.setOnClickListener {
+            controls.microphone.value = !controls.microphone.value
+            render()
+        }
+        panel.sound.setOnClickListener {
+            controls.speaker.value = !controls.speaker.value
+            render()
+        }
+        panel.pause.setOnClickListener { togglePause(combo) }
+        panel.end.setOnClickListener { end() }
+        render()
         label.setText(R.string.live_connecting)
-        label.setTextColor(Color.WHITE)
-        label.gravity = Gravity.CENTER
-        label.setPadding(dp(16), 0, dp(6), 0)
-        label.maxLines = 2
-        label.width = minOf(dp(232), resources.displayMetrics.widthPixels - dp(128)).coerceAtLeast(dp(80))
-        label.ellipsize = android.text.TextUtils.TruncateAt.END
         if (!combo) label.setOnLongClickListener {
             showStats = !showStats
-            if (!showStats) label.text = caption
+            if (!showStats) { label.text = caption; island.resize() }
             true
         }
         if (!combo) scope.launch {
@@ -184,14 +245,12 @@ class LiveService : Service() {
                     val frames = stats.frames
                     label.text = getString(R.string.live_metrics, frames?.samples ?: 0, stats.images.get(),
                         stats.actions.get(), stats.actionMs)
+                    island.resize()
                 }
                 delay(500)
             }
         }
         label.setOnClickListener { island.move() }
-        row.addView(label, -2, dp(48))
-        row.addView(button(R.string.live_stop, ::end).apply { setTextColor(Color.rgb(255, 166, 158)) })
-        panel.addView(row)
         island.show(scope)
     }
 

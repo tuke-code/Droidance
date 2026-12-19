@@ -36,6 +36,8 @@ internal class ShellControlIsland(
             if (!closed && id == Display.DEFAULT_DISPLAY) onLost()
         }
     }
+    var paused = false
+        set(value) { if (field != value) { field = value; resize() } }
     private var top = false
     private var closed = false
     private var job: Job? = null
@@ -90,10 +92,17 @@ internal class ShellControlIsland(
                 host = viewHost
                 displays.registerDisplayListener(listener, null)
                 resize()
+                var lastPaused: Boolean? = null
                 for (change in changes) {
                     val size = android.graphics.Point()
                     display.getRealSize(size)
-                    val gap = (60 * context.resources.displayMetrics.density).toInt().coerceAtMost(size.y / 5)
+                    val density = context.resources.displayMetrics.density
+                    val inset = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching {
+                        context.getSystemService(WindowManager::class.java).currentWindowMetrics.windowInsets
+                            .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()).bottom
+                    }.getOrDefault(0) else (48 * density).toInt()
+                    val gap = (if (top) (60 * density).toInt() else maxOf((26 * density).toInt(),
+                        inset + (6 * density).toInt())).coerceAtMost(size.y / 5)
                     panel.measure(View.MeasureSpec.makeMeasureSpec(size.x, View.MeasureSpec.AT_MOST),
                         View.MeasureSpec.makeMeasureSpec(size.y - gap, View.MeasureSpec.AT_MOST))
                     val w = panel.measuredWidth
@@ -102,7 +111,10 @@ internal class ShellControlIsland(
                     val y = if (top) gap else size.y - h - gap
                     val next = Rect(x, y, x + w, y + h)
                     val previous = bounds
-                    if (previous == next) continue
+                    val inactive = paused
+                    if (previous == next && lastPaused == inactive) continue
+                    lastPaused = inactive
+                    val corners = com.droidance.ui.overlay.DeviceCornerRadius.resolve(context).toPathRadii()
                     if (previous == null) viewHost.setView(root, w, h) else {
                         bounds = Rect(previous).apply { union(next) }
                         viewHost.relayout(w, h)
@@ -113,6 +125,10 @@ internal class ShellControlIsland(
                             binderCommand(binder, Bundle().apply {
                                 putParcelable("child", child)
                                 putParcelable("bounds", next)
+                                putFloat("density", density)
+                                putFloatArray("corners", corners)
+                                putBoolean("motion", android.animation.ValueAnimator.areAnimatorsEnabled())
+                                putBoolean("paused", inactive)
                             })
                         }
                     } finally { child.release() }

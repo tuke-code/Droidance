@@ -7,6 +7,7 @@ import android.util.Base64
 import com.droidance.runtime.RuntimeProcessClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.*
@@ -21,7 +22,8 @@ internal class LiveSession(
     confirm: suspend (LiveEvent.Call, ByteArray) -> Boolean,
     private val sockets: WebSocket.Factory = http,
     private val stats: LiveStats = LiveStats(),
-    private val caption: (String) -> Unit = {}
+    private val caption: (String) -> Unit = {},
+    private val controls: LiveControls = LiveControls()
 ) {
     private val protocol = LiveProtocol(endpoint)
     private val execution = LiveExecution(client, id, visible, confirm, stats, caption)
@@ -106,16 +108,24 @@ internal class LiveSession(
             val firstAudio = CompletableDeferred<Unit>()
             launch { frames.monitor() }
             launch { audio.play() }
+            launch { controls.speaker.collect { if (!it) audio.interrupt() } }
             launch {
-                audio.record(protocol.inputRate, { active ->
-                    execution.speech(active)
-                    if (active) {
-                        protocol.localInterruption()
-                        if (!events.trySend(Inbound(execution.epoch, listOf(LiveEvent.Interrupted), null)).isSuccess) disconnect()
+                controls.microphone.collectLatest { enabled ->
+                    if (!enabled) {
+                        execution.speech(false)
+                        firstAudio.complete(Unit)
+                        return@collectLatest
                     }
-                }) {
-                    send(protocol.audio(it))
-                    firstAudio.complete(Unit)
+                    audio.record(protocol.inputRate, { active ->
+                        execution.speech(active)
+                        if (active) {
+                            protocol.localInterruption()
+                            if (!events.trySend(Inbound(execution.epoch, listOf(LiveEvent.Interrupted), null)).isSuccess) disconnect()
+                        }
+                    }) {
+                        send(protocol.audio(it))
+                        firstAudio.complete(Unit)
+                    }
                 }
             }
             firstAudio.await()
@@ -149,7 +159,7 @@ internal class LiveSession(
                         action = pending
                     }
                     is LiveEvent.Caption -> caption(event.text)
-                    is LiveEvent.Audio -> if (!execution.hearing) audio.enqueue(event.base64)
+                    is LiveEvent.Audio -> if (controls.speaker.value && !execution.hearing) audio.enqueue(event.base64)
                     else -> Unit
                 }
                 val calls = group.filterIsInstance<LiveEvent.Call>()

@@ -5,8 +5,6 @@ package com.droidance.voice
 
 import android.app.KeyguardManager
 import android.content.*
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.PowerManager
 import android.view.*
@@ -37,11 +35,8 @@ internal class MainControlIsland(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val power = context.getSystemService(PowerManager::class.java)
     private val lock = context.getSystemService(KeyguardManager::class.java)
-    private val row = LinearLayout(context)
-    private val label = TextView(context)
-    private val pause = ImageButton(context)
-    private val audio = ImageButton(context)
-    private fun dp(n: Int) = (n * context.resources.displayMetrics.density).toInt()
+    private val row = SubtitleIsland(context, live = false)
+    private val pause = row.pause
     private val island = ShellControlIsland(context, client, row, ::stop)
     private val attached get() = island.visible
     private var paused = false
@@ -61,7 +56,7 @@ internal class MainControlIsland(
             if (!active(requestId)) return false
             val area = island.bounds ?: return false
             if (!area.contains(x, y)) return true
-            row.post { if (attached && island.bounds === area) label.performClick() }
+            row.post { if (attached && island.bounds === area) island.move() }
             return false
         }
     }
@@ -72,37 +67,26 @@ internal class MainControlIsland(
 
     fun show() {
         check(current == null && power.isInteractive && !lock.isKeyguardLocked)
-        row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(dp(12), dp(2), dp(5), dp(2))
-        row.background = GradientDrawable().apply { setColor(Color.rgb(19,20,22)); cornerRadius = dp(26).toFloat() }
-        label.setTextColor(Color.WHITE)
-        label.textSize = 13f
-        label.setSingleLine()
-        label.maxWidth = dp(92)
-        label.ellipsize = android.text.TextUtils.TruncateAt.END
-        label.setText(R.string.voice_main)
-        label.setOnClickListener { island.move() }
-        row.addView(label, LinearLayout.LayoutParams(-2, dp(44)).also { label.gravity = Gravity.CENTER })
-        fun button(b: ImageButton, icon: Int, title: Int, click: () -> Unit) {
-            b.setBackgroundColor(Color.TRANSPARENT)
-            b.setImageResource(icon)
-            b.setColorFilter(Color.WHITE)
-            b.setPadding(dp(11), dp(11), dp(11), dp(11))
-            b.contentDescription = context.getString(title)
-            b.setOnClickListener { click() }
-            row.addView(b, dp(44), dp(44))
+        row.changed = island::resize
+        row.caption.setOnClickListener { island.move() }
+        row.sound.setOnClickListener {
+            speech = !speech
+            if (!speech) client.stopSpeech()
+            render()
         }
-        button(audio, R.drawable.ic_live_mute, R.string.voice_read_on) { speech = !speech; render() }
-        button(ImageButton(context), R.drawable.ic_live_mic, R.string.voice_input) {
-            if (voiceActive) return@button
+        row.mic.setOnClickListener {
+            if (voiceActive) {
+                dismissVoice?.invoke()
+                return@setOnClickListener
+            }
             change(false) {
                 runCatching { context.startActivity(Intent(context, LiveVoiceActivity::class.java)
                     .putExtra("id", id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
                     .onFailure { toast(R.string.voice_failed) }
             }
         }
-        button(pause, R.drawable.ic_overlay_pause, R.string.voice_pause) { change(paused) }
-        button(ImageButton(context), R.drawable.ic_overlay_stop, R.string.voice_stop, ::stop)
+        pause.setOnClickListener { change(paused) }
+        row.end.setOnClickListener { stop() }
         current = this
         island.show(scope)
         context.registerReceiver(off, IntentFilter(Intent.ACTION_SCREEN_OFF))
@@ -121,14 +105,10 @@ internal class MainControlIsland(
     }
 
     private fun render() {
-        label.text = if (paused) context.getString(R.string.voice_paused)
-            else if (title.isBlank()) context.getString(R.string.voice_main)
-            else context.getString(R.string.voice_task, title)
+        row.caption.text = title.ifBlank { context.getString(R.string.voice_main) }
+        row.render(voiceActive, speech, paused, if (paused) R.string.voice_paused else R.string.island_working)
+        island.paused = paused
         island.resize()
-        pause.setImageResource(if (paused) R.drawable.ic_overlay_play else R.drawable.ic_overlay_pause)
-        pause.contentDescription = context.getString(if (paused) R.string.voice_continue else R.string.voice_pause)
-        audio.setImageResource(if (speech) R.drawable.ic_live_sound else R.drawable.ic_live_mute)
-        audio.contentDescription = context.getString(if (speech) R.string.voice_read_off else R.string.voice_read_on)
     }
 
     private fun toast(message: Int) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()

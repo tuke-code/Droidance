@@ -652,6 +652,7 @@ public final class SidecarRuntimeSurface {
         private android.os.IBinder owner;
         private android.os.IBinder.DeathRecipient death;
         private SurfaceControl parent;
+        private SidecarRuntimeSurface light;
 
         public ControlIsland(Context context) { this.context = context; }
 
@@ -689,6 +690,13 @@ public final class SidecarRuntimeSurface {
                     t.setPosition(parent, bounds.left, bounds.top).setLayer(parent, INDICATOR_LAYER)
                             .reparent(content, parent).setVisibility(content, true).setVisibility(parent, true).apply();
                 }
+                try {
+                    if (light == null) light = new SidecarRuntimeSurface(context, () -> {}, () -> {});
+                    light.updateEdgeLight(!args.getBoolean("paused"), args.getFloat("density"),
+                            args.getFloatArray("corners"), args.getBoolean("motion"));
+                } catch (RuntimeException unavailable) {
+                    Log.w(TAG, "Cannot show control island edge", unavailable);
+                }
             } catch (Exception error) {
                 remove(token);
                 throw error;
@@ -700,6 +708,11 @@ public final class SidecarRuntimeSurface {
             owner = null;
             token.unlinkToDeath(death, 0);
             death = null;
+            if (light != null) {
+                try { light.updateEdgeLight(false, 0f, null, false); }
+                catch (RuntimeException unavailable) { Log.w(TAG, "Cannot remove edge", unavailable); }
+                light = null;
+            }
             if (parent == null) return;
             try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
                 t.setVisibility(parent, false).reparent(parent, null).apply();

@@ -12,6 +12,7 @@ import com.droidance.core.model.llm.ModelStreamPlan
 import com.droidance.runtime.RuntimeProcessClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -28,7 +29,8 @@ internal class ComboSession(
     private val caption: (String) -> Unit,
     private val stale: String,
     private val synthesisFailed: String,
-    private val failed: String
+    private val failed: String,
+    private val controls: LiveControls = LiveControls()
 ) {
     suspend fun run(ready: suspend () -> Unit) = coroutineScope {
         val audio = LiveAudio()
@@ -38,6 +40,7 @@ internal class ComboSession(
         val turns = ComboTurns(
             plan = plan,
             run = { request, started ->
+                controls.paused.first { !it }
                 check(visible())
                 bind(request.requestId)
                 try {
@@ -67,7 +70,15 @@ internal class ComboSession(
                 check(visible())
                 caption(reply)
                 try {
-                    speakReply(context, settings, reply, playback)
+                    if (controls.speaker.value && !controls.paused.value) coroutineScope {
+                        val speaking = launch { speakReply(context, settings, reply, playback) }
+                        val watcher = launch {
+                            controls.audible.first { !it }
+                            speaking.cancel()
+                        }
+                        speaking.join()
+                        watcher.cancel()
+                    }
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -76,15 +87,24 @@ internal class ComboSession(
                 }
             }
         )
-        listenSpeech(context, settings,
-            partial = { text -> if (text.isNotBlank()) { turns.cut(); caption(text) } },
-            finalText = { text -> caption(text); turns.final(text) },
-            ready = {
-                ready()
-                if (playback != null) launch { playback.play(speed = settings.speed) }
-                launch { turns.process() }
-            },
-            onSpeech = turns::cut, visible = visible)
+        launch { turns.process() }
+        if (playback != null) {
+            launch { playback.play(speed = settings.speed) }
+            launch { controls.audible.collect { if (!it) playback.interrupt() } }
+        }
+        var started = false
+        controls.listening.collectLatest { enabled ->
+            if (enabled) listenSpeech(context, settings,
+                partial = { text -> if (text.isNotBlank()) { turns.cut(); caption(text) } },
+                finalText = { text ->
+                    if (controls.microphone.value && !controls.paused.value) {
+                        caption(text)
+                        turns.final(text)
+                    }
+                },
+                ready = { if (!started) { ready(); started = true } },
+                onSpeech = turns::cut, visible = visible)
+        }
     }
 }
 
