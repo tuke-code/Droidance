@@ -75,19 +75,19 @@ internal object CloudSpeech {
         })
     }
 
-    suspend fun speak(endpoint: SpeechEndpoint, text: String) {
+    suspend fun speak(endpoint: SpeechEndpoint, text: String, speed: Float) {
         var start = 0
         while (start < text.length) {
             currentCoroutineContext().ensureActive()
             var end = minOf(start + 1024, text.length)
             if (end < text.length && text[end - 1].isHighSurrogate()) end--
             val audio = send(synthesis(endpoint, text.substring(start, end)), 8L * 1024 * 1024)
-            play(audio)
+            play(audio, speed)
             start = end
         }
     }
 
-    private suspend fun play(audio: ByteArray) {
+    private suspend fun play(audio: ByteArray, speed: Float) {
         val player = MediaPlayer()
         try {
             suspendCancellableCoroutine<Unit> { result ->
@@ -102,7 +102,10 @@ internal object CloudSpeech {
                     }
                 })
                 player.setOnPreparedListener {
-                    if (result.isActive) runCatching { it.start() }.onFailure(result::resumeWithException)
+                    if (result.isActive) runCatching {
+                        if (speed != 1f) it.playbackParams = it.playbackParams.setSpeed(speed)
+                        it.start()
+                    }.onFailure(result::resumeWithException)
                 }
                 player.setOnCompletionListener { if (result.isActive) result.resume(Unit) }
                 player.setOnErrorListener { _, _, _ ->

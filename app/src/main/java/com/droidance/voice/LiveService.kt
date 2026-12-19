@@ -109,7 +109,7 @@ class LiveService : Service() {
                             val configs = voiceProviders(this@LiveService).getEnabledConfigs()
                             check(configs.isNotEmpty())
                             val plan = composerModelPlan(ComposerPreferences(selected), configs)
-                            ComboSession(settings, client, thread, plan, control, { authorizedRequest = it },
+                            ComboSession(this@LiveService, settings, client, thread, plan, control, { authorizedRequest = it },
                                 ::visible, ::updateCaption, getString(R.string.voice_stale),
                                 getString(R.string.voice_synthesis_failed), getString(R.string.live_agent_failed)).run(connected)
                         } else {

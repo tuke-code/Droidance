@@ -37,7 +37,7 @@ internal class LiveAudio {
         player?.apply { pause(); flush(); play() }
     }
 
-    suspend fun play(usage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION) {
+    suspend fun play(usage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION, speed: Float = 1f) {
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(usage)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
@@ -46,6 +46,7 @@ internal class LiveAudio {
             .setBufferSizeInBytes(maxOf(9600, AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT))).build()
         try {
+            if (speed != 1f) track.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1f)
             track.play()
             synchronized(playbackLock) { player = track }
             var written = 0L

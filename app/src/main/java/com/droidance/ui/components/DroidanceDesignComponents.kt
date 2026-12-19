@@ -107,9 +107,9 @@ fun droidanceFieldColors(): TextFieldColors {
 fun droidanceSwitchColors(): SwitchColors = SwitchDefaults.colors(
     checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
     checkedTrackColor = MaterialTheme.colorScheme.primary,
-    uncheckedThumbColor = MaterialTheme.colorScheme.surface,
-    uncheckedTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-    uncheckedBorderColor = Color.Transparent
+    uncheckedThumbColor = if (LocalAppIsDark.current) Color(0xFFD4D4D4) else Color.White,
+    uncheckedTrackColor = if (LocalAppIsDark.current) Color(0xFF464648) else Color(0xFF88888D),
+    uncheckedBorderColor = if (LocalAppIsDark.current) Color(0xFF808084) else Color(0xFF79797E)
 )
 
 @OptIn(ExperimentalLayoutApi::class)

@@ -49,3 +49,6 @@
 -dontwarn java.beans.IntrospectionException
 -dontwarn java.beans.Introspector
 -dontwarn java.beans.PropertyDescriptor
+
+# sherpa-onnx JNI reads nested recognizer configuration fields by name.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

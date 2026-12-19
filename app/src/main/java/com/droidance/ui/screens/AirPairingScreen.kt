@@ -7,8 +7,6 @@ import com.droidance.ui.components.droidanceFieldColors
 import com.droidance.ui.components.droidanceSwitchColors
 import com.droidance.ui.icons.DroidanceIcons
 import com.droidance.ui.theme.AppShapes
-import com.droidance.ui.theme.LocalAppIsDark
-import com.droidance.ui.theme.Neutral300
 import android.Manifest
 import android.os.Build
 import android.widget.Toast
@@ -190,9 +188,7 @@ fun AirPairingScreen(
                         Switch(checked = state.airPersistenceEnabled,
                             onCheckedChange = viewModel::setAdbPersistence,
                             enabled = !state.airPersistenceChanging,
-                            colors = droidanceSwitchColors().copy(
-                                uncheckedThumbColor = if (LocalAppIsDark.current) Neutral300 else MaterialTheme.colorScheme.surface
-                            ))
+                            colors = droidanceSwitchColors())
                     }
                     Text(
                         stringResource(R.string.air_adb_persistence_exposure),

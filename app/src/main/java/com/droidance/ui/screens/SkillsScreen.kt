@@ -415,7 +415,8 @@ private fun SkillDetailPage(
             if (skill.isReadOnly) Text(stringResource(R.string.skill_builtin_available), style = MaterialTheme.typography.labelMedium)
             else if (!skill.isDraft) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.skill_auto_use), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Switch(skill.enabled && skill.allowImplicitInvocation, onCheckedChange = onAutoInvocationChanged)
+                Switch(skill.enabled && skill.allowImplicitInvocation, onCheckedChange = onAutoInvocationChanged,
+                    colors = com.droidance.ui.components.droidanceSwitchColors())
             } else Text(stringResource(R.string.skill_draft_use_hint), style = MaterialTheme.typography.bodySmall)
             Text(skill.name, style = MaterialTheme.typography.labelMedium)
             Text(when (skill.source) {

@@ -1,6 +1,9 @@
 // SPDX-FileCopyrightText: 2026 YBBLab
 // SPDX-License-Identifier: Apache-2.0
 
+import java.net.URI
+import java.security.MessageDigest
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -106,7 +109,7 @@ android {
             // 16 KB 页大小设备兼容性：.so 文件以未压缩方式内嵌，确保页对齐生效
             useLegacyPackaging = false
             // x86 has no libadb pairing binary. Keep the same supported ABI set.
-            excludes += "lib/x86/libconscrypt_jni.so"
+            excludes += setOf("lib/x86/libconscrypt_jni.so", "lib/x86/libsherpa-onnx-jni.so", "lib/x86/libonnxruntime.so")
         }
         resources {
             // Retain each dependency's original license and notice when paths collide.
@@ -137,7 +140,35 @@ androidComponents {
 
 tasks.named("preBuild") { dependsOn(generateBuiltinSkills) }
 
+// The upstream Android AAR is published as a GitHub release asset, outside Maven Central.
+val sherpaArchive = layout.buildDirectory.file("sherpa/sherpa.aar")
+val prepareSherpa = tasks.register("prepareSherpa") {
+    val version = "2.0.4"
+    val digest = "0a8a733aeec4da28f0a22375606ee1c7d8b9c7125babd707a9a0d4e3a3975087"
+    inputs.property("version", version)
+    inputs.property("sha256", digest)
+    outputs.file(sherpaArchive)
+    doLast {
+        fun File.verified(): Boolean = isFile &&
+            MessageDigest.getInstance("SHA-256").digest(readBytes()).joinToString("") { "%02x".format(it) } == digest
+        val archive = sherpaArchive.get().asFile
+        if (!archive.verified()) {
+            val file = temporaryDir.resolve("sherpa.download")
+            val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$version/" +
+                "sherpa-onnx-static-link-onnxruntime-$version.aar"
+            URI(url).toURL().openConnection().apply {
+                connectTimeout = 30_000
+                readTimeout = 60_000
+            }.getInputStream().use { input -> file.outputStream().use { input.copyTo(it) } }
+            check(file.verified()) { "Unexpected sherpa-onnx SHA-256" }
+            file.copyTo(archive, overwrite = true)
+            file.delete()
+        }
+    }
+}
+
 dependencies {
+    implementation(files(sherpaArchive).builtBy(prepareSherpa))
     implementation(project(":core:model"))
     implementation(project(":core:agent"))
     implementation(project(":core:device"))

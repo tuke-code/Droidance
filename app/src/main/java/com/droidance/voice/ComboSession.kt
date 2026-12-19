@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.droidance.voice
 
+import android.content.Context
 import android.os.Bundle
 import com.droidance.core.agent.MessageSource
 import com.droidance.core.agent.TurnRequest
@@ -11,12 +12,12 @@ import com.droidance.core.model.llm.ModelStreamPlan
 import com.droidance.runtime.RuntimeProcessClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 /** One microphone session, with the conversation runtime owning all model and device work. */
 internal class ComboSession(
+    private val context: Context,
     private val settings: VoiceSettings,
     private val client: RuntimeProcessClient,
     private val thread: String,
@@ -31,7 +32,9 @@ internal class ComboSession(
 ) {
     suspend fun run(ready: suspend () -> Unit) = coroutineScope {
         val audio = LiveAudio()
-        val speaker = StreamSpeaker(checkNotNull(settings.playback), audio)
+        val playback = audio.takeIf {
+            settings.allowInterrupt && settings.outputSource != SpeechSource.CUSTOM && settings.playback != null
+        }
         val turns = ComboTurns(
             plan = plan,
             run = { request, started ->
@@ -59,11 +62,12 @@ internal class ComboSession(
             },
             rejected = { caption(stale) },
             interrupt = audio::interrupt,
+            allowInterrupt = settings.allowInterrupt,
             speak = { reply ->
                 check(visible())
                 caption(reply)
                 try {
-                    speaker.speak(flowOf(reply))
+                    speakReply(context, settings, reply, playback)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -72,20 +76,15 @@ internal class ComboSession(
                 }
             }
         )
-        val input = StreamSpeech(AsrProvider.DOUBAO, checkNotNull(settings.recognition),
-            onPartial = { text -> if (text.isNotBlank()) { turns.cut(); caption(text) } },
-            onFinal = { text -> caption(text); turns.final(text) })
-        input.run {
-            ready()
-            launch { audio.play() }
-            launch { turns.process() }
-            launch {
-                audio.record(16000, { if (it) turns.cut() }) {
-                    check(visible())
-                    input.send(it)
-                }
-            }
-        }
+        listenSpeech(context, settings,
+            partial = { text -> if (text.isNotBlank()) { turns.cut(); caption(text) } },
+            finalText = { text -> caption(text); turns.final(text) },
+            ready = {
+                ready()
+                if (playback != null) launch { playback.play(speed = settings.speed) }
+                launch { turns.process() }
+            },
+            onSpeech = turns::cut, visible = visible)
     }
 }
 
@@ -96,7 +95,8 @@ internal class ComboTurns(
     private val steer: suspend (String, String) -> Boolean,
     private val rejected: () -> Unit,
     private val interrupt: () -> Unit,
-    private val speak: suspend (String) -> Unit
+    private val speak: suspend (String) -> Unit,
+    private val allowInterrupt: Boolean = true
 ) {
     private sealed interface Event {
         data object Cut : Event
@@ -105,7 +105,7 @@ internal class ComboTurns(
     }
     private val events = Channel<Event>(64)
 
-    fun cut() { check(events.trySend(Event.Cut).isSuccess) }
+    fun cut() { if (allowInterrupt) check(events.trySend(Event.Cut).isSuccess) }
     fun final(text: String) {
         if (text.isNotBlank()) check(events.trySend(Event.Final(text.trim())).isSuccess)
     }
@@ -118,9 +118,13 @@ internal class ComboTurns(
         for (event in events) {
             if (event !is Event.Finished) {
                 if (playback != null) {
-                    playback.cancel()
+                    if (allowInterrupt) {
+                        playback.cancel()
+                        interrupt()
+                    } else {
+                        playback.join()
+                    }
                     playback = null
-                    interrupt()
                 }
             }
             when (event) {

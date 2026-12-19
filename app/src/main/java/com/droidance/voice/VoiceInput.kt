@@ -30,12 +30,29 @@ class VoiceInput(private val context: Context) : AutoCloseable {
         recording = capture
         job = CoroutineScope(Dispatchers.Main).launch {
             val words = try {
-                val settings = withContext(Dispatchers.IO) { VoiceSettings.read(context) }
+                val settings = withContext(Dispatchers.IO) { VoiceSettings.read(context).forSpeech() }
                 val stream = settings.recognition
-                if (stream != null) {
-                    dictate(stream, stop, onPartial, onLevel)
+                if (settings.inputSource.device) {
+                    coroutineScope {
+                        val result = CompletableDeferred<String>()
+                        var latest = ""
+                        val captureJob = launch {
+                            listenSpeech(context, settings, { words ->
+                                launch(Dispatchers.Main) { latest = words; onPartial(words) }
+                            }, { result.complete(it) }, onSpeech = { launch(Dispatchers.Main) { onLevel(1f) } })
+                        }
+                        val finish = launch { stop.await(); delay(1800); result.complete(latest) }
+                        try {
+                            withTimeoutOrNull(30_000) { result.await() }.orEmpty()
+                        } finally {
+                            captureJob.cancel()
+                            finish.cancel()
+                        }
+                    }
+                } else if (settings.streamProvider != null && stream != null) {
+                    dictate(checkNotNull(settings.streamProvider), stream, stop, onPartial, onLevel)
                 } else {
-                    val endpoint = settings.dictation ?: return@launch onError(R.string.voice_unavailable)
+                    val endpoint = stream ?: return@launch onError(R.string.voice_unavailable)
                     val request = capture.record(endpoint, onLevel)
                     val response = CloudSpeech.send(request, 128 * 1024L)
                     val value = Json.parseToJsonElement(response.decodeToString()).jsonObject["text"]?.jsonPrimitive
@@ -52,10 +69,10 @@ class VoiceInput(private val context: Context) : AutoCloseable {
         }
     }
 
-    private suspend fun dictate(endpoint: SpeechEndpoint, stop: Deferred<Unit>,
+    private suspend fun dictate(provider: AsrProvider, endpoint: SpeechEndpoint, stop: Deferred<Unit>,
                                 partial: (String) -> Unit, level: (Float) -> Unit): String = coroutineScope {
         val final = CompletableDeferred<String>()
-        val speech = StreamSpeech(AsrProvider.DOUBAO, endpoint, partial, { final.complete(it) })
+        val speech = StreamSpeech(provider, endpoint, partial, { final.complete(it) })
         val session = launch {
             speech.run {
                 val mic = launch(Dispatchers.IO) {

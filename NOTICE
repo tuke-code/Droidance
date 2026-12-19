@@ -92,3 +92,11 @@ Shizuku API and provider (13.1.5)
 - Source: https://github.com/RikkaApps/Shizuku-API
 - License: MIT; copyright 2021 RikkaW.
 - Bundled license: app/src/main/assets/licenses/shizuku-api-MIT.txt
+
+sherpa-onnx 2.0.4 (Apache License 2.0)
+- Source: https://github.com/k2-fsa/sherpa-onnx
+- Includes ONNX Runtime (Microsoft, MIT), https://github.com/microsoft/onnxruntime
+- Optional separate download: SenseVoice-Small by Alibaba Group / FunAudioLLM
+  https://huggingface.co/FunAudioLLM/SenseVoiceSmall
+  Int8 conversion by csukuangfj: https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
+- ONNX Runtime and FunASR model license texts: assets/licenses/sherpa/

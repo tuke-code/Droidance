@@ -20,7 +20,7 @@
     <string name="voice_apply">Continue with changes</string>
     <string name="voice_stale">Task unavailable or waiting for confirmation.</string>
     <string name="voice_locked">Screen control ended. Please start again.</string>
-    <string name="voice_recognition_notice">Your Live service processes your audio. For OpenAI, tap OK within 30 seconds.</string>
+    <string name="voice_recognition_notice">Your selected recognition service processes audio. For OpenAI-compatible APIs, tap OK within 30 seconds.</string>
     <string name="voice_transcribing">Transcribing…</string>
     <string name="voice_synthesis_failed">Voice playback failed. Try again.</string>
     <string name="voice_task">Main · %1$s</string>

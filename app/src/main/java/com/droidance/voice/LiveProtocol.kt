@@ -68,6 +68,8 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
                 "model" to "models/${endpoint.model.removePrefix("models/")}",
                 "systemInstruction" to obj("parts" to array(obj("text" to instructions))),
                 "generationConfig" to config,
+                // Audio + continuous screen frames can fill the context in minutes.
+                "contextWindowCompression" to obj("slidingWindow" to obj()),
                 "inputAudioTranscription" to obj(),
                 "outputAudioTranscription" to obj(),
                 "tools" to array(obj("functionDeclarations" to declarations))
@@ -189,6 +191,7 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
     private fun parseGemini(frame: JSONObject): List<LiveEvent> = buildList {
         val content = frame.optJSONObject("serverContent")
         if (frame.has("toolCallCancellation") || content?.optBoolean("interrupted") == true) {
+            subtitleKey = ""
             add(LiveEvent.Interrupted)
             return@buildList
         }

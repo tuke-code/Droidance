@@ -1,7 +1,7 @@
 <resources>
     <string name="combo_title">组合</string>
     <string name="live_native">实时</string>
-    <string name="combo_disclosure">当前对话的智能体接收转写文字，按需查看和操作主屏。豆包用同一把密钥识别语音和朗读回复。最长 15 分钟，请隐藏敏感信息。</string>
+    <string name="combo_disclosure">所选服务处理语音和回复。当前智能体接收转写文字，可查看和操作主屏，最长 15 分钟。请隐藏敏感信息。</string>
     <string name="live_metrics_hint">长按悬浮岛文字查看本次会话统计。</string>
     <string name="live_metrics">采样 %1$d · 上传 %2$d · 操作 %3$d\n%4$d 毫秒</string>
 </resources>

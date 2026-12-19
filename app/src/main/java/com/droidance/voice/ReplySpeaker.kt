@@ -18,22 +18,11 @@ class ReplySpeaker(private val context: Context) : AutoCloseable {
     fun speak(text: String) {
         if (closed || text.isBlank()) return
         stop()
-        val output = runCatching { VoiceSettings.read(context).playback }
+        val settings = runCatching { VoiceSettings.read(context).forSpeech() }
             .getOrElse { return playbackFailed() }
-            ?: return playbackFailed()
         playback = CoroutineScope(Dispatchers.Main).launch {
             try {
-                if (output.tts == TtsProvider.COMPATIBLE) {
-                    CloudSpeech.speak(output, text)
-                } else withContext(Dispatchers.IO) {
-                    val audio = LiveAudio()
-                    launch { audio.play(android.media.AudioAttributes.USAGE_MEDIA) }
-                    try {
-                        StreamSpeaker(output, audio).speak(kotlinx.coroutines.flow.flowOf(text))
-                    } finally {
-                        audio.finish()
-                    }
-                }
+                speakReply(context, settings, text, media = true)
             } catch (failure: CancellationException) {
                 throw failure
             } catch (_: Exception) {
