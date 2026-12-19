@@ -1,29 +1,17 @@
 <resources>
     <string name="speech_models_title">Live 与语音</string>
-    <string name="speech_models_transcribe">听写</string>
-    <string name="speech_models_speak">朗读</string>
     <string name="speech_models_live">Live</string>
-    <string name="speech_models_custom">兼容 OpenAI 的接口</string>
     <string name="speech_models_none">未配置</string>
-    <string name="speech_models_voice">音色标识</string>
-    <string name="speech_models_key">接口密钥</string>
-    <string name="speech_models_url">完整接口地址（%1$s）</string>
-    <string name="speech_models_id">模型标识</string>
+    <string name="speech_models_key">API Key</string>
     <string name="speech_models_error">无法保存语音设置。</string>
     <string name="speech_models_read_error">无法读取语音配置，请重新打开设置。</string>
-    <string name="speech_models_invalid">请检查密钥和接口地址。组合模式还需配置朗读服务。</string>
-    <string-array name="speech_models_providers">
-        <item>Qwen</item>
-        <item>OpenAI</item>
-        <item>Gemini 4</item>
-        <item>Gemini 3.8</item>
-        <item>豆包</item>
-    </string-array>
-    <string name="speech_models_workspace">请把 {WorkspaceId} 替换为北京地域的业务空间标识，或填写对应地域的完整地址。</string>
-    <string name="voice_chat">普通对话</string>
-    <string name="voice_read_replies">朗读回复</string>
+    <string name="speech_models_invalid">请检查语音服务的 API Key。</string>
+    <string name="voice_doubao">豆包语音</string>
+    <string name="voice_openai">OpenAI</string>
+    <string name="voice_reusing_key">已使用模型服务的密钥 · 更换</string>
+    <string name="live_agent_failed">智能体未能完成本次请求，请查看对话。</string>
+    <string name="voice_read_replies">朗读普通对话回复</string>
     <string name="voice_show_key">显示密钥</string>
     <string name="voice_hide_key">隐藏密钥</string>
-    <string name="voice_endpoint_details">%1$s · %2$s</string>
-    <string name="voice_clear_combo">清除组合</string>
+    <string name="voice_use_model_key">使用已配置的密钥</string>
 </resources>

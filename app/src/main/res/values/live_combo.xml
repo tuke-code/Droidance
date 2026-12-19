@@ -1,24 +1,7 @@
 <resources>
     <string name="combo_title">Combo</string>
-    <string name="combo_title_full">Live with separate speech</string>
     <string name="live_native">Realtime</string>
-    <string name="combo_chat">Vision model</string>
-    <string name="combo_asr">Streaming recognition</string>
-    <string name="asr_soniox">Soniox</string>
-    <string name="asr_qwen">Qwen ASR</string>
-    <string name="asr_doubao">Doubao ASR 2.0</string>
-    <string name="asr_resource">Resource ID</string>
-    <string name="asr_resource_hint">Use a Volcengine speech API key. For concurrency billing use volc.seedasr.sauc.concurrent.</string>
-    <string name="tts_compatible_hint">Use MP3 for chat and raw 24 kHz PCM for Combo mode.</string>
-    <string name="tts_qwen">Qwen streaming speech</string>
-    <string name="tts_qwen_hint">The default URL uses the Beijing region. Match the API key to your endpoint region.</string>
-    <string name="tts_doubao">Doubao streaming speech 2.0</string>
-    <string name="tts_doubao_hint">Use a Volcengine speech API key and a voice enabled for this resource.</string>
-    <string name="combo_help">Use a vision model with streaming tool calls. Choose a voice service under Read aloud.</string>
-    <string name="combo_disclosure">Audio goes to %1$s. Partial speech, transcripts and screen images go to %2$s (%3$s). Replies play aloud via %4$s. Up to 15 minutes. Hide sensitive information. Routine actions run automatically. Risky or uncertain steps require approval. The model can misjudge risk.</string>
+    <string name="combo_disclosure">Your current agent receives the transcript and can view and control the main screen. Doubao transcribes speech and reads replies with one key. Up to 15 minutes. Hide sensitive information.</string>
     <string name="live_metrics_hint">Hold the floating label to see session statistics.</string>
-    <string name="live_metrics">%1$d samples · %2$d images · %3$d actions\n%4$d ms · %5$d/%6$d plans reused</string>
-    <string name="asr_local_zh">On-device Chinese</string>
-    <string name="asr_local_hint">Requires Android 12 or later and an on-device Chinese speech pack. Recognition stops if unavailable.</string>
-    <string name="combo_local_disclosure">Audio stays on this device with %1$s. Partial speech, transcripts and screen images go to %2$s (%3$s). Replies play aloud via %4$s. Up to 15 minutes. Hide sensitive information. Routine actions run automatically. Risky or uncertain steps require approval. The model can misjudge risk.</string>
+    <string name="live_metrics">%1$d samples · %2$d images · %3$d actions\n%4$d ms</string>
 </resources>

@@ -166,6 +166,8 @@ internal fun ChatInputBar(
     onDeleteQueuedMessage: (String) -> Unit = {},
     onSteerQueuedMessage: (String) -> Unit = {},
     onDraftChanged: (Boolean) -> Unit = {},
+    conversationId: String = "",
+    onConfigureAgent: () -> Unit = {},
     onOpenVoiceSettings: () -> Unit = {},
     onError: (String) -> Unit = {},
     onSendMessage: (String, ConversationSubmissionMode, List<com.droidance.core.agent.RequestedSkill>, Boolean, Boolean) -> Boolean,
@@ -354,6 +356,11 @@ internal fun ChatInputBar(
     val hasDraft = inputText.isNotBlank() || pendingImageUris.isNotEmpty() || selectedSkills.isNotEmpty()
     if (startingLive) LiveEntry(
         enabled = isEnabled && !isProcessing && !liveRunning,
+        conversationId = conversationId,
+        model = preferences.model,
+        modelAvailable = modelOptions.any { preferences.model == null ||
+            it.providerId == preferences.model.providerId && it.modelId == preferences.model.modelId },
+        onConfigureAgent = onConfigureAgent,
         onOpenSettings = onOpenVoiceSettings,
         close = { startingLive = false }
     )

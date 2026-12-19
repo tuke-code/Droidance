@@ -18,7 +18,7 @@ class ReplySpeaker(private val context: Context) : AutoCloseable {
     fun speak(text: String) {
         if (closed || text.isBlank()) return
         stop()
-        val output = runCatching { VoiceSettings.read(context).output }
+        val output = runCatching { VoiceSettings.read(context).playback }
             .getOrElse { return playbackFailed() }
             ?: return playbackFailed()
         playback = CoroutineScope(Dispatchers.Main).launch {

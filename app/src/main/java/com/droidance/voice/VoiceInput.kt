@@ -1,33 +1,20 @@
 // SPDX-FileCopyrightText: 2026 YBBLab
 // SPDX-License-Identifier: Apache-2.0
-
 package com.droidance.voice
 
 import android.Manifest
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import androidx.annotation.MainThread
 import com.droidance.R
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 
-/** One explicit, foreground utterance. Late callbacks never reach a subsequent input. */
+/** One foreground utterance using the same credentials as Live. */
 @MainThread
-class VoiceInput(
-    private val context: Context,
-    private val localSession: Boolean = false,
-    private val onSpeechStart: () -> Unit = {}
-) : AutoCloseable {
-    private val timer = Handler(Looper.getMainLooper())
-    private var active: SpeechRecognizer? = null
+class VoiceInput(private val context: Context) : AutoCloseable {
     private var recording: DictationRecording? = null
+    private var finishStream: CompletableDeferred<Unit>? = null
     private var job: Job? = null
     private var closed = false
 
@@ -37,97 +24,73 @@ class VoiceInput(
         cancel()
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             return onError(R.string.voice_permission_missing)
-        val settings = runCatching { if (localSession) null else VoiceSettings.read(context) }
-            .getOrElse { return onError(R.string.voice_failed) }
-        val local = localSession || settings?.offlineDictation == true
-        val endpoint = settings?.input
-        if (endpoint != null) {
-            val capture = DictationRecording()
-            recording = capture
-            job = CoroutineScope(Dispatchers.Main).launch {
-                val words = try {
+        val stop = CompletableDeferred<Unit>()
+        finishStream = stop
+        val capture = DictationRecording()
+        recording = capture
+        job = CoroutineScope(Dispatchers.Main).launch {
+            val words = try {
+                val settings = withContext(Dispatchers.IO) { VoiceSettings.read(context) }
+                val stream = settings.recognition
+                if (stream != null) {
+                    dictate(stream, stop, onPartial, onLevel)
+                } else {
+                    val endpoint = settings.dictation ?: return@launch onError(R.string.voice_unavailable)
                     val request = capture.record(endpoint, onLevel)
                     val response = CloudSpeech.send(request, 128 * 1024L)
                     val value = Json.parseToJsonElement(response.decodeToString()).jsonObject["text"]?.jsonPrimitive
                     check(value != null && value.isString)
                     value.content.trim()
-                } catch (failure: CancellationException) {
-                    throw failure
-                } catch (_: Exception) {
-                    if (recording === capture) onError(R.string.voice_failed)
-                    return@launch
                 }
-                if (recording === capture) {
-                    recording = null
-                    if (words.isBlank()) onError(R.string.voice_no_match) else onResult(words)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                return@launch onError(R.string.voice_failed)
+            }
+            ensureActive()
+            if (words.isBlank()) onError(R.string.voice_no_match) else onResult(words)
+        }
+    }
+
+    private suspend fun dictate(endpoint: SpeechEndpoint, stop: Deferred<Unit>,
+                                partial: (String) -> Unit, level: (Float) -> Unit): String = coroutineScope {
+        val final = CompletableDeferred<String>()
+        val speech = StreamSpeech(AsrProvider.DOUBAO, endpoint, partial, { final.complete(it) })
+        val session = launch {
+            speech.run {
+                val mic = launch(Dispatchers.IO) {
+                    LiveAudio().record(16000, { speaking ->
+                        launch(Dispatchers.Main) { level(if (speaking) 1f else 0f) }
+                    }, speech::send)
+                }
+                launch(Dispatchers.IO) {
+                    stop.await()
+                    mic.cancelAndJoin()
+                    // Flush buffered speech without submitting an interim transcript.
+                    val silence = android.util.Base64.encodeToString(ByteArray(3200), android.util.Base64.NO_WRAP)
+                    repeat(12) { speech.send(silence); delay(100) }
+                    delay(1500)
+                    final.complete("")
                 }
             }
-            return
-        }
-        val recognizer = runCatching {
-            if (local) {
-                if (android.os.Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
-                    SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
-                else null
-            } else null
-        }.getOrNull() ?: return onError(R.string.voice_unavailable)
-        active = recognizer
-        fun failed(message: Int) {
-            if (active !== recognizer) return
-            cancel()
-            onError(message)
-        }
-        fun best(results: Bundle?) = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-            ?.firstOrNull { it.isNotBlank() }?.trim()
-        val listener = object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) = Unit
-            override fun onBeginningOfSpeech() { if (active === recognizer) onSpeechStart() }
-            override fun onEndOfSpeech() = Unit
-            override fun onRmsChanged(rmsdB: Float) {
-                if (active === recognizer) onLevel((rmsdB / 10f).coerceIn(0f, 1f))
-            }
-            override fun onBufferReceived(buffer: ByteArray?) = Unit
-            override fun onEvent(eventType: Int, params: Bundle?) = Unit
-            override fun onPartialResults(partialResults: Bundle?) {
-                if (active === recognizer) best(partialResults)?.let(onPartial)
-            }
-            override fun onResults(results: Bundle?) {
-                if (active !== recognizer) return
-                val text = best(results) ?: return failed(R.string.voice_no_match)
-                cancel()
-                onResult(text)
-            }
-            override fun onError(error: Int) = failed(when (error) {
-                SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> R.string.voice_permission_missing
-                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> R.string.voice_no_match
-                else -> R.string.voice_failed
-            })
         }
         try {
-            recognizer.setRecognitionListener(listener)
-            timer.postDelayed({ failed(R.string.voice_no_match) }, 30_000L)
-            recognizer.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (local) "zh-CN" else context.resources.configuration.locales[0].toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-            })
-        } catch (_: RuntimeException) { failed(R.string.voice_unavailable) }
+            withTimeoutOrNull(30_000) { final.await() }.orEmpty()
+        } finally {
+            session.cancel()
+        }
     }
 
     fun finish() {
         recording?.finished = true
-        runCatching { active?.stopListening() }
+        finishStream?.complete(Unit)
     }
 
     fun cancel() {
         recording = null
+        finishStream = null
         job?.cancel()
         job = null
-        timer.removeCallbacksAndMessages(null)
-        val old = active ?: return
-        active = null
-        runCatching { old.cancel() }
-        runCatching { old.destroy() }
     }
 
     override fun close() {

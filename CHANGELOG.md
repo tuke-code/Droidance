@@ -10,16 +10,15 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Added
 
-- Stream spoken replies with Qwen or Doubao. In Combo mode, speech starts as the reply is generated and stops when you speak. OpenAI-compatible voices read one phrase at a time.
-- Pair a vision model such as DeepSeek with Qwen ASR, Doubao ASR or Soniox streaming transcription and a separate voice. Live sessions now adapt to screen changes, support interruptions, and show captions and session statistics in the floating controls.
-- Set dictation and read-aloud services independently of your chat model. Start a Live audio and screen session with Qwen, OpenAI, Gemini or Doubao with automatic routine steps and individual approval for actions the model flags as high-risk or uncertain.
-- Dictate a message or a correction with a configured service or on-device Chinese recognition and optionally listen to replies.
+- Live defaults to Combo. Spoken requests use the current agent, model selection, conversation history and activity log. Interrupt playback to add a correction to an ongoing task.
+- Doubao Speech uses one key for recognition and playback. Realtime supports Doubao and OpenAI. Chat dictation and read-aloud use the selected voice service.
 
 ### Changed
 
+- Live reuses an existing key for the same service and opens the relevant settings if setup is incomplete.
 - Use the selected keyboard directly in an idle or manually controlled virtual space. On Android 14 and later the viewer accepts Chinese, emoji, deletion and Enter without a separate text dialog.
 - Follow the agent’s published plan, findings, handoffs and setbacks in the activity log. Routine actions are grouped. Long tasks keep the plan and newest notes in view, and recalled excerpts include relevant passages.
-- Choose Realtime or Combo in Live & voice settings. Live opens settings if setup is incomplete. Combo remembers recent requests and corrections across pauses. The message field has smaller corners.
+- The message field has smaller corners.
 - Streamline pure-vision execution speed and task completion discipline: cut system-prompt and routine tool-schema bloat, remove verification-paranoia wording that caused completed filter/sort panels to be reopened after items were already collected, keep routine 6-step checkpoints on steady low reasoning effort so provider KV-cache prefix reuse stays hot, cap replayed reasoning per round to prevent monologue snowballing, settle pure scroll/swipe batches with `gesture_capture_policy`, shorten click/scroll settle and swipe durations, and widen vertical scroll travel.
 - Eliminate pure-vision tap drift by removing the external dark coordinate ruler border on model screenshots and crops, unifying all `screen_act` and `android_read(op="crop")` coordinates directly on full-bleed displayed image pixels (`0..width-1`, `0..height-1`) with single-step physical projection, and drawing the same-page hollow red tap crosshair 1:1 on the unbordered frame.
 - Preserve multi-turn thinking-model continuity and grounding across visual tasks: replay persisted `reasoning_content` for active-turn tool-call rounds (clearing prior turns after a user steer), raise `context_receipt_block_size` to 24 to avoid periodic KV-cache prefix invalidation, and detect multi-step repeating action cycles (`A->B->A->B`) in the execution ledger with automatic medium-reasoning recovery.
@@ -31,7 +30,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 - Use exact tap coordinates, guard against near-identical taps on an unchanged screen and send shared tool descriptions once per request.
 
 - Send new screens once and retrieve older screenshots and marked taps on demand. Check text after paste and detect repeated actions on unchanged screens earlier.
-- Live can point to controls with temporary highlights and arrows. Combo supports on-device Chinese recognition when available.
+- Live can point to controls with temporary highlights and arrows.
 
 - Show Live and main-screen controls through the connected shell without requesting permission to display over other apps.
 - Type and dictate in one field. Open Live from an empty field for main-screen control. Regular tasks use the virtual display. Use the plus button to select a chat model. Configure read-aloud in settings.

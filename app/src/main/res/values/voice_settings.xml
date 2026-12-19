@@ -1,29 +1,17 @@
 <resources>
     <string name="speech_models_title">Live &amp; voice</string>
-    <string name="speech_models_transcribe">Dictation</string>
-    <string name="speech_models_speak">Read aloud</string>
     <string name="speech_models_live">Live</string>
-    <string name="speech_models_custom">OpenAI-compatible API</string>
     <string name="speech_models_none">Not configured</string>
-    <string name="speech_models_voice">Voice ID</string>
     <string name="speech_models_key">API key</string>
-    <string name="speech_models_url">Full endpoint URL (%1$s)</string>
-    <string name="speech_models_id">Model ID</string>
     <string name="speech_models_error">Could not save voice settings.</string>
     <string name="speech_models_read_error">Could not read voice settings. Reopen settings to try again.</string>
-    <string name="speech_models_invalid">Check the API keys and endpoints. Combo also needs a voice for read-aloud.</string>
-    <string-array name="speech_models_providers">
-        <item>Qwen</item>
-        <item>OpenAI</item>
-        <item>Gemini 4</item>
-        <item>Gemini 3.8</item>
-        <item>Doubao</item>
-    </string-array>
-    <string name="speech_models_workspace">Replace {WorkspaceId} with your Beijing workspace ID or enter your regional endpoint.</string>
-    <string name="voice_chat">Chat</string>
-    <string name="voice_read_replies">Read replies aloud</string>
+    <string name="speech_models_invalid">Check the speech API key.</string>
+    <string name="voice_doubao">Doubao Speech</string>
+    <string name="voice_openai">OpenAI</string>
+    <string name="voice_reusing_key">Using the model provider key · Change</string>
+    <string name="live_agent_failed">The agent could not complete the request. Check the chat.</string>
+    <string name="voice_read_replies">Read chat replies aloud</string>
     <string name="voice_show_key">Show API key</string>
     <string name="voice_hide_key">Hide API key</string>
-    <string name="voice_endpoint_details">%1$s · %2$s</string>
-    <string name="voice_clear_combo">Clear</string>
+    <string name="voice_use_model_key">Use existing provider key</string>
 </resources>

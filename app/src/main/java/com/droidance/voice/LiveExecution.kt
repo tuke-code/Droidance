@@ -14,8 +14,6 @@ internal class LiveStats {
     val images = AtomicInteger()
     val actions = AtomicInteger()
     val interrupts = AtomicInteger()
-    val speculative = AtomicInteger()
-    val reused = AtomicInteger()
     @Volatile var actionMs = 0L
     @Volatile var frames: LiveFrames? = null
 }

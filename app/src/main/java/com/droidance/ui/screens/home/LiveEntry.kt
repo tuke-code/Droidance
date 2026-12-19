@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.droidance.R
 import com.droidance.voice.LiveService
 import com.droidance.voice.LiveMode
+import com.droidance.ui.viewmodel.ComposerModelOption
 import com.droidance.voice.VoiceSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -21,6 +22,10 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun LiveEntry(
     enabled: Boolean,
+    conversationId: String,
+    model: ComposerModelOption?,
+    modelAvailable: Boolean,
+    onConfigureAgent: () -> Unit,
     onOpenSettings: () -> Unit,
     close: () -> Unit
 ) {
@@ -33,6 +38,9 @@ internal fun LiveEntry(
             context.startForegroundService(
                 Intent(context, LiveService::class.java)
                     .putExtra("route", route)
+                    .putExtra("thread", conversationId)
+                    .putExtra("provider", model?.providerId)
+                    .putExtra("model", model?.modelId)
             )
         }.onFailure { Toast.makeText(context, R.string.live_failed, Toast.LENGTH_LONG).show() }
     }
@@ -50,12 +58,17 @@ internal fun LiveEntry(
             close()
             return@LaunchedEffect
         }
-        if (saved.activeModel == null) {
+        if (!saved.configured) {
             close()
             onOpenSettings()
             return@LaunchedEffect
         }
-        val route = saved.route(saved.liveMode == LiveMode.COMBO)
+        if (saved.liveMode == LiveMode.COMBO && !modelAvailable) {
+            close()
+            onConfigureAgent()
+            return@LaunchedEffect
+        }
+        val route = saved.route
         val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
         if (granted) {

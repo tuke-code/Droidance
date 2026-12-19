@@ -1,24 +1,7 @@
 <resources>
     <string name="combo_title">组合</string>
-    <string name="combo_title_full">独立语音与视觉模型</string>
     <string name="live_native">实时</string>
-    <string name="combo_chat">视觉决策模型</string>
-    <string name="combo_asr">流式识别</string>
-    <string name="asr_soniox">Soniox</string>
-    <string name="asr_qwen">千问语音识别</string>
-    <string name="asr_doubao">豆包语音识别 2.0</string>
-    <string name="asr_resource">资源标识</string>
-    <string name="asr_resource_hint">请填写火山引擎语音服务的接口密钥。并发版资源标识为 volc.seedasr.sauc.concurrent。</string>
-    <string name="tts_compatible_hint">普通聊天需支持 MP3，组合模式需支持 24 千赫原始 PCM 音频。</string>
-    <string name="tts_qwen">千问流式语音合成</string>
-    <string name="tts_qwen_hint">默认地址为北京地域，请使用与地址地域一致的接口密钥。</string>
-    <string name="tts_doubao">豆包流式语音合成 2.0</string>
-    <string name="tts_doubao_hint">请填写火山引擎语音服务的接口密钥，选择该资源已开通的音色。</string>
-    <string name="combo_help">选择支持图片和流式工具调用的对话模型。在「朗读」中选择语音合成服务。</string>
-    <string name="combo_disclosure">麦克风声音发给 %1$s。语音转写片段、完整指令和屏幕画面发给 %2$s（%3$s）。回复由 %4$s 朗读。最长 15 分钟，请隐藏敏感信息。普通操作自动执行，高风险或不确定时请你确认，模型可能误判。</string>
+    <string name="combo_disclosure">当前对话的智能体接收转写文字，按需查看和操作主屏。豆包用同一把密钥识别语音和朗读回复。最长 15 分钟，请隐藏敏感信息。</string>
     <string name="live_metrics_hint">长按悬浮岛文字查看本次会话统计。</string>
-    <string name="live_metrics">采样 %1$d · 上传 %2$d · 操作 %3$d\n%4$d 毫秒 · 预判复用 %5$d/%6$d</string>
-    <string name="asr_local_zh">设备端中文识别</string>
-    <string name="asr_local_hint">需要 Android 12 或更高版本及系统离线中文语音包。不可用时将停止识别。</string>
-    <string name="combo_local_disclosure">麦克风声音仅用于%1$s。语音转写片段、完整指令和屏幕画面发给 %2$s（%3$s）。回复由 %4$s 朗读。最长 15 分钟，请隐藏敏感信息。普通操作自动执行，高风险或不确定时请你确认，模型可能误判。</string>
+    <string name="live_metrics">采样 %1$d · 上传 %2$d · 操作 %3$d\n%4$d 毫秒</string>
 </resources>

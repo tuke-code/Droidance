@@ -18,8 +18,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 @Serializable
-enum class TtsProvider(val scheme: String) {
-    COMPATIBLE("https"), QWEN("wss"), DOUBAO("wss");
+enum class TtsProvider {
+    COMPATIBLE, QWEN, DOUBAO;
 
     fun preset(): SpeechEndpoint = when (this) {
         COMPATIBLE -> SpeechEndpoint("https://api.openai.com/v1/audio/speech", "", "gpt-4o-mini-tts", "alloy", this)
@@ -52,13 +52,6 @@ data class LiveEndpoint(
     override fun toString() = "LiveEndpoint($provider)"
 }
 
-private fun validEndpoint(url: String, scheme: String, key: String, model: String): Boolean =
-    key.isNotBlank() && key.all { it.code in 33..126 } && model.isNotBlank() && runCatching {
-        val uri = URI(url)
-        uri.scheme == scheme && !uri.host.isNullOrBlank() && uri.userInfo == null &&
-            uri.fragment == null && uri.query == null && uri.port in -1..65535 && uri.port != 0
-    }.getOrDefault(false)
-
 @Serializable
 enum class AsrProvider(val preset: SpeechEndpoint) {
     SONIOX(SpeechEndpoint("wss://stt-rt.soniox.com/transcribe-websocket", "", "stt-rt-v6")),
@@ -66,32 +59,39 @@ enum class AsrProvider(val preset: SpeechEndpoint) {
     DOUBAO(SpeechEndpoint("wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async", "", "volc.seedasr.sauc.duration"))
 }
 
+/** Credentials already held by the encrypted speech settings. No model routing lives here. */
 @Serializable
 data class ComboSettings(
-    val chat: SpeechEndpoint = SpeechEndpoint("https://api.deepseek.com/chat/completions", "", "deepseek-flash"),
-    val asr: SpeechEndpoint = AsrProvider.SONIOX.preset,
+    val chat: SpeechEndpoint? = null,
+    val asr: SpeechEndpoint? = null,
     val provider: AsrProvider = AsrProvider.SONIOX,
     val offlineChinese: Boolean = false,
-    private val saved: Map<AsrProvider, SpeechEndpoint> = emptyMap()
-) {
-    fun select(next: AsrProvider): ComboSettings {
-        if (provider == next) return this
-        val others = saved - next
-        return copy(provider = next, asr = saved[next] ?: next.preset,
-            saved = if (validEndpoint(asr.url, "wss", asr.key, asr.model)) others + (provider to asr) else others)
-    }
-
-    fun valid() = validEndpoint(chat.url, "https", chat.key, chat.model) &&
-        (offlineChinese || validEndpoint(asr.url, "wss", asr.key, asr.model) &&
-        (provider != AsrProvider.DOUBAO || asr.model.all { it.code in 33..126 }))
-}
-
-internal fun SpeechEndpoint.validOutput() =
-    validEndpoint(url, tts.scheme, key, model) && voice.isNotBlank() &&
-        (tts != TtsProvider.DOUBAO || model.all { it.code in 33..126 })
+    val saved: Map<AsrProvider, SpeechEndpoint> = emptyMap()
+)
 
 @Serializable
-enum class LiveMode { REALTIME, COMBO }
+enum class LiveMode { COMBO, REALTIME }
+
+enum class VoiceProvider(val host: String, val endpoint: LiveEndpoint) {
+    DOUBAO("openspeech.bytedance.com", LiveEndpoint("doubao", "wss://openspeech.bytedance.com/api/v3/realtime",
+        "", "1.3.0.0", "zh_female_vv_jupiter_bigtts")),
+    OPENAI("api.openai.com", LiveEndpoint("openai", "wss://api.openai.com/v1/realtime", "", "gpt-realtime-2.1", "marin"));
+
+    fun accepts(url: String) = runCatching {
+        val uri = URI(url)
+        uri.scheme in setOf("https", "wss") && uri.host.equals(host, true) &&
+            uri.userInfo == null && uri.port in setOf(-1, 443)
+    }.getOrDefault(false)
+}
+
+@dagger.hilt.EntryPoint
+@dagger.hilt.InstallIn(dagger.hilt.components.SingletonComponent::class)
+internal interface VoiceProviders {
+    fun providers(): com.droidance.settings.ProviderConfigManager
+}
+
+internal fun voiceProviders(context: Context) = dagger.hilt.android.EntryPointAccessors
+    .fromApplication(context.applicationContext, VoiceProviders::class.java).providers()
 
 @Serializable
 data class VoiceSettings(
@@ -101,41 +101,64 @@ data class VoiceSettings(
     val combo: ComboSettings? = null,
     val offlineDictation: Boolean = false,
     private val savedOutputs: Map<TtsProvider, SpeechEndpoint> = emptyMap(),
-    val liveMode: LiveMode? = null,
-    val readReplies: Boolean = false
+    val liveMode: LiveMode = LiveMode.COMBO,
+    val readReplies: Boolean = false,
+    val realtimeProvider: VoiceProvider = if (live?.provider == "openai") VoiceProvider.OPENAI else VoiceProvider.DOUBAO,
+    private val keys: Map<VoiceProvider, String> = emptyMap(),
+    @kotlinx.serialization.Transient private val modelKeys: Map<VoiceProvider, String> = emptyMap()
 ) {
-    // Only a mode explicitly selected in settings may share the screen.
-    internal val activeModel: String?
-        get() = when (liveMode) {
-            LiveMode.REALTIME -> live?.model
-            LiveMode.COMBO -> combo?.chat?.model?.takeIf { output != null }
-            null -> null
-        }
+    override fun toString() = "VoiceSettings($liveMode, $realtimeProvider)"
 
-    internal val canDictate get() = input != null || offlineDictation
+    val provider get() = if (liveMode == LiveMode.COMBO) VoiceProvider.DOUBAO else realtimeProvider
 
-    internal fun selectOutput(next: TtsProvider?): VoiceSettings {
-        if (output?.tts == next) return this
-        val others = if (next == null) savedOutputs else savedOutputs - next
+    // Use only credentials bound to this provider's official host. Ambiguous credentials
+    // require an explicit choice. An explicit clear must also suppress automatic reuse.
+    private fun storedKey(service: VoiceProvider): String? {
+        keys[service]?.let { return it }
+        val candidates = buildList {
+            live?.takeIf { service.accepts(it.url) }?.let { add(it.key) }
+            (listOfNotNull(input, output, combo?.asr, combo?.chat) + combo?.saved.orEmpty().values +
+                savedOutputs.values).filter { service.accepts(it.url) }.forEach { add(it.key) }
+        }.filter(String::isNotBlank).distinct()
+        return if (candidates.size > 1) "" else candidates.singleOrNull()
+    }
+
+    internal fun withProviders(configs: List<com.droidance.core.model.llm.models.ProviderConfig>) =
+        copy(modelKeys = VoiceProvider.entries.mapNotNull { service ->
+            configs.filter { it.isEnabled && service.accepts(it.baseUrl) }
+                .map { it.apiKey }.filter(String::isNotBlank).distinct().singleOrNull()?.let { service to it }
+        }.toMap())
+
+    internal fun keyFor(service: VoiceProvider) = storedKey(service) ?: modelKeys[service].orEmpty()
+    internal fun isModelKey(service: VoiceProvider) = storedKey(service) == null && service in modelKeys
+    internal fun withKey(service: VoiceProvider, key: String): VoiceSettings {
+        fun SpeechEndpoint?.other() = this?.takeUnless { service.accepts(it.url) }
         return copy(
-            output = next?.let { savedOutputs[it] ?: it.preset() },
-            savedOutputs = if (output != null && output.validOutput()) others + (output.tts to output) else others
+            input = input.other(),
+            output = output.other(),
+            live = live?.takeUnless { service.accepts(it.url) },
+            combo = combo?.copy(chat = combo.chat.other(), asr = combo.asr.other(),
+                saved = combo.saved.filterValues { !service.accepts(it.url) }),
+            savedOutputs = savedOutputs.filterValues { !service.accepts(it.url) },
+            keys = keys + (service to key.trim())
         )
     }
+    internal fun useModelKey(service: VoiceProvider) = withKey(service, "").copy(keys = keys - service)
+    internal fun hasModelKey(service: VoiceProvider) = service in modelKeys
+    internal fun valid() = keys.values.all { key -> key.all { it.code in 33..126 } }
 
-    // Bind the permission dialog to the exact destinations, without including credentials.
-    internal fun route(combined: Boolean): String {
-        if (!combined) return Json.encodeToString(checkNotNull(live).copy(key = ""))
-        val endpoints = listOfNotNull(checkNotNull(combo).chat, combo.asr.takeUnless { combo.offlineChinese }, output)
-        return (if (combo.offlineChinese) "offline-zh" else combo.provider.name) + Json.encodeToString(endpoints.map { it.copy(key = "") })
+    private val credential get() = keyFor(provider).takeIf { it.isNotBlank() && it.all { c -> c.code in 33..126 } }
+    internal val realtime get() = credential?.let { provider.endpoint.copy(key = it) }
+    internal val recognition get() = credential?.takeIf { provider == VoiceProvider.DOUBAO }
+        ?.let { AsrProvider.DOUBAO.preset.copy(key = it) }
+    internal val dictation get() = credential?.takeIf { provider == VoiceProvider.OPENAI }
+        ?.let { SpeechEndpoint("https://api.openai.com/v1/audio/transcriptions", it, "gpt-4o-mini-transcribe") }
+    internal val playback get() = credential?.let {
+        val tts = if (provider == VoiceProvider.DOUBAO) TtsProvider.DOUBAO else TtsProvider.COMPATIBLE
+        tts.preset().copy(key = it)
     }
-
-    internal fun valid() =
-        (!readReplies || output != null) && (liveMode == null || activeModel != null) &&
-            (!offlineDictation || input == null) && combo?.valid() != false && output?.validOutput() != false &&
-            (input == null || validEndpoint(input.url, "https", input.key, input.model)) &&
-            (live == null || validEndpoint(live.url, "wss", live.key, live.model) &&
-                live.voice.isNotBlank())
+    internal val configured get() = credential != null
+    internal val route get() = liveMode.name + "/" + provider.name
 
     companion object {
         private const val ALIAS = "droidance.voice"
@@ -151,20 +174,21 @@ data class VoiceSettings(
 
         @Synchronized
         internal fun read(context: Context): VoiceSettings {
+            val providers = voiceProviders(context).getEnabledConfigs()
             val file = file(context)
-            if (!file.baseFile.exists()) return VoiceSettings()
+            if (!file.baseFile.exists()) return VoiceSettings().withProviders(providers)
             val bytes = file.readFully()
             val cipher = cipher()
             cipher.init(Cipher.DECRYPT_MODE, checkNotNull(key()), GCMParameterSpec(128, bytes, 0, 12))
             val data = cipher.doFinal(bytes, 12, bytes.size - 12)
-            return Json.decodeFromString<VoiceSettings>(data.decodeToString()).also { require(it.valid()) }
+            return Json.decodeFromString<VoiceSettings>(data.decodeToString()).also { require(it.valid()) }.withProviders(providers)
         }
 
         @Synchronized
         internal fun save(context: Context, settings: VoiceSettings) {
             require(settings.valid())
             val file = file(context)
-            if (settings == VoiceSettings()) {
+            if (settings.copy(modelKeys = emptyMap()) == VoiceSettings()) {
                 file.delete()
                 check(!file.baseFile.exists())
                 return

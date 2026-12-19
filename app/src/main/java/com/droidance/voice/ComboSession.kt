@@ -2,320 +2,153 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.droidance.voice
 
-import android.content.Context
-import android.os.SystemClock
+import android.os.Bundle
+import com.droidance.core.agent.MessageSource
+import com.droidance.core.agent.TurnRequest
+import com.droidance.core.agent.device.ExecutionSpace
+import com.droidance.core.device.agent.device.IMainScreenControl
+import com.droidance.core.model.llm.ModelStreamPlan
 import com.droidance.runtime.RuntimeProcessClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
+/** One microphone session, with the conversation runtime owning all model and device work. */
 internal class ComboSession(
-    private val context: Context,
-    private val settings: ComboSettings,
-    output: SpeechEndpoint,
-    client: RuntimeProcessClient,
-    id: String,
+    private val settings: VoiceSettings,
+    private val client: RuntimeProcessClient,
+    private val thread: String,
+    private val plan: ModelStreamPlan?,
+    private val control: IMainScreenControl,
+    private val bind: (String?) -> Unit,
     private val visible: () -> Boolean,
-    confirm: suspend (LiveEvent.Call, ByteArray) -> Boolean,
-    private val stats: LiveStats,
-    private val caption: (String) -> Unit
+    private val caption: (String) -> Unit,
+    private val stale: String,
+    private val synthesisFailed: String,
+    private val failed: String
 ) {
-    private val execution = LiveExecution(client, id, visible, confirm, stats, caption)
-    private val speaker = StreamSpeaker(output, execution.audio)
-
-    suspend fun run(instructions: String, ready: suspend () -> Unit) = coroutineScope {
-        val model = ComboModel(settings.chat, instructions)
-        val turns = ComboTurns(execution, model::decide) { reply ->
-            val preview = StringBuilder()
-            speaker.speak(reply.onEach {
-                preview.append(it)
-                caption(preview.takeLast(90).toString())
-            })
-        }
-        if (settings.offlineChinese) {
-            ready()
-            launch { execution.frames.monitor() }
-            launch { execution.audio.play() }
-            launch { turns.process() }
-            launch { localRecognition(turns) }
-            return@coroutineScope
-        }
-        val input = StreamSpeech(settings.provider, settings.asr,
-            onPartial = { text ->
-                if (text.isNotBlank()) {
-                    execution.frames.speaking()
-                    turns.partial()
-                    caption(text)
-                }
+    suspend fun run(ready: suspend () -> Unit) = coroutineScope {
+        val audio = LiveAudio()
+        val speaker = StreamSpeaker(checkNotNull(settings.playback), audio)
+        val turns = ComboTurns(
+            plan = plan,
+            run = { request, started ->
+                check(visible())
+                bind(request.requestId)
+                try {
+                    val result = client.conversation(thread, request, {}, started, control)
+                    when {
+                        result.modelRequestFailed || result.status == "error" -> { caption(failed); null }
+                        result.status == "cancelled" -> null
+                        else -> result.response
+                    }
+                } catch (error: Exception) {
+                    client.send("cancelTurn", Bundle().apply { putString("turnId", "turn:" + request.requestId) })
+                    throw error
+                } finally { bind(null) }
             },
-            onFinal = { caption(it); turns.final(it) },
-            onStable = turns::stable)
+            steer = { id, text ->
+                check(visible())
+                client.command("steer", Bundle().apply {
+                    putString("conversationId", thread)
+                    putString("turnId", "turn:" + id)
+                    putString("request", Json.encodeToString(TurnRequest.create(MessageSource.DIRECT, text)))
+                }).getBoolean("result")
+            },
+            rejected = { caption(stale) },
+            interrupt = audio::interrupt,
+            speak = { reply ->
+                check(visible())
+                caption(reply)
+                try {
+                    speaker.speak(flowOf(reply))
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: Exception) {
+                    // Keep the agent available when just the voice service fails.
+                    caption(synthesisFailed)
+                }
+            }
+        )
+        val input = StreamSpeech(AsrProvider.DOUBAO, checkNotNull(settings.recognition),
+            onPartial = { text -> if (text.isNotBlank()) { turns.cut(); caption(text) } },
+            onFinal = { text -> caption(text); turns.final(text) })
         input.run {
             ready()
-            launch { execution.frames.monitor() }
-            launch { execution.audio.play() }
+            launch { audio.play() }
             launch { turns.process() }
             launch {
-                execution.audio.record(16000, { active ->
-                    execution.speech(active)
-                    if (active) turns.cut()
-                }) {
+                audio.record(16000, { if (it) turns.cut() }) {
                     check(visible())
                     input.send(it)
                 }
             }
         }
     }
-
-    // Android owns microphone capture in this mode. Never open a second recorder or ASR socket.
-    private suspend fun localRecognition(turns: ComboTurns) = withContext(Dispatchers.Main) {
-        val recognizer = VoiceInput(context, localSession = true) {
-            execution.speech(true)
-            turns.cut()
-        }
-        try {
-            while (isActive && visible()) {
-                val complete = CompletableDeferred<String>()
-                recognizer.start({ text ->
-                    execution.frames.speaking()
-                    turns.partial()
-                    turns.stable(text)
-                    caption(text)
-                }, { complete.complete(it) }, { error ->
-                    if (error == com.droidance.R.string.voice_no_match) complete.complete("")
-                    else complete.completeExceptionally(IllegalStateException("Local recognition unavailable"))
-                }, {})
-                val text = complete.await()
-                execution.speech(false)
-                if (text.isNotBlank()) caption(text)
-                turns.final(text)
-                delay(if (text.isEmpty()) 300 else 80)
-            }
-            check(!isActive)
-        } finally { recognizer.close() }
-    }
 }
 
-/** Only finalized speech may commit an action. Partial speech can issue one read-only
- * decision request at a time, and its result is bound to both transcript and frame. */
+/** Partial transcripts only interrupt playback. Never resubmit a rejected correction as a new task. */
 internal class ComboTurns(
-    private val execution: LiveExecution,
-    private val decide: suspend (String, ByteArray, List<Pair<String, String>>, (String) -> Unit) -> ComboDecision,
-    private val speak: suspend (Flow<String>) -> Unit
+    private val plan: ModelStreamPlan?,
+    private val run: suspend (TurnRequest, () -> Unit) -> String?,
+    private val steer: suspend (String, String) -> Boolean,
+    private val rejected: () -> Unit,
+    private val interrupt: () -> Unit,
+    private val speak: suspend (String) -> Unit
 ) {
-    private sealed interface Input {
-        data object Cut : Input
-        data class Prefix(val text: String) : Input
-        data class Final(val text: String, val epoch: Long) : Input
+    private sealed interface Event {
+        data object Cut : Event
+        data class Final(val text: String) : Event
+        data class Finished(val reply: String?) : Event
     }
-    // No consumer is attached to speculative text until the transcript and frame match.
-    private class Plan {
-        val frame = CompletableDeferred<ByteArray?>()
-        val parts = Channel<String>(16384)
-        lateinit var result: Deferred<ComboDecision?>
-    }
-    private val inbox = Channel<Input>(64)
-    private val history = ComboHistory()
-    private var partialStarted = false
-    private val stats get() = execution.stats
-    private val frames get() = execution.frames
+    private val events = Channel<Event>(64)
 
-    fun cut() { check(inbox.trySend(Input.Cut).isSuccess) }
-    fun partial() {
-        if (!partialStarted) {
-            partialStarted = true
-            execution.interrupt()
-            cut()
-        }
-    }
-    fun stable(text: String) {
-        if (text.isNotBlank()) check(inbox.trySend(Input.Prefix(text)).isSuccess)
-    }
+    fun cut() { check(events.trySend(Event.Cut).isSuccess) }
     fun final(text: String) {
-        partialStarted = false
-        if (text.isNotBlank()) check(inbox.trySend(Input.Final(text, execution.epoch)).isSuccess)
+        if (text.isNotBlank()) check(events.trySend(Event.Final(text.trim())).isSuccess)
     }
 
     suspend fun process(): Unit = coroutineScope {
-        var task: Job? = null
-        var draft: Plan? = null
-        val earlyCalls = java.util.concurrent.atomic.AtomicInteger()
-        var draftText = ""
-        var started = false
-        suspend fun begin() {
-            if (started) return
-            task?.cancelAndJoin()
-            execution.audio.interrupt()
-            started = true
-            earlyCalls.set(0)
-        }
-        for (input in inbox) {
-            when (input) {
-                Input.Cut -> {
-                    draft?.result?.cancel()
-                    draft = null
-                    begin()
+        var playback: Job? = null
+        var active: String? = null
+        var started = CompletableDeferred<Boolean>()
+        var interrupted = false
+        for (event in events) {
+            if (event !is Event.Finished) {
+                if (playback != null) {
+                    playback.cancel()
+                    playback = null
+                    interrupt()
                 }
-                is Input.Prefix -> {
-                    if (draft != null && input.text == draftText) continue
-                    begin()
-                    draft?.result?.cancel()
-                    draft = null
-                    if (input.text.length < 3 || earlyCalls.get() >= 2) continue
-                    draftText = input.text
-                    val context = history.snapshot()
-                    draft = startPlan(input.text, context, early = true) {
-                        // Prepare the screen locally during the speech stability window.
-                        val startedAt = SystemClock.elapsedRealtime()
-                        frames.latest()
-                        delay((150L - (SystemClock.elapsedRealtime() - startedAt)).coerceAtLeast(0))
-                        earlyCalls.incrementAndGet()
-                        frames.latest()
+            }
+            when (event) {
+                Event.Cut -> interrupted = true
+                is Event.Final -> {
+                    val target = active
+                    if (target != null) {
+                        if (!started.await() || !steer(target, event.text)) rejected()
+                        else interrupted = false
+                        continue
+                    }
+                    interrupted = false
+                    val request = TurnRequest.create(MessageSource.DIRECT, event.text, modelPlan = plan,
+                        executionSpace = ExecutionSpace.MAIN_SCREEN)
+                    active = request.requestId
+                    val gate = CompletableDeferred<Boolean>()
+                    started = gate
+                    launch {
+                        val reply = try { run(request) { gate.complete(true) } }
+                            finally { gate.complete(false) }
+                        events.send(Event.Finished(reply))
                     }
                 }
-                is Input.Final -> {
-                    begin()
-                    if (draftText != input.text) draft?.result?.cancel()
-                    val pending = draft.takeIf { draftText == input.text }
-                    draft = null
-                    started = false
-                    val token = input.epoch
-                    task = launch {
-                        try {
-                            if (withTimeoutOrNull(900) {
-                                    while (execution.hearing && token == execution.epoch) delay(25)
-                                    true
-                                } != true || !execution.valid(token)) return@launch
-                            runTurn(input.text, token, pending)
-                        } finally {
-                            pending?.result?.cancel()
-                        }
-                    }
+                is Event.Finished -> {
+                    active = null
+                    if (!interrupted && !event.reply.isNullOrBlank()) playback = launch { speak(event.reply) }
                 }
             }
         }
-    }
-
-    private fun CoroutineScope.startPlan(
-        text: String, context: List<Pair<String, String>>, early: Boolean, capture: suspend () -> ByteArray
-    ): Plan {
-        val plan = Plan()
-        plan.result = async {
-            try {
-                val frame = capture()
-                plan.frame.complete(frame)
-                stats.images.incrementAndGet()
-                if (early) stats.speculative.incrementAndGet()
-                decide(text, frame, context) { check(plan.parts.trySend(it).isSuccess) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!early) throw e
-                null
-            } finally {
-                plan.parts.close()
-                plan.frame.complete(null)
-            }
-        }
-        return plan
-    }
-
-    private suspend fun respond(plan: Plan, token: Long): ComboDecision? = coroutineScope {
-        val first = plan.parts.receiveCatching().getOrNull() ?: return@coroutineScope plan.result.await()
-        val committed = CompletableDeferred<Unit>()
-        val playback = launch {
-            if (!execution.valid(token)) return@launch
-            speak(flow {
-                emit(first)
-                for (part in plan.parts) emit(part)
-                committed.await()
-            }.onEach { if (!execution.valid(token)) throw CancellationException() })
-        }
-        val decision = plan.result.await()
-        if (decision == null || decision.calls.isNotEmpty()) {
-            playback.cancelAndJoin()
-            execution.audio.interrupt()
-            // Never replay a partially spoken answer on a failed speculative connection.
-            checkNotNull(decision)
-        } else {
-            // Keep completed replies in context even when the next turn cuts off playback.
-            history.reply(decision.reply)
-            committed.complete(Unit)
-        }
-        decision
-    }
-
-    private suspend fun runTurn(text: String, token: Long, pending: Plan?) {
-        history.begin(text)
-        val seen = mutableSetOf<String>()
-        repeat(24) { step ->
-            if (!execution.valid(token)) return
-            val early = pending.takeIf { step == 0 }
-            val expected = early?.frame?.await()
-            val frame = frames.latest()
-            if (!execution.valid(token)) return
-            val reused = if (early != null && frame.contentEquals(expected)) {
-                respond(early, token)?.also { stats.reused.incrementAndGet() }
-            } else {
-                early?.result?.cancel()
-                null
-            }
-            val decision = reused ?: coroutineScope {
-                checkNotNull(respond(startPlan(text, history.snapshot(), early = false) { frame }, token))
-            }
-            if (!execution.valid(token)) return
-            if (decision.calls.isEmpty()) return
-            check(decision.calls.all { seen.add(it.id) })
-            val receipts = execution.execute(decision.calls, frame, token)
-            if (!execution.valid(token)) return
-            history.receipts(decision.calls.zip(receipts).map { (call, receipt) ->
-                val stage = call.arguments.optString("reason").takeIf { it.isNotBlank() }
-                listOfNotNull(stage, call.name, receipt).joinToString(" · ")
-            })
-            if (receipts.any { it == "rejected" || it == "input failed" } || receipts.all { it == "withheld" }) return
-        }
-        error("Live step limit")
-    }
-}
-
-/** In-memory only. Each finalized utterance occupies one slot, even across a long action sequence. */
-internal class ComboHistory {
-    private val past = ArrayDeque<Pair<String, String>>()
-    private var request: String? = null
-    private val steps = ArrayDeque<String>()
-    private var answer: String? = null
-
-    fun begin(text: String) {
-        current()?.let {
-            past.addLast(it)
-            if (past.size > MAX_TURNS) past.removeFirst()
-        }
-        request = text
-        steps.clear()
-        answer = null
-    }
-
-    fun receipts(items: List<String>) {
-        items.forEach {
-            steps.addLast(it)
-            if (steps.size > MAX_STEPS) steps.removeFirst()
-        }
-    }
-
-    fun reply(text: String) {
-        answer = text
-    }
-
-    private fun current(): Pair<String, String>? {
-        val spoken = request ?: return null
-        val summary = answer ?: steps.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: return null
-        return spoken.take(2048) to summary.take(2048)
-    }
-
-    fun snapshot() = (past + listOfNotNull(current())).takeLast(MAX_TURNS)
-
-    companion object {
-        const val MAX_TURNS = 8
-        private const val MAX_STEPS = 8
     }
 }

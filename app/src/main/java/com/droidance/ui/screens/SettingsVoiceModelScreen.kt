@@ -14,7 +14,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -25,30 +24,12 @@ import com.droidance.R
 import com.droidance.ui.components.DroidanceDropdownMenu
 import com.droidance.ui.icons.DroidanceIcons
 import com.droidance.ui.theme.AppShapes
-import com.droidance.voice.AsrProvider
-import com.droidance.voice.ComboSettings
-import com.droidance.voice.LiveEndpoint
 import com.droidance.voice.LiveMode
-import com.droidance.voice.SpeechEndpoint
-import com.droidance.voice.TtsProvider
+import com.droidance.voice.VoiceProvider
 import com.droidance.voice.VoiceSettings
-import com.droidance.voice.validOutput
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private const val GEMINI_URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-private val livePresets = listOf(
-    LiveEndpoint("qwen", "wss://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime", "", "qwen3.8-omni-flash-realtime", "Tina"),
-    LiveEndpoint("openai", "wss://api.openai.com/v1/realtime", "", "gpt-realtime-2.1", "marin"),
-    LiveEndpoint("gemini", GEMINI_URL, "", "gemini-4-live", "Kore"),
-    LiveEndpoint("gemini", GEMINI_URL, "", "gemini-3.8-live", "Kore"),
-    LiveEndpoint("doubao", "wss://openspeech.bytedance.com/api/v3/realtime", "", "1.3.0.0", "zh_female_vv_jupiter_bigtts")
-)
-
-private val dictationPreset = SpeechEndpoint(
-    "https://api.openai.com/v1/audio/transcriptions", "", "gpt-4o-mini-transcribe"
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,7 +39,6 @@ fun SettingsVoiceModelScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var saved by remember { mutableStateOf<VoiceSettings?>(null) }
     var draft by remember { mutableStateOf(VoiceSettings()) }
-    var mode by remember { mutableStateOf(LiveMode.REALTIME) }
     var busy by remember { mutableStateOf(true) }
     var error by remember { mutableIntStateOf(0) }
     fun update(value: VoiceSettings) {
@@ -82,34 +62,22 @@ fun SettingsVoiceModelScreen(onBack: () -> Unit) {
             .onSuccess {
                 saved = it
                 draft = it
-                mode = it.liveMode ?: if (it.combo != null && it.live == null) LiveMode.COMBO else LiveMode.REALTIME
             }
             .onFailure { error = R.string.speech_models_read_error }
         busy = false
     }
 
     fun save() {
-        val original = saved ?: return
-        // Keep the other mode intact if its editor was left half filled.
-        val next = when (mode) {
-            LiveMode.REALTIME -> draft.copy(
-                liveMode = mode.takeIf { draft.live != null },
-                combo = if (draft.combo?.valid() == false) original.combo else draft.combo,
-                output = if (!draft.readReplies && draft.output?.validOutput() == false) original.output else draft.output
-            )
-            LiveMode.COMBO -> draft.copy(
-                liveMode = mode.takeIf { draft.combo != null },
-                live = if (VoiceSettings(live = draft.live).valid()) draft.live else original.live
-            )
-        }
-        if (!next.valid()) {
+        val next = draft
+        val clearing = saved?.keyFor(next.provider)?.isNotBlank() == true && next.keyFor(next.provider).isEmpty()
+        if (!next.valid() || (!next.configured && !clearing)) {
             error = R.string.speech_models_invalid
             return
         }
         error = 0
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { runCatching { VoiceSettings.save(appContext, next) } }
+            val result = withContext(Dispatchers.IO) { runCatching { VoiceSettings.save(appContext, if (clearing) next.copy(readReplies = false) else next) } }
             busy = false
             if (result.isSuccess) onBack() else error = R.string.speech_models_error
         }
@@ -165,24 +133,47 @@ fun SettingsVoiceModelScreen(onBack: () -> Unit) {
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (error != 0) Text(stringResource(error), color = MaterialTheme.colorScheme.error)
             if (editorReady) {
+                val mode = draft.liveMode
+                val provider = draft.provider
                 TabRow(selectedTabIndex = mode.ordinal) {
                     LiveMode.entries.forEach { option ->
-                        Tab(selected = option == mode, onClick = { mode = option; error = 0 },
+                        Tab(selected = option == mode, onClick = { update(draft.copy(liveMode = option)) },
                             text = { Text(stringResource(if (option == LiveMode.COMBO)
                                 R.string.combo_title else R.string.live_native)) })
                     }
                 }
-                Disclosure(mode, draft)
-                when (mode) {
-                    LiveMode.REALTIME -> RealtimeEditor(draft.live) { update(draft.copy(live = it)) }
-                    LiveMode.COMBO -> ComboEditor(draft.combo) { update(draft.copy(combo = it)) }
-                }
-                if (mode == LiveMode.COMBO || draft.readReplies) {
-                    OutputEditor(draft, ::update)
+                VoiceCard {
+                    val labels = listOf(stringResource(R.string.voice_doubao), stringResource(R.string.voice_openai))
+                    if (mode == LiveMode.COMBO) {
+                        Text(labels.first(), style = MaterialTheme.typography.titleMedium)
+                    } else {
+                        VoiceProviderMenu(labels[provider.ordinal], labels) {
+                            update(draft.copy(realtimeProvider = VoiceProvider.entries[it]))
+                        }
+                    }
+                    key(provider) {
+                        var edit by remember { mutableStateOf(false) }
+                        if (draft.isModelKey(provider) && !edit) {
+                            TextButton(onClick = { edit = true }) {
+                                Text(stringResource(R.string.voice_reusing_key))
+                            }
+                        } else {
+                            KeyField(if (draft.isModelKey(provider)) "" else draft.keyFor(provider)) {
+                                update(draft.withKey(provider, it))
+                            }
+                            if (draft.hasModelKey(provider)) {
+                                TextButton(onClick = { edit = false; update(draft.useModelKey(provider)) }) {
+                                    Text(stringResource(R.string.voice_use_model_key))
+                                }
+                            }
+                        }
+                    }
+                    Text(if (mode == LiveMode.COMBO) stringResource(R.string.combo_disclosure)
+                        else stringResource(R.string.live_disclosure, provider.endpoint.model, provider.host),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 VoiceCard {
-                    Text(stringResource(R.string.voice_chat), style = MaterialTheme.typography.titleSmall)
-                    DictationEditor(draft, ::update)
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                         Text(stringResource(R.string.voice_read_replies), Modifier.weight(1f))
                         Switch(draft.readReplies, { update(draft.copy(readReplies = it)) })
@@ -201,129 +192,11 @@ private fun VoiceCard(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun Disclosure(mode: LiveMode, settings: VoiceSettings) {
-    fun host(url: String) = android.net.Uri.parse(url).host.orEmpty()
-    val text = when (mode) {
-        LiveMode.REALTIME -> settings.live?.let { stringResource(R.string.live_disclosure, it.model, host(it.url)) }
-        LiveMode.COMBO -> settings.combo?.let {
-            stringResource(if (it.offlineChinese) R.string.combo_local_disclosure else R.string.combo_disclosure,
-                if (it.offlineChinese) stringResource(R.string.asr_local_zh) else host(it.asr.url),
-                it.chat.model, host(it.chat.url), settings.output?.let { out -> host(out.url) }
-                    ?: stringResource(R.string.speech_models_none))
-        }
-    }
-    if (text != null) Text(text, style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-}
-
-@Composable
-private fun RealtimeEditor(live: LiveEndpoint?, change: (LiveEndpoint?) -> Unit) = VoiceCard {
-    val labels = listOf(stringResource(R.string.speech_models_none)) +
-        stringArrayResource(R.array.speech_models_providers)
-    val index = livePresets.indexOfFirst { it.provider == live?.provider && it.model == live.model }
-        .takeIf { it >= 0 } ?: livePresets.indexOfFirst { it.provider == live?.provider }
-    VoiceProviderMenu(labels[index + 1], labels) {
-        if (it != index + 1) change(livePresets.getOrNull(it - 1))
-    }
-    if (live != null) key(index) {
-        EndpointFields(SpeechEndpoint(live.url, live.key, live.model, live.voice), "WSS", hasVoice = true) {
-            change(live.copy(url = it.url, key = it.key, model = it.model, voice = it.voice))
-        }
-    }
-}
-
-@Composable
-private fun ComboEditor(value: ComboSettings?, change: (ComboSettings?) -> Unit) {
-    val pair = value ?: ComboSettings()
-    VoiceCard {
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text(stringResource(R.string.combo_chat), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            if (value != null) TextButton(onClick = { change(null) }) {
-                Text(stringResource(R.string.voice_clear_combo))
-            }
-        }
-        EndpointFields(pair.chat, "HTTPS") { change(pair.copy(chat = it)) }
-    }
-    VoiceCard {
-        Text(stringResource(R.string.combo_asr), style = MaterialTheme.typography.titleSmall)
-        val labels = AsrProvider.entries.map { provider ->
-            stringResource(when (provider) {
-                AsrProvider.SONIOX -> R.string.asr_soniox
-                AsrProvider.QWEN -> R.string.asr_qwen
-                AsrProvider.DOUBAO -> R.string.asr_doubao
-            })
-        } + stringResource(R.string.asr_local_zh)
-        VoiceProviderMenu(if (pair.offlineChinese) labels.last() else labels[pair.provider.ordinal], labels) {
-            change(if (it == labels.lastIndex) pair.copy(offlineChinese = true)
-                else pair.select(AsrProvider.entries[it]).copy(offlineChinese = false))
-        }
-        if (pair.offlineChinese) Text(stringResource(R.string.asr_local_hint), style = MaterialTheme.typography.bodySmall)
-        else key(pair.provider) {
-            EndpointFields(pair.asr, "WSS") { change(pair.copy(asr = it)) }
-        }
-    }
-}
-
-@Composable
-private fun OutputEditor(value: VoiceSettings, change: (VoiceSettings) -> Unit) = VoiceCard {
-    Text(stringResource(R.string.speech_models_speak), style = MaterialTheme.typography.titleSmall)
-    val labels = listOf(stringResource(R.string.speech_models_none)) + TtsProvider.entries.map { provider ->
-        stringResource(when (provider) {
-            TtsProvider.COMPATIBLE -> R.string.speech_models_custom
-            TtsProvider.QWEN -> R.string.tts_qwen
-            TtsProvider.DOUBAO -> R.string.tts_doubao
-        })
-    }
-    VoiceProviderMenu(labels[(value.output?.tts?.ordinal ?: -1) + 1], labels) {
-        change(value.selectOutput(TtsProvider.entries.getOrNull(it - 1)))
-    }
-    value.output?.let { out ->
-        key(out.tts) {
-            EndpointFields(out, out.tts.scheme.uppercase(), hasVoice = true) { change(value.copy(output = it)) }
-        }
-    }
-}
-
-@Composable
-private fun DictationEditor(value: VoiceSettings, change: (VoiceSettings) -> Unit) {
-    val labels = listOf(R.string.speech_models_none, R.string.speech_models_custom, R.string.asr_local_zh)
-        .map { stringResource(it) }
-    val index = when {
-        value.offlineDictation -> 2
-        value.input != null -> 1
-        else -> 0
-    }
-    Text(stringResource(R.string.speech_models_transcribe), style = MaterialTheme.typography.labelLarge)
-    VoiceProviderMenu(labels[index], labels) {
-        change(value.copy(input = if (it == 1) value.input ?: dictationPreset else null, offlineDictation = it == 2))
-    }
-    if (value.offlineDictation) Text(stringResource(R.string.asr_local_hint), style = MaterialTheme.typography.bodySmall)
-    value.input?.let { input ->
-        EndpointFields(input, "HTTPS") { change(value.copy(input = it)) }
-    }
-}
-
-@Composable
-private fun EndpointFields(value: SpeechEndpoint, scheme: String, hasVoice: Boolean = false, change: (SpeechEndpoint) -> Unit) {
+private fun KeyField(value: String, change: (String) -> Unit) {
     var visible by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) }
-    val workspace = "{WorkspaceId}" in value.url
-    if (workspace) Text(stringResource(R.string.speech_models_workspace), style = MaterialTheme.typography.bodySmall)
-    if (workspace || expanded) {
-        VoiceField(value.url, stringResource(R.string.speech_models_url, scheme)) {
-            if (it != value.url) {
-                expanded = true
-                change(value.copy(url = it, key = ""))
-            }
-        }
-        VoiceField(value.model, stringResource(R.string.speech_models_id)) { change(value.copy(model = it)) }
-        if (hasVoice) {
-            VoiceField(value.voice, stringResource(R.string.speech_models_voice)) { change(value.copy(voice = it)) }
-        }
-    }
     OutlinedTextField(
-        value = value.key,
-        onValueChange = { change(value.copy(key = it.trim())) },
+        value = value,
+        onValueChange = { change(it.trim()) },
         modifier = Modifier.fillMaxWidth(),
         label = { Text(stringResource(R.string.speech_models_key)) },
         singleLine = true,
@@ -338,9 +211,6 @@ private fun EndpointFields(value: SpeechEndpoint, scheme: String, hasVoice: Bool
             }
         }
     )
-    TextButton(onClick = { expanded = !expanded }) {
-        Text(stringResource(R.string.voice_endpoint_details, value.model, android.net.Uri.parse(value.url).host.orEmpty()))
-    }
 }
 
 @Composable
@@ -364,17 +234,4 @@ private fun VoiceProviderMenu(current: String, options: List<String>, onSelect: 
             }
         }
     }
-}
-
-@Composable
-private fun VoiceField(value: String, label: String, onValueChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { onValueChange(it.trim()) },
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text(label) },
-        singleLine = true,
-        shape = AppShapes.Control,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii)
-    )
 }

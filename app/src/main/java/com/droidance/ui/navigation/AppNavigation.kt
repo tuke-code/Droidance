@@ -472,6 +472,7 @@ fun AppNavigation(
                     connectionState = connectionState,
                     onOpenSkill = { skill -> navController.navigate("skills/detail?key=${Uri.encode(skill.selectionKey)}") },
                     onManageSkills = { navController.navigate(SubRoutes.SKILLS) },
+                    onConfigureAgent = { navController.navigate(SubRoutes.PROVIDER_LIST) },
                     onOpenVoiceSettings = { navController.navigate(SubRoutes.SETTINGS_VOICE_MODEL) },
                     initialSkillId = backStackEntry.arguments?.getString("skillId"),
                     initialSkillDraft = backStackEntry.arguments?.getBoolean("skillDraft") ?: false
@@ -494,6 +495,7 @@ fun AppNavigation(
                     connectionState = connectionState,
                     onOpenSkill = { skill -> navController.navigate("skills/detail?key=${Uri.encode(skill.selectionKey)}") },
                     onManageSkills = { navController.navigate(SubRoutes.SKILLS) },
+                    onConfigureAgent = { navController.navigate(SubRoutes.PROVIDER_LIST) },
                     onOpenVoiceSettings = { navController.navigate(SubRoutes.SETTINGS_VOICE_MODEL) }
                 )
             }

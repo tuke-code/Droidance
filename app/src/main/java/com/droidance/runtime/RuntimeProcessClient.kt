@@ -164,8 +164,11 @@ class RuntimeProcessClient @Inject constructor(
     private val speaker by lazy { com.droidance.voice.ReplySpeaker(context) }
 
     suspend fun conversation(conversationId: String, request: TurnRequest,
-        stream: suspend (AssistantStreamChunk) -> Unit, started: () -> Unit): AgentRuntime.RuntimeTurnOutcome {
-        val island = if (request.executionSpace == ExecutionSpace.MAIN_SCREEN) withContext(Dispatchers.Main.immediate) {
+        stream: suspend (AssistantStreamChunk) -> Unit, started: () -> Unit,
+        liveControl: IMainScreenControl? = null): AgentRuntime.RuntimeTurnOutcome {
+        if (liveControl != null) require(request.executionSpace == ExecutionSpace.MAIN_SCREEN &&
+            request.source == MessageSource.DIRECT && !request.speakReply)
+        val island = if (liveControl == null && request.executionSpace == ExecutionSpace.MAIN_SCREEN) withContext(Dispatchers.Main.immediate) {
             require(request.source == MessageSource.DIRECT)
             com.droidance.voice.MainControlIsland(context, this@RuntimeProcessClient, conversationId, request.requestId, request.speakReply)
         } else null
@@ -179,7 +182,7 @@ class RuntimeProcessClient @Inject constructor(
                 putString("conversationId", conversationId)
                 putString("request", Json.encodeToString(request))
                 putString("id", request.requestId)
-            }, stream, started, island?.control)
+            }, stream, started, liveControl ?: island?.control, announceMain = island != null)
             val outcome = Json.decodeFromString<AgentRuntime.RuntimeTurnOutcome>(result)
             withContext(Dispatchers.Main.immediate) {
                 if ((island?.speech ?: request.speakReply) && !outcome.modelRequestFailed &&
@@ -216,7 +219,8 @@ class RuntimeProcessClient @Inject constructor(
     }
 
     private suspend fun runTask(operation: String, arguments: Bundle,
-        stream: suspend (AssistantStreamChunk) -> Unit, started: () -> Unit, control: IMainScreenControl? = null): String = withContext(Dispatchers.IO) {
+        stream: suspend (AssistantStreamChunk) -> Unit, started: () -> Unit, control: IMainScreenControl? = null,
+        announceMain: Boolean = false): String = withContext(Dispatchers.IO) {
         val id = arguments.getString("id")!!
         command("configuration", RuntimeConfigurationSync.snapshot(context))
         if (control == null) command(operation, arguments)
@@ -226,7 +230,7 @@ class RuntimeProcessClient @Inject constructor(
                 putBinder("mainControl", control.asBinder())
             })
         }
-        if (control != null) com.droidance.voice.MainControlIsland.started.emit(Unit)
+        if (announceMain) com.droidance.voice.MainControlIsland.started.emit(Unit)
         var offset = 0
         var notified = false
         while (true) {

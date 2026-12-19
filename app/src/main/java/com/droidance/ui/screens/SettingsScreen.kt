@@ -98,7 +98,11 @@ fun SettingsScreen(
                     SettingsHomeDivider()
                     SettingsNavItem(
                         title = stringResource(R.string.speech_models_title),
-                        value = overview.voiceModel.ifBlank { stringResource(R.string.speech_models_none) },
+                        value = stringResource(when (overview.voiceMode) {
+                            com.droidance.voice.LiveMode.COMBO -> R.string.combo_title
+                            com.droidance.voice.LiveMode.REALTIME -> R.string.live_native
+                            null -> R.string.speech_models_none
+                        }),
                         icon = ImageVector.vectorResource(R.drawable.ic_live_mic),
                         onClick = onNavigateToVoiceModel
                     )

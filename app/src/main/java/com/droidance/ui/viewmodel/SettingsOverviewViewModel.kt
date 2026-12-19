@@ -28,7 +28,7 @@ import javax.inject.Inject
 
 data class SettingsOverview(
     val model: String = "",
-    val voiceModel: String = "",
+    val voiceMode: com.droidance.voice.LiveMode? = null,
     val executionSpace: com.droidance.core.agent.device.ExecutionSpace = com.droidance.core.agent.device.ExecutionSpace.VIRTUAL_SPACE,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val runtimeMode: RuntimeMode? = null,
@@ -67,7 +67,7 @@ class SettingsOverviewViewModel @Inject constructor(
     fun refresh() {
         _overview.value = SettingsOverview(
             model = providers.getDefaultConfig()?.defaultModel.orEmpty(),
-            voiceModel = _overview.value.voiceModel,
+            voiceMode = _overview.value.voiceMode,
             executionSpace = capabilities.requestedSpace(),
             language = languages.getPreference(),
             runtimeMode = generalSettings.runtimeMode(),
@@ -79,9 +79,9 @@ class SettingsOverviewViewModel @Inject constructor(
         )
         viewModelScope.launch {
             val liveModel = withContext(Dispatchers.IO) {
-                VoiceSettings.load(appContext).activeModel.orEmpty()
+                VoiceSettings.load(appContext).takeIf { it.configured }?.liveMode
             }
-            _overview.value = _overview.value.copy(voiceModel = liveModel)
+            _overview.value = _overview.value.copy(voiceMode = liveModel)
         }
     }
 }

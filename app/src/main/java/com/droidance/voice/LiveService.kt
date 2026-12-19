@@ -12,6 +12,9 @@ import android.widget.*
 import androidx.compose.runtime.mutableStateOf
 import com.droidance.DroidanceApp
 import com.droidance.R
+import com.droidance.ui.viewmodel.ComposerModelOption
+import com.droidance.ui.viewmodel.ComposerPreferences
+import com.droidance.ui.viewmodel.composerModelPlan
 import com.droidance.core.device.agent.device.IMainScreenControl
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -57,8 +60,9 @@ class LiveService : Service() {
     private fun visible() = !stopped && island.visible && power.isInteractive &&
         !keyguard.isKeyguardLocked
 
+    @Volatile private var authorizedRequest: String? = null
     private val control = object : IMainScreenControl.Stub() {
-        override fun active(requestId: String) = id == requestId && visible()
+        override fun active(requestId: String) = authorizedRequest == requestId && visible()
         override fun clearTarget(requestId: String, x: Int, y: Int): Boolean =
             active(requestId) && island.bounds?.contains(x, y) == false
     }
@@ -78,45 +82,53 @@ class LiveService : Service() {
                 foreground(title)
                 client.stopSpeech()
                 registerReceiver(off, IntentFilter(Intent.ACTION_SCREEN_OFF))
-                showControls()
+                val settings = withContext(Dispatchers.IO) { VoiceSettings.read(this@LiveService) }
+                check(settings.configured)
+                check(settings.route == intent.getStringExtra("route"))
+                val combo = settings.liveMode == LiveMode.COMBO
+                showControls(combo)
                 withTimeout(2500) { while (!island.visible) delay(16) }
                 check(visible())
                 withContext(Dispatchers.IO) {
-                    val settings = VoiceSettings.read(this@LiveService)
-                    checkNotNull(settings.activeModel)
-                    val combo = settings.liveMode == LiveMode.COMBO
-                    check(settings.route(combo) == intent.getStringExtra("route"))
-                    val args = Bundle().apply {
-                        putBinder("control", control)
-                        putBoolean("main", true)
-                        putString("id", id)
+                    val connected: suspend () -> Unit = {
+                        withContext(Dispatchers.Main) {
+                            MainControlIsland.started.emit(Unit)
+                            val foreground = (application as DroidanceApp).foregroundState.foreground
+                            check(withTimeoutOrNull(3000) { foreground.first { !it } } == false)
+                            delay(350)
+                            check(!foreground.value)
+                            updateCaption(title)
+                        }
                     }
-                    check(client.transfer("liveStart", args).getBoolean("ready"))
-                    try {
-                        val instructions = assets.open("rules/live_voice.md").bufferedReader().use { it.readText() }
-                        withTimeoutOrNull(15 * 60_000L) {
-                            val connected: suspend () -> Unit = {
-                                withContext(Dispatchers.Main) {
-                                    MainControlIsland.started.emit(Unit)
-                                    val foreground = (application as DroidanceApp).foregroundState.foreground
-                                    check(withTimeoutOrNull(3000) { foreground.first { !it } } == false)
-                                    delay(350)
-                                    check(!foreground.value)
-                                    updateCaption(title)
-                                }
+                    withTimeoutOrNull(15 * 60_000L) {
+                        if (combo) {
+                            val thread = requireNotNull(intent.getStringExtra("thread")).also { require(it.isNotBlank()) }
+                            val selected = intent.getStringExtra("provider")?.let {
+                                ComposerModelOption(it, it, requireNotNull(intent.getStringExtra("model")))
                             }
-                            if (combo) {
-                                val extra = assets.open("rules/live_combo.md").bufferedReader().use { it.readText() }
-                                ComboSession(this@LiveService, checkNotNull(settings.combo), checkNotNull(settings.output), client, id,
-                                    ::visible, ::confirm, stats, ::updateCaption).run(instructions + "\n" + extra, connected)
-                            } else {
-                                LiveSession(checkNotNull(settings.live), client, id, ::visible, ::confirm,
+                            val configs = voiceProviders(this@LiveService).getEnabledConfigs()
+                            check(configs.isNotEmpty())
+                            val plan = composerModelPlan(ComposerPreferences(selected), configs)
+                            ComboSession(settings, client, thread, plan, control, { authorizedRequest = it },
+                                ::visible, ::updateCaption, getString(R.string.voice_stale),
+                                getString(R.string.voice_synthesis_failed), getString(R.string.live_agent_failed)).run(connected)
+                        } else {
+                            authorizedRequest = id
+                            val args = Bundle().apply {
+                                putBinder("control", control)
+                                putBoolean("main", true)
+                                putString("id", id)
+                            }
+                            check(client.transfer("liveStart", args).getBoolean("ready"))
+                            try {
+                                val instructions = assets.open("rules/live_voice.md").bufferedReader().use { it.readText() }
+                                LiveSession(checkNotNull(settings.realtime), client, id, ::visible, ::confirm,
                                     stats = stats, caption = ::updateCaption).run(instructions, connected)
+                            } finally {
+                                authorizedRequest = null
+                                runCatching { client.transfer("liveEnd", Bundle().apply { putString("id", id) }) }
                             }
                         }
-                    } finally {
-                        stopped = true
-                        runCatching { client.transfer("liveEnd", Bundle().apply { putString("id", id) }) }
                     }
                 }
             } catch (e: CancellationException) {
@@ -149,7 +161,7 @@ class LiveService : Service() {
         setOnClickListener { click() }
     }
 
-    private fun showControls() {
+    private fun showControls(combo: Boolean) {
         panel.orientation = LinearLayout.VERTICAL
         panel.gravity = Gravity.CENTER
         panel.background = GradientDrawable().apply { setColor(Color.rgb(20, 21, 24)); cornerRadius = dp(24).toFloat() }
@@ -161,17 +173,17 @@ class LiveService : Service() {
         label.maxLines = 2
         label.width = minOf(dp(232), resources.displayMetrics.widthPixels - dp(128)).coerceAtLeast(dp(80))
         label.ellipsize = android.text.TextUtils.TruncateAt.END
-        label.setOnLongClickListener {
+        if (!combo) label.setOnLongClickListener {
             showStats = !showStats
             if (!showStats) label.text = caption
             true
         }
-        scope.launch {
+        if (!combo) scope.launch {
             while (isActive) {
                 if (showStats) {
                     val frames = stats.frames
                     label.text = getString(R.string.live_metrics, frames?.samples ?: 0, stats.images.get(),
-                        stats.actions.get(), stats.actionMs, stats.reused.get(), stats.speculative.get())
+                        stats.actions.get(), stats.actionMs)
                 }
                 delay(500)
             }
