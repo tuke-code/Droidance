@@ -1151,11 +1151,12 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 tool.parameters.keys.forEach { name -> put(name, schemaParameters[i].getValue(name)) }
             }) }
         })
+        // Keep routine checkpoints on the steady low-effort prefix so provider KV-cache stays hot;
+        // elevate to medium only on genuine stalls, revisits, action cycles, or focused recovery.
         val elevateReasoning = when {
             focusedReview -> completionReviewContext.deliveredRounds == 0
             focusedRecovery || finalizationRepair -> observationReplanContext.deliveredRounds == 0
             else -> observationRecovery.takeReplanRequest() ||
-                progressReview ||
                 sameViewVisits >= 2 ||
                 memory.lastDeviceActionStalled ||
                 memory.detectedActionCycle != null

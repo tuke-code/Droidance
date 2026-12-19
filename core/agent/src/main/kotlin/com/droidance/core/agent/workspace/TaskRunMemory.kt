@@ -87,7 +87,7 @@ class TaskRunMemory {
         })
         if (outcomes.size > 3) outcomes.removeFirst()
         ledger.addLast(formatLedgerEntry(call, result))
-        if (ledger.size > 6) ledger.removeFirst()
+        if (ledger.size > 8) ledger.removeFirst()
         val sig = formatActionSignature(call)
         if (sig.isNotBlank()) {
             actionSignatures.addLast(sig)
@@ -137,7 +137,7 @@ class TaskRunMemory {
         }
         val visitCount = visits(hash)
         if (visitCount >= 2) {
-            lines += "WARNING: Returned to a previously seen screen (visit #$visitCount). Do NOT repeat steps already listed above; inspect what changed or try a different control."
+            lines += "WARNING: Returned to a previously seen screen (visit #$visitCount). Do NOT reopen completed filter/sort panels or repeat steps already listed above; advance to unseen items, try a different control, or call done if your notes already satisfy the request."
         }
         if (lastDeviceActionStalled) {
             lines += "WARNING: Last action did not advance the screen (UNCHANGED or not executed). Re-check exact pixel coordinates (or red crosshair offset) or switch method."
@@ -146,7 +146,7 @@ class TaskRunMemory {
             lines += "WARNING: Previous action effect is unknown; verify the current screenshot before retrying."
         }
         if (reviewDue) {
-            lines += "CHECKPOINT: $callsSinceUpdate device steps since last notes update — save completed stages, collected items, or blockers with notes(...) now."
+            lines += "CHECKPOINT: $callsSinceUpdate device steps since last notes update — if your notes already contain the requested findings, call done now; otherwise save newly seen items/stages with notes(...) and move forward (never reopen completed filter/sort controls)."
         }
         return lines.joinToString("\n")
     }
@@ -230,7 +230,11 @@ class TaskRunMemory {
                             "type(\"$txt\")"
                         }
                         "press_key" -> "key(${(a["key"] as? JsonPrimitive)?.contentOrNull.orEmpty()})"
-                        "scroll", "collect" -> "$op(${(a["direction"] as? JsonPrimitive)?.contentOrNull.orEmpty()})"
+                        "scroll", "collect" -> {
+                            val dir = (a["direction"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                            val amt = (a["amount"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                            if (amt.isNotBlank()) "$op($dir,$amt)" else "$op($dir)"
+                        }
                         "wait" -> "wait(${a["until"] ?: a["ms"] ?: ""})"
                         else -> op
                     }

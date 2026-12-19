@@ -1,9 +1,7 @@
 # Device tool descriptions
 
 ## android_read_description
-Read native Android state, ContentProvider data, capabilities, system services, copied text or the bound screen. Start with android_read(op="device") for basic device facts; use other reads for missing fields. Preserve returned source scope, units, capture time and truncation. Full field definitions and examples are available through workspace(op="help", ref="android_read").
-
-For GUI work without a target screen, open the target directly with android_act(op="open") on step 1 (do not call android_read(op="screen") first while Droidance is in front); name resolution happens inside launch, so query apps only for ambiguity or failure. FOREGROUND_IS_DROIDANCE means the assistant UI is in front: open the authorized target. Screen reads use android_read(op="screen"). A crop magnifies retained pixels in its own local pixel dimensions; refresh the full screen if the target is absent, clipped or still loading.
+Read device facts (`op="device"`), Providers, apps, capabilities, services, clipboard, screen (`op="screen"`) or crops (`workspace(op="help", ref="android_read")` for details). For GUI tasks while Droidance is in front, open the app directly with `android_act(op="open")` on step 1; query `apps` only on ambiguity/failure. For tiny/crowded targets only, `crop` and click via `coordinate_ref` using that crop's local `0..pixel_width-1, 0..pixel_height-1` pixels directly (never convert back to full-screen pixels).
 
 ## android_act_description
 Perform a documented native Android action, open a grounded Intent/Deep Link, or mutate a ContentProvider. For op="open", use the installed package/app or exact Intent action, URI and typed extras. For op="content", use insert/update/delete/batch with the Provider arguments. For op="keyboard", visible=true allows the selected native keyboard on the execution display; inspect the frame and tap its observed editor or keyboard controls. visible=false hides it. This mode does not type or submit text. Preserve returned identities and affected-row counts; verify the requested outcome rather than treating launch or mutation delivery as business success.
@@ -21,13 +19,7 @@ Execute an Android sh command or multiline script on the frozen device shell bac
 Use command for the exact Android sh source; do not prepend host-side adb shell. Consult actual capabilities and errors before assuming executables, Root, App-UID permissions or file access. Shell filesystem paths are not workspace paths. Use workspace for task files and program for data-dependent composition. A requested timeout is capped by the remaining invocation budget. expect_screen_change defaults to true; use false for nonvisual work only. It does not prove read-only execution or expand authorization. Display actions use the bound Android tools so input and observation target the same display. A whole shell script produces one execution receipt: the final exit code does not verify every pipeline member or earlier statement. Preserve stdout/stderr and original source references; self-printed success is not independent verification. Nonzero exit may follow partial changes. Cancellation, timeout or unknown delivery requires inspecting actual state before selecting remaining work; never replay the whole script merely to repair output or logs.
 
 ## screen_act_description
-All screen_act coordinates use exact pixel coordinates of the currently displayed screenshot (x in 0..width-1 left-to-right, y in 0..height-1 top-to-bottom). On a user stopping condition, preserve the screen and report it.
-
-On MAIN_SCREEN ignore floating Droidance controls. On VIRTUAL_SPACE use type_text (shortcut or paste_key); the keyboard may remain hidden—never switch system IME, request android_act(op="keyboard", visible=true) for text recovery, or use Shell for focus. Pair a focus tap with type_text(clear=true) for full replacement (clear=false only for insertion), skip correct fields, and verify in the returned frame.
-
-For small or crowded targets, crop with android_read(op="crop") using displayed image pixel bounds and click using coordinate_ref with x,y in that crop's pixel dimensions (0..pixel_width-1, 0..pixel_height-1). If a tap has no visible effect, adjust from the red crosshair, crop or change method instead of nudging blindly. BACK closes overlays.
-
-CAPTCHA and human verification require ask_human or non-success completion; never bypass them.
+How Android interfaces behave: use exact displayed-image pixels (`0..width-1`, `0..height-1`); ignore floating Droidance controls on `MAIN_SCREEN`. On `VIRTUAL_SPACE` use `type_text` (`shortcut`/`paste_key`) even when no keyboard is shown—never switch system IME, call `keyboard(visible=true)` for recovery, or use Shell for focus. Pair a focus tap with `type_text(clear=true)` for replacement (`clear=false` for insertion). `BACK` closes overlays. CAPTCHA/human verification requires `ask_human` or non-success completion.
 
 ## platform_methods
 
@@ -88,7 +80,7 @@ available_capability_index carries collected app facts (device_inventory) and op
 {"retryAfterMs":30000,"missCacheEntries":128,"contextMaxChars":6144,"pageSize":20}
 
 ## device_inventory_contract
-At task entry, device_inventory lists non-system launchable apps from the maintained device cache; index_columns defines each row. Launch resolves names itself. Use android_read(op="apps", query=..., package_name=...) only for ambiguity or a failed launch. A missing or unmatched entry never proves an app is uninstalled; with several candidates choose the grounded exact package or ask. A listed app is not proof that launch, login or the goal succeeded.
+At task entry, `device_inventory` lists non-system launchable apps (`index_columns` defines each row). `android_act(op="open")` resolves names itself; query `android_read(op="apps")` only on ambiguity or launch failure. A listed entry never proves launch or goal success.
 
 ## intent_argument_repair
 For android_act(op="open"), intent_action is an Android Intent action identifier, while action_title is the user-facing description. To open a known installed app's launcher, omit intent_action and use its observed app_name or package_name. If intent_action is explicitly needed, obtain the identifier from the capability/template or use the documented android.intent.action.MAIN launcher action. Example: android_act(op="open", app_name="observed app name", action_title="Open the selected app"). After no_activity_resolved, inspect intent_action in the receipt and repair these arguments; changing to an unrelated market URI or a shell launcher is not a repair of a malformed action. Preserve the virtual execution binding and verify the destination from its returned frame.

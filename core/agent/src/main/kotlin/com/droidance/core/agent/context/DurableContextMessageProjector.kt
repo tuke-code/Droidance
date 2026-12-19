@@ -199,7 +199,7 @@ object DurableContextMessageProjector {
      */
     fun reasoningByRoundId(
         events: List<com.droidance.core.agent.event.AgentEventEnvelope>,
-        maxCharsPerRound: Int = 6_000
+        maxCharsPerRound: Int = 1_200
     ): Map<String, String> {
         val lastSteerSeq = events
             .filter { it.eventKind == com.droidance.core.agent.event.AgentEventKind.USER_STEER }

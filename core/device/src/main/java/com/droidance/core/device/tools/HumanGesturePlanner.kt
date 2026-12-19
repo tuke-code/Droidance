@@ -24,10 +24,10 @@ class HumanGesturePlanner(
 
     fun durationForSpeed(speed: String): Int {
         return when (speed) {
-            "slow" -> 700 + rng.nextInt(300)
-            "normal" -> 350 + rng.nextInt(200)
-            "fast" -> 150 + rng.nextInt(150)
-            else -> 350 + rng.nextInt(200)
+            "slow" -> 500 + rng.nextInt(150)
+            "normal" -> 220 + rng.nextInt(80)
+            "fast" -> 120 + rng.nextInt(60)
+            else -> 220 + rng.nextInt(80)
         }
     }
 
@@ -55,12 +55,12 @@ class HumanGesturePlanner(
             .coerceIn(bounds.left, (bounds.right - 1).coerceAtLeast(bounds.left))
         val safeTop = (bounds.top + regionHeight * (0.12f + rng.nextFloat() * 0.04f)).toInt()
             .coerceIn(bounds.top, (bounds.bottom - 1).coerceAtLeast(bounds.top))
-        val safeBottom = (bounds.bottom - regionHeight * (0.25f - rng.nextFloat() * 0.03f)).toInt()
+        val safeBottom = (bounds.bottom - regionHeight * (0.16f - rng.nextFloat() * 0.02f)).toInt()
             .coerceIn((safeTop + 1).coerceAtMost(bounds.bottom), bounds.bottom)
         val safeHeight = safeBottom - safeTop
         val cy = safeTop + safeHeight / 2 + ((rng.nextFloat() - 0.5f) * safeHeight * 0.15f).toInt()
         val jitter = 1f + (rng.nextFloat() - 0.5f) * 0.2f
-        val duration = 300 + rng.nextInt(250)
+        val duration = 220 + rng.nextInt(80)
 
         return when (direction) {
             "down" -> verticalSwipe(cx, cy, safeTop, safeBottom, safeHeight, ratio, jitter, duration, upwards = true, w = regionWidth)

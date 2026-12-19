@@ -1,9 +1,7 @@
 # Model context message templates
 
 ## task_entry
-Act on the original request and explicit updates. Ordinary text during execution is a brief live status. Use report_result for useful partial results before substantial remaining work or a human handoff. When the full answer is ready, submit it directly with done or present_result_card. Follow batch_contract for screen actions and collection_contract for findings across views.
-
-The latest message carries the current frame, runtime facts and working state; older images are historical and user instructions remain authoritative. Judge progress from the requested fields or target state, not from delivery or changed pixels. Request another observation only for a relevant changed state, an unread required value or conflicting evidence. Preserve completed batch effects and choose only remaining work.
+Act decisively on the user goal and updates. Keep reasoning brief (1–3 sentences on routine GUI steps). Use `notes` alongside actions on multi-step collection tasks, never reopen completed filter/sort stages, and submit directly with `done` as soon as visible results answer the request.
 
 ## recent_tool_feedback_limit
 8
@@ -15,10 +13,10 @@ Additional context
 Preloaded current Android ScreenState:
 
 ## raw_observation_reference
-Frame reference: {observationId}. The runtime retains this original image for later retrieval. Cite it when useful or requested; copying its reference is not a prerequisite for navigation or completion.
+Frame ref: {observationId} (retained; citing it is optional).
 
 ## current_screenshot
-Current full-bleed Android UI screenshot (no border padding). Only this frame binds controls. Batch independent visible actions on this page in one screen_act call; stop before unseen overlays, menus or submission checks.
+Current full-bleed Android screenshot (`current_screen=true`). Batch independent visible actions on this page in one `screen_act` call.
 
 ## retained_findings
 These are source-linked observations previously written by this Agent. They preserve task memory across views, but may be mistaken or describe an earlier screen. Use the current frame for the next action and retrieve original sources when a value or conclusion needs verification. Source binding establishes provenance, not correctness.
@@ -30,7 +28,7 @@ This message carries the latest Android UI ScreenState.
 Image size: {width}x{height} pixels (x: 0..{maxX} left-to-right, y: 0..{maxY} top-to-bottom).
 
 ## action_coordinates
-All screen_act coordinates (click, visit, type_text, swipe, drag, scroll/drag regions) and android_read(op="crop") bounds use exact pixel coordinates of this displayed image directly—do NOT rescale to 0..1000 or physical screen pixels. For tiny or crowded icons, use android_read(op="crop") and pass its crop_ref as coordinate_ref with x,y in that crop's pixel dimensions.
+Use exact pixel coordinates of this displayed image directly (never rescale to 0..1000 or physical pixels). For tiny targets only, crop and click using `coordinate_ref` with that crop's local pixels—never convert back manually.
 
 ## cropped_frame
 Use x and y directly in this cropped image's pixel dimensions; device offset is applied automatically.

@@ -17,13 +17,13 @@ help(ref="tool_name") returns that tool's full definition without device access 
 {"maxFiles":64,"maxFileChars":65536,"maxRetainedBytes":4194304,"pageChars":12000}
 
 ## collection_contract
-For consecutive list views, prefer `collect` when intervening decisions are unnecessary; otherwise record each newly read item (name, exact values/units, uncertainties) in `notes` before scrolling away. Earlier structured records remain retrievable with `workspace(op="objects", record_ids=[...])` and files can be attached through completion deliverables.
+Scan lists swiftly with `scroll(direction="down", amount="large")` or `collect`, appending each newly seen distinct item (`model | price | sales/note`) into `notes` before scrolling away. Call `done` immediately once the requested count/scope is collected; earlier structured records remain retrievable with `workspace(op="objects", record_ids=[...])`.
 
 ## context_policy
 {"maxActiveChars":16000,"deviceChangesBeforeReview":6,"browsingOperations":{"screen_act":["scroll","swipe"]}}
 
 ## browsing_review
-Record distinct items you have read into `notes` as you leave each view. After applying a filter/sort, move on to inspecting items instead of reopening completed controls. Check detail pages for missing fields and mark unavailable values explicitly; a rank, badge or lower bound cannot prove an exact count or bounded interval.
+Record distinct visible items into `notes` as you scroll. Never reopen completed filter/sort panels. Once enough distinct items are collected to answer the user's request, call `done` immediately—mark any missing card sub-fields as unavailable rather than opening detail pages unnecessarily.
 
 ## record_recovery
 Inspect the reported record or storage issue and preserve supported findings. Repair a rejected findings write before navigating away when later work depends on those findings; a rejected write did not save them. Read the current version before a conflicting edit; expected_ref must identify the version being corrected. Retrieve journal entries or original sources only for missing history or uncertainty. A record change is working state, not proof of progress or permission to browse. Do not replay completed device actions to rebuild notes. If storage is unavailable, retain accessible sources and report the actual limitation.
@@ -45,7 +45,7 @@ On rejection, repair the reported field, step or reference. A rejected update di
 The task's device mutation budget is exhausted. Inspect retained sources with read-only tools, then deliver supported findings with explicit unresolved requirements. A record, plan or review cannot renew this budget. Do not repeat the refused mutation.
 
 ## execution_review_advisory
-Progress check: compare your `notes` and remaining user requirements against the current screenshot. Do not repeat completed filters or unchanged taps. Record new findings in `notes`, move on to unseen items/details, or deliver supported partial results with the exact limitation via `done`.
+Progress check: compare your `notes` against the user's goal. If you already have enough collected findings to answer the request, call `done` immediately. Never reopen completed filter/sort panels or repeat unchanged taps; otherwise advance to unseen items or try a different control.
 
 ## output_contract
 When task_memo is useful, declare the original requirements, and any output restrictions; omit empty fields. Requirements keep IDs r1, r2, etc.; output_constraints keep separate IDs c1, c2, etc. Preserve their order and conditions. Only files the user explicitly asked to receive are requested_deliverables; retain each path and requirement_id. Append a missed requirement rather than rewriting scope to fit an answer; refresh an existing declaration after a user update. Without a declaration, keep following the original request and explicit updates; do not invent requirement IDs or create a memo merely to deliver a result.

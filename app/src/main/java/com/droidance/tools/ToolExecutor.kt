@@ -546,6 +546,11 @@ class ToolExecutor @Inject constructor(
                     val captureStarted = SystemClock.elapsedRealtime()
                     var captureSamples = 0L
                     var captureDuration = 0L
+                    val groupCapturePolicy = if (isPureScrollBatch(toolCall)) {
+                        "gesture_capture_policy"
+                    } else {
+                        "action_capture_policy"
+                    }
                     val after = tapFeedback.observeWhileRendering {
                         withContext(observationTiming) {
                             batchProgress.finalObservation?.takeIf {
@@ -553,7 +558,7 @@ class ToolExecutor @Inject constructor(
                                     frame.displayId == deviceBackend.activeDisplayId &&
                                     System.currentTimeMillis() - frame.capturedAtMs in 0..observationSession.postActionReusableFrameTtlMs()
                                 } == true
-                            } ?: observationSession.captureBoundedObservation("action_capture_policy", frameWaitMs,
+                            } ?: observationSession.captureBoundedObservation(groupCapturePolicy, frameWaitMs,
                                 onCapture = { captureSamples++ }, actionEndedAtElapsedMs = batchProgress.lastActionEndedAtElapsedMs,
                                 priorFrame = decisionBefore.takeIf { result.executionStatus == ToolExecutionStatus.SUCCEEDED })
                         }.also { captureDuration = SystemClock.elapsedRealtime() - captureStarted }
@@ -1954,3 +1959,15 @@ private val VIEWPORT_GESTURES = setOf(ScreenBatchOperation.SWIPE, ScreenBatchOpe
 /** Batch operations after which a following click waits for rendering to settle. */
 private val SETTLE_BEFORE_CLICK_AFTER = setOf(ScreenBatchOperation.PRESS_KEY, ScreenBatchOperation.SCROLL,
     ScreenBatchOperation.SWIPE, ScreenBatchOperation.DRAG, ScreenBatchOperation.PATH)
+
+/** Pure viewport scroll/swipe batches settle quickly without click-navigation late-change probes. */
+private fun isPureScrollBatch(toolCall: ToolCall): Boolean {
+    if (toolCall.name != DeviceToolNames.SCREEN_ACT) return false
+    val actions = runCatching {
+        Json.parseToJsonElement(toolCall.arguments).jsonObject["actions"] as? kotlinx.serialization.json.JsonArray
+    }.getOrNull().orEmpty()
+    return actions.isNotEmpty() && actions.all { item ->
+        val op = ((item as? kotlinx.serialization.json.JsonObject)?.get("op") as? JsonPrimitive)?.contentOrNull
+        op == "scroll" || op == "swipe"
+    }
+}
