@@ -104,6 +104,17 @@ private class SystemListener : RecognitionListener {
     }
 }
 
+internal fun offlineVoice(engine: TextToSpeech): android.speech.tts.Voice? {
+    val locale = Locale.getDefault()
+    fun installed(voice: android.speech.tts.Voice) = !voice.isNetworkConnectionRequired &&
+        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in voice.features.orEmpty()
+    // Some engines use vendor language codes for the active voice instead of Android locales.
+    return engine.voices.orEmpty().filter { installed(it) && it.locale.language == locale.language }
+        .maxByOrNull { if (it.locale == locale) 1 else 0 }
+        ?: engine.voice?.takeIf(::installed)
+        ?: engine.defaultVoice?.takeIf(::installed)
+}
+
 internal suspend fun speakLocally(
     context: Context,
     text: String,
@@ -115,11 +126,7 @@ internal suspend fun speakLocally(
     try {
         check(withTimeoutOrNull(10000) { initialized.await() } == TextToSpeech.SUCCESS)
         if (offline) {
-            val locale = Locale.getDefault()
-            val voice = engine.voices.orEmpty()
-                .filter { !it.isNetworkConnectionRequired && it.locale.language == locale.language &&
-                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
-                .maxByOrNull { if (it.locale == locale) 1 else 0 }
+            val voice = offlineVoice(engine)
             check(engine.setVoice(checkNotNull(voice)) == TextToSpeech.SUCCESS)
         }
         check(engine.setSpeechRate(rate) == TextToSpeech.SUCCESS)
