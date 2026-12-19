@@ -25,7 +25,8 @@ internal class LiveExecution(
     private val id: String,
     private val visible: () -> Boolean,
     private val confirm: suspend (LiveEvent.Call, ByteArray) -> Boolean,
-    val stats: LiveStats
+    val stats: LiveStats,
+    private val caption: (String) -> Unit = {}
 ) {
     val frames = LiveFrames(client, id).also { stats.frames = it }
     val audio = LiveAudio()
@@ -97,6 +98,9 @@ internal class LiveExecution(
             if (!valid(token) || !frames.verify(expected)) {
                 results[index] = "screen changed"
                 break
+            }
+            if (!LiveActions.requiresConfirmation(call)) {
+                call.arguments.optString("reason").takeIf(String::isNotBlank)?.let(caption)
             }
             val job = currentCoroutineContext().job
             val ok = frames.act(LiveActions.payload(id, call)) { job.isActive && valid(token) }

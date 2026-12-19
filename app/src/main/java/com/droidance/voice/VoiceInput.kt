@@ -69,8 +69,7 @@ class VoiceInput(
                 if (android.os.Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context))
                     SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
                 else null
-            } else if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context)
-            else null
+            } else null
         }.getOrNull() ?: return onError(R.string.voice_unavailable)
         active = recognizer
         fun failed(message: Int) {

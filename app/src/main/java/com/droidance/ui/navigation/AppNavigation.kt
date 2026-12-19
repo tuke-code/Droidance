@@ -65,6 +65,7 @@ object SubRoutes {
     const val SKILL_DETAIL = "skills/detail?key={key}"
     const val SETTINGS = "settings"
     const val PROVIDER_LIST = "settings/providers"
+    const val SETTINGS_VOICE_MODEL = "settings/voice-model"
     const val PROVIDER_EDIT = "settings/providers/edit"
     const val PROVIDER_EDIT_ID = "settings/providers/edit/{id}"
     const val MEMORY = "settings/memory"
@@ -348,6 +349,7 @@ fun AppNavigation(
                 SettingsScreen(
                     onNavigateBack = { navController.popBackStack() },
                     onNavigateToProviders    = { navController.navigate(SubRoutes.PROVIDER_LIST) },
+                    onNavigateToVoiceModel   = { navController.navigate(SubRoutes.SETTINGS_VOICE_MODEL) },
                     onNavigateToMemory     = { navController.navigate(SubRoutes.MEMORY) },
                     onNavigateToDeviceExecution = { navController.navigate(SubRoutes.SETTINGS_DEVICE_CAPABILITIES) },
                     onNavigateToPermissions = { navController.navigate(SubRoutes.SETTINGS_PERMISSIONS) },
@@ -356,6 +358,11 @@ fun AppNavigation(
                     onNavigateToDataManagement = { navController.navigate(SubRoutes.SETTINGS_DATA_MANAGEMENT) },
                     onNavigateToAbout        = { navController.navigate(SubRoutes.SETTINGS_ABOUT) }
                 )
+            }
+
+            // ====== 语音模型设置 ======
+            composable(SubRoutes.SETTINGS_VOICE_MODEL) {
+                SettingsVoiceModelScreen(onBack = { navController.popBackStack() })
             }
 
             // ====== 设置子页面 ======
@@ -465,6 +472,7 @@ fun AppNavigation(
                     connectionState = connectionState,
                     onOpenSkill = { skill -> navController.navigate("skills/detail?key=${Uri.encode(skill.selectionKey)}") },
                     onManageSkills = { navController.navigate(SubRoutes.SKILLS) },
+                    onOpenVoiceSettings = { navController.navigate(SubRoutes.SETTINGS_VOICE_MODEL) },
                     initialSkillId = backStackEntry.arguments?.getString("skillId"),
                     initialSkillDraft = backStackEntry.arguments?.getBoolean("skillDraft") ?: false
                 )
@@ -485,7 +493,8 @@ fun AppNavigation(
                     onConnectDevice = connectionViewModel::showDetails,
                     connectionState = connectionState,
                     onOpenSkill = { skill -> navController.navigate("skills/detail?key=${Uri.encode(skill.selectionKey)}") },
-                    onManageSkills = { navController.navigate(SubRoutes.SKILLS) }
+                    onManageSkills = { navController.navigate(SubRoutes.SKILLS) },
+                    onOpenVoiceSettings = { navController.navigate(SubRoutes.SETTINGS_VOICE_MODEL) }
                 )
             }
 

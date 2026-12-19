@@ -1,7 +1,7 @@
 <resources>
     <string name="combo_title">组合</string>
     <string name="combo_title_full">独立语音与视觉模型</string>
-    <string name="live_native">原生</string>
+    <string name="live_native">实时</string>
     <string name="combo_chat">视觉决策模型</string>
     <string name="combo_asr">流式识别</string>
     <string name="asr_soniox">Soniox</string>

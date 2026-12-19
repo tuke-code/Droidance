@@ -24,7 +24,7 @@ internal class LiveSession(
     private val caption: (String) -> Unit = {}
 ) {
     private val protocol = LiveProtocol(endpoint)
-    private val execution = LiveExecution(client, id, visible, confirm, stats)
+    private val execution = LiveExecution(client, id, visible, confirm, stats, caption)
     private val audio = execution.audio
     private val frames = execution.frames
     private data class Inbound(val epoch: Long, val events: List<LiveEvent>, val image: ByteArray?)

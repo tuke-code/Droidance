@@ -83,7 +83,8 @@ class LiveService : Service() {
                 check(visible())
                 withContext(Dispatchers.IO) {
                     val settings = VoiceSettings.read(this@LiveService)
-                    val combo = intent.getBooleanExtra("combo", false)
+                    checkNotNull(settings.activeModel)
+                    val combo = settings.liveMode == LiveMode.COMBO
                     check(settings.route(combo) == intent.getStringExtra("route"))
                     val args = Bundle().apply {
                         putBinder("control", control)
@@ -106,7 +107,7 @@ class LiveService : Service() {
                             }
                             if (combo) {
                                 val extra = assets.open("rules/live_combo.md").bufferedReader().use { it.readText() }
-                                ComboSession(this@LiveService, checkNotNull(settings.combo), settings.output, client, id,
+                                ComboSession(this@LiveService, checkNotNull(settings.combo), checkNotNull(settings.output), client, id,
                                     ::visible, ::confirm, stats, ::updateCaption).run(instructions + "\n" + extra, connected)
                             } else {
                                 LiveSession(checkNotNull(settings.live), client, id, ::visible, ::confirm,

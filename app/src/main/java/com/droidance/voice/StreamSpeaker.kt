@@ -3,9 +3,6 @@
 
 package com.droidance.voice
 
-import android.content.Context
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -19,14 +16,12 @@ import okio.BufferedSource
 
 /** Streams PCM in small packets; the playback queue provides backpressure. */
 internal class StreamSpeaker(
-    private val context: Context,
-    private val endpoint: SpeechEndpoint?,
+    private val endpoint: SpeechEndpoint,
     private val audio: LiveAudio
 ) {
     suspend fun speak(text: Flow<String>) {
         val sink = audio.sink()
-        when (endpoint?.tts) {
-            null -> systemSpeech(phrases(text))
+        when (endpoint.tts) {
             TtsProvider.COMPATIBLE -> phrases(text).collect { stream(request(endpoint, it), sink) }
             TtsProvider.QWEN, TtsProvider.DOUBAO -> SynthesisSocket.stream(endpoint, text, sink)
         }
@@ -45,32 +40,6 @@ internal class StreamSpeaker(
             }.await()
         } finally {
             call.cancel()
-        }
-    }
-
-    private suspend fun systemSpeech(phrases: Flow<String>) = withContext(Dispatchers.Main.immediate) {
-        val init = CompletableDeferred<Int>()
-        val tts = TextToSpeech(context.applicationContext) { init.complete(it) }
-        try {
-            check(withTimeoutOrNull(10_000) { init.await() } == TextToSpeech.SUCCESS)
-            check(tts.setLanguage(context.resources.configuration.locales[0]) >= 0)
-            phrases.collect { text ->
-                val done = CompletableDeferred<Boolean>()
-                val id = java.util.UUID.randomUUID().toString()
-                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) = Unit
-                    override fun onDone(utteranceId: String?) { if (utteranceId == id) done.complete(true) }
-                    @Deprecated("Android calls this callback for older engines")
-                    override fun onError(utteranceId: String?) { done.complete(false) }
-                    override fun onStop(utteranceId: String?, interrupted: Boolean) { done.complete(false) }
-                })
-                currentCoroutineContext().ensureActive()
-                check(tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
-                check(withTimeoutOrNull(120_000) { done.await() } == true)
-            }
-        } finally {
-            runCatching { tts.stop() }
-            tts.shutdown()
         }
     }
 

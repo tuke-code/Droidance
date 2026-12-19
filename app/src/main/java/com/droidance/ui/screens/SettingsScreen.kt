@@ -38,6 +38,7 @@ import com.droidance.ui.viewmodel.SettingsOverviewViewModel
 fun SettingsScreen(
     onNavigateBack: () -> Unit = {},
     onNavigateToProviders: () -> Unit = {},
+    onNavigateToVoiceModel: () -> Unit = {},
     onNavigateToMemory: () -> Unit = {},
     onNavigateToDeviceExecution: () -> Unit = {},
     onNavigateToPermissions: () -> Unit = {},
@@ -47,8 +48,6 @@ fun SettingsScreen(
     onNavigateToAbout: () -> Unit = {},
     viewModel: SettingsOverviewViewModel = hiltViewModel()
 ) {
-    var voiceSettings by remember { mutableStateOf(false) }
-    if (voiceSettings) VoiceSettingsDialog { voiceSettings = false }
     val overview by viewModel.overview.collectAsStateWithLifecycle()
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsStateWithLifecycle()
@@ -99,8 +98,9 @@ fun SettingsScreen(
                     SettingsHomeDivider()
                     SettingsNavItem(
                         title = stringResource(R.string.speech_models_title),
+                        value = overview.voiceModel.ifBlank { stringResource(R.string.speech_models_none) },
                         icon = ImageVector.vectorResource(R.drawable.ic_live_mic),
-                        onClick = { voiceSettings = true }
+                        onClick = onNavigateToVoiceModel
                     )
                     SettingsHomeDivider()
                     SettingsNavItem(

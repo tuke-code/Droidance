@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.*
 internal class ComboSession(
     private val context: Context,
     private val settings: ComboSettings,
-    output: SpeechEndpoint?,
+    output: SpeechEndpoint,
     client: RuntimeProcessClient,
     id: String,
     private val visible: () -> Boolean,
@@ -20,8 +20,8 @@ internal class ComboSession(
     private val stats: LiveStats,
     private val caption: (String) -> Unit
 ) {
-    private val execution = LiveExecution(client, id, visible, confirm, stats)
-    private val speaker = StreamSpeaker(context, output, execution.audio)
+    private val execution = LiveExecution(client, id, visible, confirm, stats, caption)
+    private val speaker = StreamSpeaker(output, execution.audio)
 
     suspend fun run(instructions: String, ready: suspend () -> Unit) = coroutineScope {
         val model = ComboModel(settings.chat, instructions)
@@ -115,8 +115,7 @@ internal class ComboTurns(
         lateinit var result: Deferred<ComboDecision?>
     }
     private val inbox = Channel<Input>(64)
-    private val history = mutableListOf<Pair<String, String>>()
-    @Volatile private var finishedAt = 0L
+    private val history = ComboHistory()
     private var partialStarted = false
     private val stats get() = execution.stats
     private val frames get() = execution.frames
@@ -145,10 +144,8 @@ internal class ComboTurns(
         var started = false
         suspend fun begin() {
             if (started) return
-            val continuing = task?.isActive == true
             task?.cancelAndJoin()
             execution.audio.interrupt()
-            if (!continuing && SystemClock.elapsedRealtime() - finishedAt > 5000) history.clear()
             started = true
             earlyCalls.set(0)
         }
@@ -166,7 +163,7 @@ internal class ComboTurns(
                     draft = null
                     if (input.text.length < 3 || earlyCalls.get() >= 2) continue
                     draftText = input.text
-                    val context = history.toList()
+                    val context = history.snapshot()
                     draft = startPlan(input.text, context, early = true) {
                         // Prepare the screen locally during the speech stability window.
                         val startedAt = SystemClock.elapsedRealtime()
@@ -192,7 +189,6 @@ internal class ComboTurns(
                             runTurn(input.text, token, pending)
                         } finally {
                             pending?.result?.cancel()
-                            finishedAt = SystemClock.elapsedRealtime()
                         }
                     }
                 }
@@ -224,7 +220,7 @@ internal class ComboTurns(
         return plan
     }
 
-    private suspend fun respond(plan: Plan, text: String, token: Long): ComboDecision? = coroutineScope {
+    private suspend fun respond(plan: Plan, token: Long): ComboDecision? = coroutineScope {
         val first = plan.parts.receiveCatching().getOrNull() ?: return@coroutineScope plan.result.await()
         val committed = CompletableDeferred<Unit>()
         val playback = launch {
@@ -243,13 +239,14 @@ internal class ComboTurns(
             checkNotNull(decision)
         } else {
             // Keep completed replies in context even when the next turn cuts off playback.
-            remember(text, decision.reply)
+            history.reply(decision.reply)
             committed.complete(Unit)
         }
         decision
     }
 
     private suspend fun runTurn(text: String, token: Long, pending: Plan?) {
+        history.begin(text)
         val seen = mutableSetOf<String>()
         repeat(24) { step ->
             if (!execution.valid(token)) return
@@ -258,27 +255,67 @@ internal class ComboTurns(
             val frame = frames.latest()
             if (!execution.valid(token)) return
             val reused = if (early != null && frame.contentEquals(expected)) {
-                respond(early, text, token)?.also { stats.reused.incrementAndGet() }
+                respond(early, token)?.also { stats.reused.incrementAndGet() }
             } else {
                 early?.result?.cancel()
                 null
             }
             val decision = reused ?: coroutineScope {
-                checkNotNull(respond(startPlan(text, history.toList(), early = false) { frame }, text, token))
+                checkNotNull(respond(startPlan(text, history.snapshot(), early = false) { frame }, token))
             }
             if (!execution.valid(token)) return
             if (decision.calls.isEmpty()) return
             check(decision.calls.all { seen.add(it.id) })
             val receipts = execution.execute(decision.calls, frame, token)
             if (!execution.valid(token)) return
-            remember(text, decision.calls.zip(receipts).joinToString { (call, receipt) -> "${call.name} $receipt" })
+            history.receipts(decision.calls.zip(receipts).map { (call, receipt) ->
+                val stage = call.arguments.optString("reason").takeIf { it.isNotBlank() }
+                listOfNotNull(stage, call.name, receipt).joinToString(" · ")
+            })
             if (receipts.any { it == "rejected" || it == "input failed" } || receipts.all { it == "withheld" }) return
         }
         error("Live step limit")
     }
+}
 
-    private fun remember(text: String, receipt: String) {
-        history.add(text to receipt)
-        if (history.size > 8) history.removeAt(0)
+/** In-memory only. Each finalized utterance occupies one slot, even across a long action sequence. */
+internal class ComboHistory {
+    private val past = ArrayDeque<Pair<String, String>>()
+    private var request: String? = null
+    private val steps = ArrayDeque<String>()
+    private var answer: String? = null
+
+    fun begin(text: String) {
+        current()?.let {
+            past.addLast(it)
+            if (past.size > MAX_TURNS) past.removeFirst()
+        }
+        request = text
+        steps.clear()
+        answer = null
+    }
+
+    fun receipts(items: List<String>) {
+        items.forEach {
+            steps.addLast(it)
+            if (steps.size > MAX_STEPS) steps.removeFirst()
+        }
+    }
+
+    fun reply(text: String) {
+        answer = text
+    }
+
+    private fun current(): Pair<String, String>? {
+        val spoken = request ?: return null
+        val summary = answer ?: steps.takeIf { it.isNotEmpty() }?.joinToString("\n") ?: return null
+        return spoken.take(2048) to summary.take(2048)
+    }
+
+    fun snapshot() = (past + listOfNotNull(current())).takeLast(MAX_TURNS)
+
+    companion object {
+        const val MAX_TURNS = 8
+        private const val MAX_STEPS = 8
     }
 }

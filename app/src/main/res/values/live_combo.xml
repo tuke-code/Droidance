@@ -1,7 +1,7 @@
 <resources>
     <string name="combo_title">Combo</string>
     <string name="combo_title_full">Live with separate speech</string>
-    <string name="live_native">Native</string>
+    <string name="live_native">Realtime</string>
     <string name="combo_chat">Vision model</string>
     <string name="combo_asr">Streaming recognition</string>
     <string name="asr_soniox">Soniox</string>

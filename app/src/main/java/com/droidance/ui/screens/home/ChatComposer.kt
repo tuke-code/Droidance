@@ -132,6 +132,11 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.first
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import com.droidance.voice.VoiceSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.focus.onFocusChanged
@@ -161,6 +166,7 @@ internal fun ChatInputBar(
     onDeleteQueuedMessage: (String) -> Unit = {},
     onSteerQueuedMessage: (String) -> Unit = {},
     onDraftChanged: (Boolean) -> Unit = {},
+    onOpenVoiceSettings: () -> Unit = {},
     onError: (String) -> Unit = {},
     onSendMessage: (String, ConversationSubmissionMode, List<com.droidance.core.agent.RequestedSkill>, Boolean, Boolean) -> Boolean,
     onSendImages: (String, List<Uri>, ConversationSubmissionMode, List<com.droidance.core.agent.RequestedSkill>, Boolean, Boolean) -> Boolean = { _, _, _, _, _, _ -> false }
@@ -333,12 +339,24 @@ internal fun ChatInputBar(
             if (view.hasWindowFocus()) (view.context as? Activity)?.moveTaskToBack(true)
         }
     }
-    var speech by remember { mutableStateOf(false) }
     val liveRunning = com.droidance.voice.LiveService.running.value
-    var liveDialog by remember { mutableStateOf(false) }
+    var readReplies by remember { mutableStateOf(false) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.currentStateFlow.collect { state ->
+            if (state == Lifecycle.State.RESUMED) {
+                readReplies = withContext(Dispatchers.IO) { VoiceSettings.load(context).readReplies }
+            }
+        }
+    }
+    var startingLive by remember { mutableStateOf(false) }
     var dictating by remember { mutableStateOf(false) }
     val hasDraft = inputText.isNotBlank() || pendingImageUris.isNotEmpty() || selectedSkills.isNotEmpty()
-    if (liveDialog) LiveEntry(isEnabled && !isProcessing && !liveRunning) { liveDialog = false }
+    if (startingLive) LiveEntry(
+        enabled = isEnabled && !isProcessing && !liveRunning,
+        onOpenSettings = onOpenVoiceSettings,
+        close = { startingLive = false }
+    )
 
     fun leaveEditor() {
         keyboardActivationRequested = false
@@ -353,8 +371,8 @@ internal fun ChatInputBar(
         val text = skillSubmissionText(inputText, selectedSkills, draftLabel)
         val requestedSkills = selectedSkills.map { it.requestedSkill() }
         val uris = pendingImageUris
-        val accepted = if (uris.isNotEmpty()) onSendImages(text, uris, ConversationSubmissionMode.QUEUE, requestedSkills, false, speech)
-            else onSendMessage(text, ConversationSubmissionMode.QUEUE, requestedSkills, false, speech)
+        val accepted = if (uris.isNotEmpty()) onSendImages(text, uris, ConversationSubmissionMode.QUEUE, requestedSkills, false, readReplies)
+            else onSendMessage(text, ConversationSubmissionMode.QUEUE, requestedSkills, false, readReplies)
         if (!accepted) return
         haptics.confirm()
         keyboardActivationRequested = false
@@ -448,19 +466,19 @@ internal fun ChatInputBar(
                             requestKeyboardActivation()
                         }
                     },
-                shape = RoundedCornerShape(28.dp),
+                shape = RoundedCornerShape(16.dp),
                 isFocused = isInputFocused || dictating
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 ) {
                     ComposerSkillReferences(selectedSkills, isEnabled,
                         onOpen = { skillPreview = it },
                         onRemove = { reference -> selectedSkills = selectedSkills.filterNot { it.selectionKey == reference.selectionKey } })
                     if (dictating) {
-                        VoiceDictation(onDismiss = { dictating = false }) { words ->
+                        VoiceDictation(onDismiss = { dictating = false }, onOpenSettings = onOpenVoiceSettings) { words ->
                             editorState.edit {
                                 val start = selection.min
                                 replace(start, selection.max, words)
@@ -503,8 +521,6 @@ internal fun ChatInputBar(
                                         },
                                         onPickImage = { imagePicker.launch("image/*") },
                                         onDismiss = { showAttachments = false },
-                                        readAloud = speech,
-                                        onToggleRead = { speech = !speech; showAttachments = false },
                                         modelPicker = {
                                             val model = preferences.model ?: modelOptions.firstOrNull()
                                             val auto = stringResource(R.string.composer_model_auto)
@@ -528,25 +544,26 @@ internal fun ChatInputBar(
                             IconButton(onClick = { leaveEditor(); dictating = true },
                                 enabled = isEnabled && !liveRunning, modifier = Modifier.size(ComposerIconButtonSize)) {
                                 Icon(painterResource(R.drawable.ic_live_mic), stringResource(R.string.voice_input),
-                                    Modifier.size(21.dp))
+                                    Modifier.size(17.dp))
                             }
-                            val canAct = isEnabled && !liveRunning && (hasDraft || !isProcessing)
+                            val canAct = isEnabled && !startingLive && !liveRunning && (hasDraft || !isProcessing)
                             IconButton(
                                 onClick = {
                                     if (hasDraft) submitMessage()
-                                    else { leaveEditor(); liveDialog = true }
+                                    else { leaveEditor(); startingLive = true }
                                 },
                                 modifier = Modifier.size(ComposerIconButtonSize),
                                 enabled = canAct
                             ) {
                                 val palette = MaterialTheme.colorScheme
-                                Box(Modifier.size(38.dp).background(palette.onSurface.copy(
+                                Box(Modifier.size(30.dp).background(palette.onSurface.copy(
                                     alpha = if (canAct) 1f else .24f), CircleShape),
                                     contentAlignment = Alignment.Center) {
                                     if (hasDraft) ConversationActionGlyph(R.drawable.ic_conversation_send,
-                                        stringResource(R.string.composer_send), tint = palette.surface)
+                                        stringResource(R.string.composer_send), modifier = Modifier.size(16.dp),
+                                        tint = palette.surface)
                                     else Icon(painterResource(R.drawable.ic_live_wave),
-                                        stringResource(R.string.composer_live), Modifier.size(22.dp), tint = palette.surface)
+                                        stringResource(R.string.composer_live), Modifier.size(16.dp), tint = palette.surface)
                                 }
                             }
                         }
@@ -757,8 +774,6 @@ private fun AttachmentPanel(
     onChooseSkill: () -> Unit,
     onTakePhoto: () -> Unit,
     onPickImage: () -> Unit,
-    readAloud: Boolean,
-    onToggleRead: () -> Unit,
     modelPicker: @Composable () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -774,8 +789,6 @@ private fun AttachmentPanel(
         }
         androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .08f))
-        AttachmentOption(stringResource(if (readAloud) R.string.voice_read_off else R.string.voice_read_on),
-            painterResource(if (readAloud) R.drawable.ic_live_sound else R.drawable.ic_live_mute), onToggleRead)
         modelPicker()
     }
 }

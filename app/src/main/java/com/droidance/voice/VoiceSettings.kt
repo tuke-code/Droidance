@@ -86,9 +86,12 @@ data class ComboSettings(
         (provider != AsrProvider.DOUBAO || asr.model.all { it.code in 33..126 }))
 }
 
-private fun SpeechEndpoint.validOutput() =
+internal fun SpeechEndpoint.validOutput() =
     validEndpoint(url, tts.scheme, key, model) && voice.isNotBlank() &&
         (tts != TtsProvider.DOUBAO || model.all { it.code in 33..126 })
+
+@Serializable
+enum class LiveMode { REALTIME, COMBO }
 
 @Serializable
 data class VoiceSettings(
@@ -97,8 +100,20 @@ data class VoiceSettings(
     val live: LiveEndpoint? = null,
     val combo: ComboSettings? = null,
     val offlineDictation: Boolean = false,
-    private val savedOutputs: Map<TtsProvider, SpeechEndpoint> = emptyMap()
+    private val savedOutputs: Map<TtsProvider, SpeechEndpoint> = emptyMap(),
+    val liveMode: LiveMode? = null,
+    val readReplies: Boolean = false
 ) {
+    // Only a mode explicitly selected in settings may share the screen.
+    internal val activeModel: String?
+        get() = when (liveMode) {
+            LiveMode.REALTIME -> live?.model
+            LiveMode.COMBO -> combo?.chat?.model?.takeIf { output != null }
+            null -> null
+        }
+
+    internal val canDictate get() = input != null || offlineDictation
+
     internal fun selectOutput(next: TtsProvider?): VoiceSettings {
         if (output?.tts == next) return this
         val others = if (next == null) savedOutputs else savedOutputs - next
@@ -116,7 +131,8 @@ data class VoiceSettings(
     }
 
     internal fun valid() =
-        (!offlineDictation || input == null) && combo?.valid() != false && output?.validOutput() != false &&
+        (!readReplies || output != null) && (liveMode == null || activeModel != null) &&
+            (!offlineDictation || input == null) && combo?.valid() != false && output?.validOutput() != false &&
             (input == null || validEndpoint(input.url, "https", input.key, input.model)) &&
             (live == null || validEndpoint(live.url, "wss", live.key, live.model) &&
                 live.voice.isNotBlank())

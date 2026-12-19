@@ -16,9 +16,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.droidance.R
 import com.droidance.voice.VoiceInput
+import com.droidance.voice.VoiceSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
-internal fun VoiceDictation(onDismiss: () -> Unit, onResult: (String) -> Unit) {
+internal fun VoiceDictation(onDismiss: () -> Unit, onOpenSettings: (() -> Unit)? = null, onResult: (String) -> Unit) {
     val context = LocalContext.current
     val window = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
         .filterIsInstance<android.app.Activity>().firstOrNull()?.window
@@ -47,7 +50,14 @@ internal fun VoiceDictation(onDismiss: () -> Unit, onResult: (String) -> Unit) {
         if (it) input.start({ text -> partial = text }, { text -> result(text) }, ::fail) { level -> bars = bars.drop(1) + level }
         else fail(R.string.voice_permission_missing)
     }
-    LaunchedEffect(Unit) { permission.launch(android.Manifest.permission.RECORD_AUDIO) }
+    LaunchedEffect(Unit) {
+        if (withContext(Dispatchers.IO) { VoiceSettings.load(context).canDictate }) {
+            permission.launch(android.Manifest.permission.RECORD_AUDIO)
+        } else if (onOpenSettings != null) {
+            onDismiss()
+            onOpenSettings()
+        } else fail(R.string.voice_unavailable)
+    }
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     DisposableEffect(input, lifecycle) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->

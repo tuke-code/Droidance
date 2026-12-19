@@ -31,7 +31,7 @@ internal class ComboModel(private val endpoint: SpeechEndpoint, private val inst
         require(endpoint.url.startsWith("https://") && utterance.isNotBlank() && frame.isNotEmpty())
         fun message(role: String, content: Any) = JSONObject().put("role", role).put("content", content)
         val messages = JSONArray().put(message("system", instructions))
-        history.takeLast(8).forEach { (spoken, receipt) ->
+        history.takeLast(ComboHistory.MAX_TURNS).forEach { (spoken, receipt) ->
             messages.put(message("user", spoken.take(2048)))
             messages.put(message("assistant", receipt.take(2048)))
         }
