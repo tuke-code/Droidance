@@ -228,10 +228,12 @@ internal class ViewerControlIslandView(
         executing = state == RuntimeIslandPresentation.State.EXECUTING && !manual && !teaching
         if (executing && !wasExecuting) animationStartedAtMs = SystemClock.uptimeMillis()
         statusView.setLabel(label, executing)
-        backView.visibility = if (manual || teaching) View.VISIBLE else View.GONE
-        textInputView.visibility = if ((manual || teaching) && Build.VERSION.SDK_INT >=
+        val idle = state == RuntimeIslandPresentation.State.READY
+        val userControl = manual || teaching || idle
+        backView.visibility = if (userControl) View.VISIBLE else View.GONE
+        textInputView.visibility = if (userControl && Build.VERSION.SDK_INT >=
             Build.VERSION_CODES.UPSIDE_DOWN_CAKE) View.VISIBLE else View.GONE
-        controlView.visibility = if (teaching) View.GONE else View.VISIBLE
+        controlView.visibility = if (teaching || idle) View.GONE else View.VISIBLE
         controlView.setImageResource(
             if (manual) R.drawable.ic_overlay_play else R.drawable.ic_overlay_pause
         )

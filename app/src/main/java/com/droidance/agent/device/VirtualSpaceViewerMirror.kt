@@ -28,7 +28,7 @@ internal class VirtualSpaceViewerMirror(
     data class Target(val binding: SidecarSessionBinding, val parent: SurfaceControl, val width: Int, val height: Int,
         val nativeImeEnabled: Boolean)
     private data class Request(val target: Target?, val revision: Long)
-    private val owner = UUID.randomUUID().toString()
+    val owner = UUID.randomUUID().toString()
     private val lifetime = android.os.Binder()
     private val revision = AtomicLong()
     private val requests = Channel<Request>(Channel.CONFLATED)

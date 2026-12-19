@@ -84,7 +84,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     private static final int INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH = 2;
     private static final int PREVIEW_MAX_WIDTH = 720;
     private static final int PREVIEW_JPEG_QUALITY = 72;
-    public static final int SIDECAR_PROTOCOL_VERSION = 79;
+    public static final int SIDECAR_PROTOCOL_VERSION = 80;
     private static final long MAIN_DIRECT_CAPTURE_TIMEOUT_MS = 1_500L;
     private static final long SHELL_EXEC_TIMEOUT_MS = 8_000L;
     private static final long LIFECYCLE_FRAME_TIMEOUT_MS = 1_500L;
@@ -125,6 +125,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     private volatile SidecarRuntimeSurface runtimeSurface;
     private final SidecarViewerMirror viewerMirror = new SidecarViewerMirror(this::holdViewerDisplayAwake);
     private SidecarViewerIme viewerIme;
+    private String viewerEditorOwner;
     private boolean manualTouchActive;
     // 每次注入记录走了哪条通道：反射成功和"反射失败静默回退 input 命令"对外消息完全一样，
     // 没有这条证据时 debug 包无法区分"注入到了但被忽略"和"通道降级了"。
@@ -1007,9 +1008,12 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     public synchronized boolean setViewerImeEnabled(int targetDisplayId, boolean enabled, String owner, IBinder lifetime) {
         if (!acceptsDisplay(targetDisplayId) || viewerIme == null) return false;
         if (enabled && !viewerMirror.isOwnedBy(owner)) return false;
-        if (enabled && SidecarPlatformCompat.hasOwnDisplayFocus(Build.VERSION.SDK_INT)) {
-            fail("Viewer text entry belongs to the main-screen host on this platform");
-            return false;
+        if (SidecarPlatformCompat.hasOwnDisplayFocus(Build.VERSION.SDK_INT)) {
+            // This display cannot become the global IME target. Only the visible
+            // mirror may forward edits from the physical display's current keyboard.
+            if (enabled) viewerEditorOwner = owner;
+            else if (owner != null && owner.equals(viewerEditorOwner)) viewerEditorOwner = null;
+            return true;
         }
         try {
             viewerIme.setEnabled(enabled, owner, lifetime);
@@ -1018,6 +1022,85 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
         } catch (Exception error) {
             Log.w("ViewerIme", "Viewer IME policy unavailable", error);
             return false;
+        }
+    }
+
+    private synchronized boolean ownsViewerEditor(int id, String owner) {
+        return id > 0 && id == displayId && owner != null && owner.equals(viewerEditorOwner)
+                && viewerMirror.isOwnedBy(owner);
+    }
+
+    @Override
+    public String getViewerEditor(int id, String owner, long requestedSinceMs) {
+        if (!ownsViewerEditor(id, owner)) return null;
+        ManagedShellCommands.Result query = shellCommands.executeInputFocus(java.util.UUID.randomUUID().toString(), 800);
+        if (query.exitCode != 0 || query.stdoutTruncated || query.diagnosticCode != null) return null;
+        InputWindowFocusParser.Result focus = InputWindowFocusParser.parse(query.stdout, id);
+        if (focus.target == null) return null;
+        if (requestedSinceMs > 0) {
+            String token = ViewerImeRequest.windowToken(focus.windowName);
+            if (token == null) return null;
+            ManagedShellCommands.Result window = shellCommands.execute(java.util.UUID.randomUUID().toString(),
+                    "dumpsys window " + token, 800);
+            if (window.exitCode != 0 || window.stdoutTruncated) return null;
+            if (!ViewerImeRequest.requested(window.stdout, id, token)) {
+                // Some releases reject the secondary IME request before updating insets.
+                // Read only the last request header and timestamp, never editor contents.
+                ManagedShellCommands.Result last = shellCommands.execute(java.util.UUID.randomUUID().toString(),
+                        "dumpsys input_method | grep -A1 -E ' TYPE_(SHOW|HIDE) - STATUS_' | tail -2", 800);
+                if (last.exitCode != 0 || last.stdoutTruncated ||
+                        !ViewerImeRequest.requestedDuringTap(last.stdout, focus.windowName, requestedSinceMs)) return null;
+            }
+        }
+        return ownsViewerEditor(id, owner) ? focus.target : null;
+    }
+
+    @Override
+    public boolean editViewer(int id, String owner, String target, String text, int keyCode) {
+        if (target == null || !target.equals(getViewerEditor(id, owner, 0))) return false;
+        synchronized (this) {
+            if (!ownsViewerEditor(id, owner) || !acceptsInteractiveDisplay(id)) return false;
+            try {
+                if (text == null) {
+                    if (keyCode != KeyEvent.KEYCODE_DEL && keyCode != KeyEvent.KEYCODE_FORWARD_DEL &&
+                            keyCode != KeyEvent.KEYCODE_ENTER) return false;
+                    injectKeyCombo(id, new int[] {keyCode}, false);
+                    return true;
+                }
+                if (text.isEmpty() || keyCode != 0) return false;
+                KeyEvent[] keys = text.length() <= 16
+                        ? KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray()) : null;
+                if (keys == null) return pasteViewerCommit(id, text);
+                for (KeyEvent key : keys) {
+                    key.setSource(InputDevice.SOURCE_KEYBOARD);
+                    setInputEventDisplayId(key, id);
+                    injectInputEvent(key);
+                }
+                return true;
+            } catch (Exception failed) {
+                // An uncertain commit must never be replayed.
+                return false;
+            }
+        }
+    }
+
+    /** Unicode clusters are one commit. Keep the old clip unless the user has since copied something else. */
+    private boolean pasteViewerCommit(int id, String text) throws Exception {
+        ClipboardManager clipboard = shellClipboardManager();
+        OriginalClipboard original = readOriginalClipboard(clipboard);
+        if (!original.readable) return false;
+        ClipData clip = ClipData.newPlainText(CLIP_LABEL, text);
+        android.os.PersistableBundle extras = new android.os.PersistableBundle();
+        extras.putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true);
+        clip.getDescription().setExtras(extras);
+        clipboard.setPrimaryClip(clip);
+        try {
+            if (!ClipboardTextVerifier.matches(text, readPrimaryClipText(clipboard))) return false;
+            // WAIT_FOR_FINISH on both key edges orders restoration after normal editor dispatch.
+            injectKeyCombo(id, new int[]{KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_V}, false);
+            return true;
+        } finally {
+            restoreClipboardIfOwned(clipboard, text, original);
         }
     }
 
@@ -1034,6 +1117,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     @Override
     public synchronized boolean endViewerInput(int targetDisplayId) {
         if (!acceptsDisplay(targetDisplayId) || viewerIme == null) return false;
+        viewerEditorOwner = null;
         try { viewerIme.close(); return true; }
         catch (Exception error) {
             Log.w("ViewerIme", "Cannot restore execution IME policy", error);
@@ -1643,6 +1727,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
 
     /** 只回收虚拟屏本身（含唤醒锁与帧通道），不动主屏的运行时浮层。 */
     private synchronized boolean releaseDisplay() {
+        viewerEditorOwner = null;
         if (viewerIme != null) {
             try { viewerIme.close(); }
             catch (Exception error) { logCleanupFailure("hide viewer IME", error); }

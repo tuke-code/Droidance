@@ -1261,6 +1261,16 @@ class VirtualSpaceSidecarBridge @Inject constructor(
     fun setViewerImeEnabled(binding: SidecarSessionBinding, enabled: Boolean, owner: String, lifetime: IBinder): CommandResult =
         callBound("set viewer IME policy", binding) { it.setViewerImeEnabled(binding.displayId, enabled, owner, lifetime) }
 
+    fun viewerEditor(binding: SidecarSessionBinding, owner: String, requestedSinceMs: Long): String? =
+        callBoundValue(binding, markSidecarSuspectOnFailure = false) {
+            it.getViewerEditor(binding.displayId, owner, requestedSinceMs)
+        }.getOrNull()
+
+    fun editViewer(binding: SidecarSessionBinding, owner: String, target: String, text: String?, keyCode: Int): Boolean =
+        callBoundValue(binding, markSidecarSuspectOnFailure = false) {
+            it.editViewer(binding.displayId, owner, target, text, keyCode)
+        }.getOrNull() == true
+
     fun setExecutionImeEnabled(binding: SidecarSessionBinding, enabled: Boolean, owner: String, lifetime: IBinder): CommandResult =
         callBound("set execution IME policy", binding) { it.setExecutionImeEnabled(binding.displayId, enabled, owner, lifetime) }
 

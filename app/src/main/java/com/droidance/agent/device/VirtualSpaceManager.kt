@@ -397,8 +397,7 @@ class VirtualSpaceManager @Inject constructor(
     fun setViewerImeEnabled(binding: SidecarSessionBinding, enabled: Boolean, owner: String,
         lifetime: android.os.IBinder): Boolean = synchronized(viewerImeLock) {
         if (binding != activeBinding()) return@synchronized false
-        val authorized = enabled && binding == viewerImeAuthorizedBinding &&
-            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+        val authorized = enabled && binding == viewerImeAuthorizedBinding
         val result = sidecarBridge.setViewerImeEnabled(binding, authorized, owner, lifetime)
         debugLogManager.appendEvent("virtual_space: viewer_ime requested=$enabled authorized=$authorized ok=${result.ok}")
         if (!result.ok) return@synchronized false
@@ -408,6 +407,7 @@ class VirtualSpaceManager @Inject constructor(
             return@synchronized true
         }
         executionImeOwner = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return@synchronized true
         if (viewerImeHandoffOwner == handoffOwner) return@synchronized true
         val focusActivity = android.content.ComponentName(context, InputFocusHandoffActivity::class.java).flattenToString()
         sidecarBridge.launchActivity(binding, focusActivity).ok.also { if (it) viewerImeHandoffOwner = handoffOwner }
@@ -544,20 +544,14 @@ class VirtualSpaceManager @Inject constructor(
         return result.ok
     }
 
-    fun viewerInputTarget(binding: SidecarSessionBinding): String? {
+    fun viewerInputTarget(binding: SidecarSessionBinding, owner: String, requestedSinceMs: Long): String? {
         if (binding != viewerImeAuthorizedBinding || binding != activeBinding()) return null
-        return sidecarBridge.getInputFocusState(binding.displayId, binding.runtimeMode, binding.backendSessionId)
+        return sidecarBridge.viewerEditor(binding, owner, requestedSinceMs)
     }
 
-    fun injectViewerText(binding: SidecarSessionBinding, target: String, text: String): Boolean {
+    fun editViewer(binding: SidecarSessionBinding, owner: String, target: String, text: String?, keyCode: Int): Boolean {
         if (binding != viewerImeAuthorizedBinding || binding != activeBinding()) return false
-        return sidecarBridge.injectText(binding.displayId, text, false, binding.runtimeMode,
-            binding.backendSessionId, target, com.droidance.core.agent.tools.TextInputMethod.SHORTCUT).ok
-    }
-
-    fun injectViewerKey(binding: SidecarSessionBinding, target: String, keyCode: Int): Boolean {
-        if (viewerInputTarget(binding) != target) return false
-        return injectKey(binding, keyCode)
+        return sidecarBridge.editViewer(binding, owner, target, text, keyCode)
     }
 
     /**

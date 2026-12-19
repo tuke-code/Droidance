@@ -11,9 +11,6 @@ import com.droidance.agent.device.*
 
 
 import android.annotation.SuppressLint
-import android.app.AlertDialog
-import android.content.Context
-import android.content.DialogInterface
 import androidx.compose.ui.graphics.toArgb
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -25,13 +22,11 @@ import android.view.Display
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -101,7 +96,9 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
     private var currentRightInsetPx = 0
 
     private lateinit var navigationBackground: View
-    private lateinit var previewView: SurfaceView
+    private lateinit var previewView: ViewerKeyboardSurface
+    private var editorProbe: kotlinx.coroutines.Job? = null
+    private var hostImeBottomInsetPx = 0
     private lateinit var viewerMirror: VirtualSpaceViewerMirror
     private var viewerVisible = false
     private var previewSurfaceReady = false
@@ -122,16 +119,14 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
     private var lastManualState: Boolean? = null
     private var frameFailures = 0
     private var displayContentState = VirtualDisplayContentState.UNAVAILABLE
-    private val touchSamples = Channel<TouchSample>(Channel.UNLIMITED)
-    private val pendingTouchSamples = AtomicInteger(0)
+    private val viewerInputs = Channel<ViewerInput>(Channel.UNLIMITED)
+    private val pendingInputs = AtomicInteger(0)
     private val touchInjectionFailures = AtomicInteger(0)
     private val pendingLearningCaptures = AtomicInteger(0)
     private var closingTeachingSession = false
     private var stopRequested = false
     private var returningToResult = false
     private var backDispatchInFlight = false
-    private var textInputDialog: AlertDialog? = null
-    private var textInputOpening = false
     private val performanceTracker = VirtualSpaceViewerPerformanceTracker()
     private val density: Float get() = resources.displayMetrics.density
 
@@ -148,7 +143,6 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
         // remains on the virtual display. It must own main-display focus; otherwise
         // covering MainActivity leaves the process with no focused window and the
         // system reports an input-dispatch ANR when the viewer is closed.
-        // On Android 14+, manual text is entered here so the virtual display never needs top focus.
         WindowCompat.setDecorFitsSystemWindows(window, false)
         @Suppress("DEPRECATION")
         window.statusBarColor = Color.TRANSPARENT
@@ -176,7 +170,16 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
             override fun handleOnBackPressed() = sendVirtualBack("system")
         })
         lifecycleScope.launch(Dispatchers.IO) {
-            for (sample in touchSamples) {
+            for (input in viewerInputs) {
+                if (input is ViewerEdit) {
+                    try {
+                        sendViewerEdit(input)
+                    } finally {
+                        pendingInputs.decrementAndGet()
+                    }
+                    continue
+                }
+                val sample = input as TouchSample
                 val dispatchStartedAtMs = SystemClock.uptimeMillis()
                 try {
                     sample.beforeFrame?.complete(virtualSpaceManager.captureLatestPreviewJpeg())
@@ -193,7 +196,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
                     }
                 } finally {
                     sample.beforeFrame?.complete(null)
-                    pendingTouchSamples.decrementAndGet()
+                    pendingInputs.decrementAndGet()
                     performanceTracker.recordTouchDispatched(
                         queueLagMs = dispatchStartedAtMs - sample.queuedAtMs,
                         injectionMs = SystemClock.uptimeMillis() - dispatchStartedAtMs
@@ -209,7 +212,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
                         delay(CONTENT_INSPECTION_INTERVAL_MS)
                     }
                 }
-                launch {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) launch {
                     while (isActive) {
                         refreshNativeImeInsets()
                         delay(NATIVE_IME_INSPECTION_INTERVAL_MS)
@@ -222,7 +225,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
                 }
                 launch {
                     combine(agentRuntime.currentTaskTitle, agentRuntime.state,
-                        agentRuntime.manualTakeoverAvailable) { _, _, _ -> Unit }
+                        agentRuntime.manualTakeoverAvailable, agentRuntime.isMobileUseTaskActive) { _, _, _, _ -> Unit }
                         .collect {
                             refreshControlState()
                             markIslandActive()
@@ -253,7 +256,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
     // Keep the mirror and its IME owner until the viewer actually leaves the screen.
     override fun onStop() {
         viewerVisible = false
-        textInputDialog?.dismiss()
+        closeViewerKeyboard()
         virtualSpaceManager.authorizeViewerIme(null)
         displayedBinding = null
         if (::viewerMirror.isInitialized) viewerMirror.update(null)
@@ -264,7 +267,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        touchSamples.close()
+        viewerInputs.close()
         if (::viewerMirror.isInitialized) viewerMirror.close()
         super.onDestroy()
     }
@@ -299,7 +302,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
         }
 
         window.attributes = window.attributes.apply { preferredRefreshRate = 60f }
-        previewView = SurfaceView(this@VirtualSpaceViewerActivity).apply {
+        previewView = ViewerKeyboardSurface(this, ::enqueueEdit).apply {
             setOnTouchListener(buildTouchListener())
             holder.addCallback(object : SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
@@ -311,6 +314,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
                 }
                 override fun surfaceDestroyed(holder: SurfaceHolder) {
                     previewSurfaceReady = false
+                    closeViewerKeyboard()
                     displayedBinding = null
                     viewerMirror.update(null)
                 }
@@ -410,7 +414,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
         // Its placement stays shared with the collapsed runtime island.
         islandView = ViewerControlIslandView(
             this, ::closeViewer, onBack = { sendVirtualBack("island") }, onToggle = ::toggleTakeover,
-            onTextInput = ::showTextInput,
+            onTextInput = { if (previewView.editing) closeViewerKeyboard() else openViewerKeyboard(explicit = true) },
             onStop = ::stopTaskFromIsland,
             onDragStart = ::beginIslandDrag, onDragMove = ::dragIslandTo, onDragEnd = ::endIslandDrag
         )
@@ -450,6 +454,19 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
                 WindowInsetsCompat.Type.navigationBars()
             )
             hostNavigationBottomInsetPx = navInsets.bottom
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val bottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+                if (bottom != hostImeBottomInsetPx) {
+                    hostImeBottomInsetPx = bottom
+                    if (bottom == 0) closeViewerKeyboard()
+                    // Fit the complete mirrored display above the host keyboard. The touch
+                    // mapper and the compositor both use the resulting SurfaceView size.
+                    val layout = previewContainer.layoutParams as FrameLayout.LayoutParams
+                    layout.bottomMargin = bottom
+                    previewContainer.layoutParams = layout
+                    navigationBackground.visibility = if (bottom > 0) View.GONE else View.VISIBLE
+                }
+            }
             (navigationBackground.layoutParams as FrameLayout.LayoutParams).let { params ->
                 if (params.height != navInsets.bottom) {
                     params.height = navInsets.bottom
@@ -468,7 +485,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
         return rootContainer
     }
 
-    private fun inputBottomInset(): Int = maxOf(hostNavigationBottomInsetPx, nativeImeBottomInsetPx)
+    private fun inputBottomInset(): Int = maxOf(hostNavigationBottomInsetPx, nativeImeBottomInsetPx, hostImeBottomInsetPx)
 
     @SuppressLint("NewApi") // The execution display IME policy already requires Android 12.
     private fun updateNativeImeViewport() {
@@ -563,7 +580,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
 
     private fun refreshControlState(manual: Boolean = agentRuntime.isPaused.value) {
         val teaching = isTeaching()
-        val inputEnabled = manual || teaching
+        val inputEnabled = manual || teaching || idleViewer()
         // 接管状态一变就算活跃：岛淡下去之后也要立刻亮回来把这件事说清楚。
         if (manual != lastManualState) {
             lastManualState = manual
@@ -572,11 +589,10 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
         previewView.isClickable = inputEnabled
         virtualSpaceManager.authorizeViewerIme(virtualSpaceManager.activeBinding().takeIf { viewerVisible && inputEnabled })
         if (!inputEnabled) {
-            textInputDialog?.dismiss()
+            closeViewerKeyboard()
             nativeImeBottomInsetPx = 0
             updateInputBottomInset()
         }
-        displayedBinding = null
         updateViewerMirror()
         val waitingPermission = agentRuntime.state.value == AgentState.WAITING_PERMISSION
         val waitingTakeover = agentRuntime.manualTakeoverAvailable.value
@@ -685,6 +701,11 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
             showChannelError()
             return
         }
+        if (previewView.editing) {
+            closeViewerKeyboard()
+            return
+        }
+        editorProbe?.cancel()
         backDispatchInFlight = true
         val recordingKey = isTeaching()
         if (recordingKey) pendingLearningCaptures.incrementAndGet()
@@ -720,80 +741,59 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
         }
     }
 
-    private fun showTextInput() {
+    private fun closeViewerKeyboard() {
+        editorProbe?.cancel()
+        if (::previewView.isInitialized) previewView.hideKeyboard()
+    }
+
+    private fun openViewerKeyboard(explicit: Boolean, tappedAt: Long = 0L) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
         val binding = displayedBinding ?: return
-        if (!canSendVirtualBack(binding) || textInputDialog != null || textInputOpening) return
-        textInputOpening = true
-        lifecycleScope.launch {
-            try {
-                awaitInputSettlement()
-                if (!canSendVirtualBack(binding)) return@launch
-                val target = withContext(Dispatchers.IO) { virtualSpaceManager.viewerInputTarget(binding) }
-                if (target == null || !canSendVirtualBack(binding)) {
-                    showChannelError()
-                    return@launch
-                }
-                val editor = EditText(this@VirtualSpaceViewerActivity).apply {
-                    inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                    setPadding(dp(20), dp(12), dp(20), dp(12))
-                }
-                val dialog = AlertDialog.Builder(this@VirtualSpaceViewerActivity)
-                    .setTitle(R.string.takeover_text_input)
-                    .setView(editor)
-                    .setNegativeButton(R.string.common_cancel, null)
-                    .setPositiveButton(R.string.takeover_insert_text, null)
-                    .setNeutralButton(R.string.takeover_enter_key, null)
-                    .create()
-                textInputDialog = dialog
-                dialog.setOnDismissListener { if (textInputDialog === dialog) textInputDialog = null }
-                dialog.setOnShowListener {
-                    editor.requestFocus()
-                    dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
-                    editor.post {
-                        getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                            .showSoftInput(editor, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-                    }
-                    fun submit(sendEnter: Boolean) {
-                        val text = editor.text.toString()
-                        if ((!sendEnter && text.isEmpty()) || !canSendVirtualBack(binding)) return
-                        // A user submission is one delivery attempt, including an unknown timeout.
-                        dialog.getButton(DialogInterface.BUTTON_POSITIVE).isEnabled = false
-                        dialog.getButton(DialogInterface.BUTTON_NEUTRAL).isEnabled = false
-                        editor.isEnabled = false
-                        lifecycleScope.launch {
-                            val recording = isTeaching()
-                            if (recording) pendingLearningCaptures.incrementAndGet()
-                            try {
-                                val before = if (recording) withContext(Dispatchers.IO) {
-                                    virtualSpaceManager.captureLatestPreviewJpeg()
-                                } else null
-                                val sent = withContext(Dispatchers.IO) {
-                                    val typed = text.isEmpty() || virtualSpaceManager.injectViewerText(binding, target, text)
-                                    typed && (!sendEnter || virtualSpaceManager.injectViewerKey(binding, target, KeyEvent.KEYCODE_ENTER))
-                                }
-                                if (sent) dialog.dismiss() else showChannelError()
-                                if (recording && binding == virtualSpaceManager.activeBinding()) withContext(Dispatchers.IO) {
-                                    recordKeyAfterSettling(KeyEvent.KEYCODE_PASTE,
-                                        UserDemonstrationActionType.TEXT_INPUT, before, sent)
-                                }
-                            } finally {
-                                if (recording) pendingLearningCaptures.decrementAndGet()
-                            }
-                        }
-                    }
-                    dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener { submit(false) }
-                    dialog.getButton(DialogInterface.BUTTON_NEUTRAL).setOnClickListener { submit(true) }
-                }
-                dialog.show()
-            } finally {
-                textInputOpening = false
+        editorProbe?.cancel()
+        editorProbe = lifecycleScope.launch {
+            // Let the tapped app report its requested insets after processing ACTION_UP.
+            val deadline = SystemClock.uptimeMillis() + INPUT_SETTLE_TIMEOUT_MS
+            while (pendingInputs.get() > 0 && SystemClock.uptimeMillis() < deadline) delay(MIN_FRAME_YIELD_MS)
+            if (!explicit) delay(64)
+            if (!canEdit(binding)) return@launch
+            val target = withContext(Dispatchers.IO) {
+                virtualSpaceManager.viewerInputTarget(binding, viewerMirror.owner, requestedSinceMs = tappedAt)
+            }
+            if (!canEdit(binding)) return@launch
+            if (target != null) previewView.showKeyboard(target)
+            else {
+                previewView.hideKeyboard()
+                if (explicit) showChannelError()
+            }
+        }
+    }
+
+    private fun canEdit(binding: SidecarSessionBinding) =
+        viewerVisible && manualInputEnabled() && !stopRequested && !closingTeachingSession &&
+            binding == displayedBinding && binding == virtualSpaceManager.activeBinding() && !isFinishing
+
+    private fun enqueueEdit(target: String, text: String?, keyCode: Int): Boolean {
+        val binding = displayedBinding ?: return false
+        if (!canEdit(binding) || !previewView.hasWindowFocus()) return false
+        pendingInputs.incrementAndGet()
+        if (viewerInputs.trySend(ViewerEdit(binding, target, text, keyCode)).isSuccess) return true
+        pendingInputs.decrementAndGet()
+        return false
+    }
+
+    private suspend fun sendViewerEdit(edit: ViewerEdit) {
+        val sent = virtualSpaceManager.editViewer(edit.binding, viewerMirror.owner, edit.target, edit.text, edit.keyCode)
+        if (!sent) withContext(Dispatchers.Main) {
+            if (canEdit(edit.binding)) {
+                closeViewerKeyboard()
+                showChannelError()
             }
         }
     }
 
     private fun canSendVirtualBack(binding: SidecarSessionBinding): Boolean {
         val ready = viewerVisible && manualInputEnabled() && !stopRequested && !closingTeachingSession &&
-            displayedBinding == binding && binding == virtualSpaceManager.activeBinding() && pendingTouchSamples.get() == 0
+            displayedBinding == binding && binding == virtualSpaceManager.activeBinding() && pendingInputs.get() == 0
         if (!ready) {
             debugLogManager.appendEvent("virtual_space: back dropped after input settlement display=${binding.displayId}")
         }
@@ -925,6 +925,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
         var lastPoint: VirtualDisplayTouchMapper.FramePoint? = null
         var startPoint: VirtualDisplayTouchMapper.FramePoint? = null
         var gestureStartedAtMs = 0L
+        var touchStartedAt = 0L
         var beforeFrame: CompletableDeferred<ByteArray?>? = null
         var failuresAtStart = 0
         val recordedSamples = mutableListOf<com.droidance.core.agent.GestureSample>()
@@ -953,27 +954,29 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
                     else samplesTruncated = true
                 }
                 val queuedAtMs = SystemClock.uptimeMillis()
-                val pendingCount = pendingTouchSamples.incrementAndGet()
-                val sent = touchSamples.trySend(
+                val pendingCount = pendingInputs.incrementAndGet()
+                val sent = viewerInputs.trySend(
                     TouchSample(action, point, event.downTime, timeMs, queuedAtMs,
                         beforeFrame.takeIf { action == MotionEvent.ACTION_DOWN })
                 ).isSuccess
                 if (sent) {
                     performanceTracker.recordTouchQueued(pendingCount)
                 } else {
-                    pendingTouchSamples.decrementAndGet()
+                    pendingInputs.decrementAndGet()
                     if (action == MotionEvent.ACTION_DOWN) beforeFrame?.complete(null)
                 }
             }
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     val point = map(event.x, event.y) ?: return@OnTouchListener false
+                    editorProbe?.cancel()
                     recordedSamples.clear()
                     multiPointerObserved = false
                     samplesTruncated = false
                     startPoint = point
                     lastPoint = point
                     gestureStartedAtMs = event.eventTime
+                    touchStartedAt = System.currentTimeMillis()
                     beforeFrame = if (isTeaching()) CompletableDeferred() else null
                     failuresAtStart = touchInjectionFailures.get()
                     enqueue(MotionEvent.ACTION_DOWN, point, event.eventTime)
@@ -999,6 +1002,9 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
                     val capturedBefore = beforeFrame
                     val failureBaseline = failuresAtStart
                     enqueue(MotionEvent.ACTION_UP, point, event.eventTime)
+                    val slop = ViewConfiguration.get(this).scaledTouchSlop
+                    if (!multiPointerObserved && kotlin.math.abs(startedPoint.x - point.x) <= slop &&
+                        kotlin.math.abs(startedPoint.y - point.y) <= slop) openViewerKeyboard(explicit = false, tappedAt = touchStartedAt)
                     lastPoint = null
                     startPoint = null
                     beforeFrame = null
@@ -1074,11 +1080,13 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
             operationRecorder.sessionInfo.value.captureMode ==
             OperationRecorder.USER_DEMONSTRATION_CAPTURE_MODE
 
-    private fun manualInputEnabled(): Boolean = isTeaching() || agentRuntime.isPaused.value
+    private fun idleViewer() = !agentRuntime.isMobileUseTaskActive.value && agentRuntime.state.value == AgentState.IDLE
+
+    private fun manualInputEnabled(): Boolean = isTeaching() || agentRuntime.isPaused.value || idleViewer()
 
     private suspend fun awaitInputSettlement() {
         val deadline = SystemClock.uptimeMillis() + INPUT_SETTLE_TIMEOUT_MS
-        while (pendingTouchSamples.get() > 0 && SystemClock.uptimeMillis() < deadline) {
+        while (pendingInputs.get() > 0 && SystemClock.uptimeMillis() < deadline) {
             delay(MIN_FRAME_YIELD_MS)
         }
         delay(POST_ACTION_FRAME_DELAY_MS)
@@ -1111,6 +1119,15 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
 
     private fun dp(value: Int): Int = (value * density).toInt()
 
+    private sealed interface ViewerInput
+
+    private class ViewerEdit(
+        val binding: SidecarSessionBinding,
+        val target: String,
+        val text: String?,
+        val keyCode: Int
+    ) : ViewerInput
+
     private data class TouchSample(
         val action: Int,
         val point: VirtualDisplayTouchMapper.FramePoint,
@@ -1118,7 +1135,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
         val eventTimeMs: Long,
         val queuedAtMs: Long,
         val beforeFrame: CompletableDeferred<ByteArray?>? = null
-    )
+    ) : ViewerInput
 
     private companion object {
         const val MIN_FRAME_YIELD_MS = 8L
