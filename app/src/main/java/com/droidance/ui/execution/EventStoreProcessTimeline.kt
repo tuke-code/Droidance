@@ -56,27 +56,26 @@ fun ExecutionProcessHistory(
     activity: TurnActivityReadModel,
     progressHistory: List<PublicProgressReadModel>,
     toolDetails: Map<String, ToolDetailReadModel>,
-    roundDetails: Map<String, ModelRoundDetailReadModel> = emptyMap(),
+    handoffHistory: List<ConversationEntryReadModel> = emptyList(),
     loadAttachment: suspend (DetailAttachmentReadModel) -> ByteArray?,
     modifier: Modifier = Modifier
 ) {
-    val nodes = remember(activity, progressHistory) {
-        EventStoreExecutionTimelinePresenter.present(activity, progressHistory)
+    val nodes = remember(activity, progressHistory, toolDetails, handoffHistory) {
+        EventStoreExecutionTimelinePresenter.present(activity, progressHistory, toolDetails, handoffHistory)
     }
     var selectedId by remember(activity.turnId) { mutableStateOf<String?>(null) }
     val selected = nodes.firstOrNull { it.id == selectedId }
     if (selected != null) {
         key(selected.id) {
             ExecutionDetailSheet(onDismissRequest = { selectedId = null }) {
-                ExecutionProcessDetail(selected, activity, toolDetails, roundDetails, loadAttachment,
+                ExecutionProcessDetail(selected, activity, toolDetails, loadAttachment,
                     onClose = { selectedId = null })
             }
         }
     }
     val row: @Composable (Int, ExecutionProgressNode) -> Unit = { index, node ->
-        ExecutionProgressRow(node, hasDetails = node.calls.isNotEmpty() ||
-            node.roundIds.any { it in activity.executionRoundTimings } ||
-            node.roundIds.any { id -> roundDetails[id]?.let { it.finishMetadata.containsKey("model_thought") || it.finishMetadata.containsKey("reasoning") } == true },
+        ExecutionProgressRow(node, toolDetails, hasDetails = node.calls.isNotEmpty() ||
+            node.roundIds.any { it in activity.executionRoundTimings },
             onOpen = { selectedId = node.id },
             isFirst = index == 0, isLast = index == nodes.lastIndex)
     }
@@ -94,9 +93,14 @@ fun ExecutionProcessHistory(
 }
 
 @Composable
-private fun ExecutionProgressRow(node: ExecutionProgressNode, hasDetails: Boolean, onOpen: () -> Unit, isFirst: Boolean, isLast: Boolean) {
+private fun ExecutionProgressRow(
+    node: ExecutionProgressNode, toolDetails: Map<String, ToolDetailReadModel>,
+    hasDetails: Boolean, onOpen: () -> Unit, isFirst: Boolean, isLast: Boolean
+) {
+    val issue = node.firstIssue(toolDetails)
     val lineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f)
-    val dotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    val dotColor = if (issue == null) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+        else MaterialTheme.colorScheme.error
     val openLabel = stringResource(R.string.execution_open_details)
     Row(Modifier.fillMaxWidth().drawBehind {
         val x = (ExecutionLogLayout.MarkerWidth / 2).toPx()
@@ -114,14 +118,27 @@ private fun ExecutionProgressRow(node: ExecutionProgressNode, hasDetails: Boolea
                 .padding(top = 6.dp, bottom = if (isLast) 6.dp else 10.dp),
             verticalAlignment = Alignment.Top
         ) {
-            val title = node.text.ifBlank {
-                timelineActionTitle(node.calls.firstOrNull()?.presentation?.actionTitle)
-                    ?: stringResource(executionActionResource(
-                        node.calls.first().presentation.labelResourceKey.removePrefix("tool.")))
+            val call = issue?.activity ?: node.calls.singleOrNull()
+            val detail = call?.detailFrom(toolDetails)
+            val title = when {
+                node.text.isNotBlank() -> node.text
+                node.planTitle != null -> node.planTitle
+                call != null -> timelineActionTitle(call.presentation.actionTitle) ?: stringResource(
+                    executionActionResource(detail?.technicalName ?: call.presentation.labelResourceKey.removePrefix("tool."),
+                        detail?.argumentsJson.orEmpty()))
+                else -> stringResource(R.string.execution_grouped_operations, node.calls.size)
             }
-            // The log is secondary to the reply, so it reads one step below body text.
-            FlatMarkdown(title, Modifier.weight(1f).testTag("execution-progress-history-entry"),
-                textStyle = ExecutionLogLayout.EntryTextStyle)
+            Column(Modifier.weight(1f)) {
+                if (node.handoff) Text(stringResource(R.string.execution_past_handoff),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlatMarkdown(title, Modifier.fillMaxWidth().testTag("execution-progress-history-entry"),
+                    textStyle = ExecutionLogLayout.EntryTextStyle)
+                issue?.let(::executionIssueHint)?.let { reason ->
+                    Text(stringResource(reason), style = ExecutionLogLayout.EntryTextStyle,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("execution-issue:${node.id}"))
+                }
+            }
             if (hasDetails) Icon(DroidanceIcons.ChevronRight, contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                 modifier = Modifier.padding(start = 6.dp, top = 0.5.dp).size(AppIconSize.Inline))
@@ -134,18 +151,11 @@ private fun ExecutionProcessDetail(
     node: ExecutionProgressNode,
     activity: TurnActivityReadModel,
     toolDetails: Map<String, ToolDetailReadModel>,
-    roundDetails: Map<String, ModelRoundDetailReadModel> = emptyMap(),
     loadAttachment: suspend (DetailAttachmentReadModel) -> ByteArray?,
     onClose: () -> Unit
 ) {
     val records = remember(node, toolDetails, activity.programShellCalls) {
         executionRecords(node, toolDetails, activity.programShellCalls)
-    }
-    val thoughts = remember(node, roundDetails) {
-        node.roundIds.mapNotNull { roundId ->
-            roundDetails[roundId]?.finishMetadata?.get("model_thought")
-                ?: roundDetails[roundId]?.finishMetadata?.get("reasoning")
-        }.filter { it.isNotBlank() }
     }
     val images = remember(records) { records.flatMap { it.detail?.attachments.orEmpty() } }
     val isRunning = executionProcessTiming(node, activity, System.currentTimeMillis()).state == ExecutionProcessTimingState.RUNNING
@@ -171,8 +181,9 @@ private fun ExecutionProcessDetail(
                 Icon(DroidanceIcons.Close, contentDescription = stringResource(R.string.execution_close_details))
             }
         }
-        if (node.text.isNotBlank()) {
-            FlatMarkdown(node.text, Modifier.fillMaxWidth().padding(bottom = 10.dp),
+        val heading = node.text.ifBlank { node.planTitle.orEmpty() }
+        if (heading.isNotBlank()) {
+            FlatMarkdown(heading, Modifier.fillMaxWidth().padding(bottom = 10.dp),
                 textStyle = MaterialTheme.typography.bodySmall)
         }
         Text(executionProcessTimingText(executionProcessTiming(node, activity, nowMs), nowMs),
@@ -180,15 +191,6 @@ private fun ExecutionProcessDetail(
             modifier = Modifier.padding(bottom = 18.dp).testTag("execution-process-timing"))
         LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false).testTag("execution-detail-records"),
             contentPadding = PaddingValues(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            if (thoughts.isNotEmpty()) {
-                item(key = "thinking_process") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        thoughts.forEach { thought ->
-                            ThinkingProcessCard(thought)
-                        }
-                    }
-                }
-            }
             items(records.sortedBy { record -> record.detail?.attachments?.any { it.historical } == true },
                 key = { it.activity.callId }) { record ->
                 if (record === records.firstOrNull { it.detail?.attachments?.any { image -> image.historical } == true }) {
@@ -199,49 +201,6 @@ private fun ExecutionProcessDetail(
                     onImage = { attachment ->
                         gallery = ExecutionGallerySelection(images, images.indexOf(attachment).coerceAtLeast(0))
                     })
-            }
-        }
-    }
-}
-
-@Composable
-private fun ThinkingProcessCard(thoughtText: String) {
-    var expanded by remember { mutableStateOf(true) }
-    Card(
-        modifier = Modifier.fillMaxWidth().testTag("thinking-process-card"),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-        )
-    ) {
-        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-            Row(
-                Modifier.fillMaxWidth().clickable { expanded = !expanded },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(R.string.execution_detail_thinking_process),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    imageVector = if (expanded) DroidanceIcons.ChevronUp else DroidanceIcons.ChevronDown,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            if (expanded) {
-                Spacer(Modifier.height(8.dp))
-                SelectionContainer {
-                    FlatMarkdown(
-                        thoughtText,
-                        modifier = Modifier.fillMaxWidth(),
-                        textStyle = MaterialTheme.typography.bodySmall.copy(
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    )
-                }
             }
         }
     }

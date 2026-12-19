@@ -105,6 +105,8 @@ import com.droidance.ui.theme.AppMotion
 import com.droidance.ui.execution.ExecutionProcessHistory
 import com.droidance.ui.execution.ExecutionLogLayout
 import com.droidance.ui.execution.EventStoreExecutionTimelinePresenter
+import com.droidance.ui.execution.TaskPlanStepStatus
+import com.droidance.ui.execution.TaskPlanStepper
 import com.droidance.ui.execution.TurnPresentationUiState
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -168,9 +170,10 @@ private fun EventStoreTaskCardBubble(
     val progressHistory = remember(presentation, isStreaming, isPaused) {
         presentation.progressHistory(isStreaming, isPaused)
     }
-    val hasTimeline = remember(activity, progressHistory) {
-        EventStoreExecutionTimelinePresenter.hasHistory(activity, progressHistory)
+    val hasTimeline = remember(activity, progressHistory, presentation.handoffHistory) {
+        EventStoreExecutionTimelinePresenter.hasHistory(activity, progressHistory, presentation.handoffHistory)
     }
+    val running = isStreaming && presentation.isCurrentSegment && !presentation.isTerminal
     var expanded by remember(presentation.messageId) { mutableStateOf(false) }
     val status = when {
         paused -> TaskCardStatus.PAUSED
@@ -224,11 +227,15 @@ private fun EventStoreTaskCardBubble(
             Surface(
                 modifier = Modifier.fillMaxWidth().testTag("execution-task-card"),
                 shape = AppShapes.Card,
-                color = MaterialTheme.colorScheme.surfaceContainerLow
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(
+                    1.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+                )
             ) {
                 Column {
                     AnimatedContent(
-                        targetState = isStreaming && presentation.isCurrentSegment && !presentation.isTerminal,
+                        targetState = running,
                         transitionSpec = {
                             fadeIn(tween(AppMotion.ContentMillis))
                                 .togetherWith(fadeOut(tween(AppMotion.PressMillis)))
@@ -246,7 +253,7 @@ private fun EventStoreTaskCardBubble(
                                 executionClock = presentation.executionClock,
                                 isStreaming = true,
                                 isPaused = paused,
-                                recordCount = activity.operationCount,
+                                recordSummary = executionRecordSummary(presentation, activity.operationCount),
                                 canExpand = hasTimeline,
                                 canOpenVirtualSpace = canOpenVirtualSpace,
                                 onOpenVirtualSpace = onOpenVirtualSpace,
@@ -273,6 +280,9 @@ private fun EventStoreTaskCardBubble(
                             )
                         }
                     }
+                    if (running || expanded) {
+                        ExecutionPlanSection(presentation, running && !paused)
+                    }
                     AnimatedVisibility(
                         visible = expanded && hasTimeline,
                         enter = expandVertically(tween(AppMotion.ContentMillis, easing = AppMotion.Settle), expandFrom = Alignment.Top),
@@ -284,7 +294,7 @@ private fun EventStoreTaskCardBubble(
                                 activity = activity,
                                 progressHistory = progressHistory,
                                 toolDetails = presentation.toolDetails,
-                                roundDetails = presentation.roundDetails,
+                                handoffHistory = presentation.handoffHistory,
                                 loadAttachment = loadTimelineAttachment,
                                 modifier = Modifier.padding(horizontal = ExecutionLogLayout.HorizontalPadding, vertical = 8.dp)
                             )
@@ -297,7 +307,8 @@ private fun EventStoreTaskCardBubble(
         ReportedResults(presentation.reportedResults)
 
         if (presentation.showCurrentProgress(isStreaming, isPaused) &&
-            (presentation.showExecutionLog() || liveStatus.isNotBlank() || presentation.reportedResults.isNotEmpty())) {
+            (liveStatus.isNotBlank() ||
+                (presentation.planSteps.isEmpty() && (presentation.showExecutionLog() || presentation.reportedResults.isNotEmpty())))) {
             TaskCurrentProgress(liveStatus)
         }
 
@@ -342,6 +353,24 @@ private fun EventStoreTaskCardBubble(
 }
 
 @Composable
+private fun executionRecordSummary(presentation: TurnPresentationUiState?, operationCount: Int): String {
+    val plan = presentation?.planSteps.orEmpty()
+    return if (plan.isEmpty()) stringResource(R.string.chat_process_record_count, operationCount)
+    else stringResource(R.string.execution_plan_count, plan.count { it.status == TaskPlanStepStatus.DONE }, plan.size)
+}
+
+@Composable
+private fun ExecutionPlanSection(presentation: TurnPresentationUiState, running: Boolean) {
+    if (presentation.planSteps.isEmpty()) return
+    ExecutionLogDivider()
+    TaskPlanStepper(
+        steps = presentation.planSteps,
+        animateActive = running,
+        modifier = Modifier.padding(horizontal = ExecutionLogLayout.HorizontalPadding, vertical = 10.dp)
+    )
+}
+
+@Composable
 private fun StructuredResultCard(card: com.droidance.core.agent.event.ResultCardReadModel) {
     val markdown = remember(card) {
         renderResultCardMarkdown(
@@ -374,11 +403,12 @@ internal fun AppTakeoverLogCard(
     var expanded by remember(executionKey) { mutableStateOf(false) }
     val canExpand = turnPresentations.any { turn ->
         EventStoreExecutionTimelinePresenter.hasHistory(
-            turn.activity, turn.progressHistory(active && turn.turnId == currentTurn?.turnId)
+            turn.activity, turn.progressHistory(active && turn.turnId == currentTurn?.turnId), turn.handoffHistory
         )
     }
     val recordCount = turnPresentations.sumOf { it.activity.operationCount }
-    val recordSummary = stringResource(R.string.chat_process_record_count, recordCount)
+    val showCurrent = currentTurn?.showCurrentProgress(active) == true
+    val recordSummary = executionRecordSummary(currentTurn?.takeIf { showCurrent }, recordCount)
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Surface(
@@ -423,19 +453,21 @@ internal fun AppTakeoverLogCard(
                     }
                 )
 
+                if (showCurrent) ExecutionPlanSection(currentTurn, running = true)
                 AnimatedVisibility(
                     visible = expanded,
                     enter = expandVertically(tween(AppMotion.ContentMillis, easing = AppMotion.Settle), expandFrom = Alignment.Top),
                     exit = shrinkVertically(tween(AppMotion.ContentMillis, easing = AppMotion.Settle), shrinkTowards = Alignment.Top)
                 ) {
                     Column {
-                        ExecutionLogDivider()
                         turnPresentations.forEach { turn ->
+                            if (turn !== currentTurn || !showCurrent) ExecutionPlanSection(turn, running = false)
+                            ExecutionLogDivider()
                             ExecutionProcessHistory(
                                 activity = turn.activity,
                                 progressHistory = turn.progressHistory(active && turn.turnId == currentTurn?.turnId),
                                 toolDetails = turn.toolDetails,
-                                roundDetails = turn.roundDetails,
+                                handoffHistory = turn.handoffHistory,
                                 loadAttachment = loadTimelineAttachment,
                                 modifier = Modifier.padding(horizontal = ExecutionLogLayout.HorizontalPadding, vertical = 8.dp)
                             )
@@ -447,8 +479,9 @@ internal fun AppTakeoverLogCard(
         turnPresentations.forEach { turn ->
             ReportedResults(turn.reportedResults)
         }
-        if (currentTurn?.showCurrentProgress(active) == true) {
-            TaskCurrentProgress(currentTurn.liveStatus(active))
+        if (showCurrent) {
+            val status = currentTurn.liveStatus(active)
+            if (status.isNotBlank() || currentTurn.planSteps.isEmpty()) TaskCurrentProgress(status)
         }
     }
 }
@@ -838,7 +871,7 @@ private fun RunningProcessStatusRow(
     executionClock: com.droidance.core.agent.TaskExecutionClock.Snapshot?,
     isStreaming: Boolean,
     isPaused: Boolean,
-    recordCount: Int,
+    recordSummary: String,
     canExpand: Boolean,
     canOpenVirtualSpace: Boolean,
     onOpenVirtualSpace: () -> Unit,
@@ -865,7 +898,6 @@ private fun RunningProcessStatusRow(
     }
     val durationMs = executionClock?.elapsedMs(now) ?: 0L
     val processText = stringResource(R.string.chat_elapsed, formatDuration(durationMs))
-    val recordSummary = stringResource(R.string.chat_process_record_count, recordCount)
     ExecutionLogHeader(
         expanded = expanded,
         canExpand = canExpand,

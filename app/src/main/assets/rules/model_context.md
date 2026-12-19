@@ -1,7 +1,7 @@
 # Model context message templates
 
 ## task_entry
-Act decisively on the user goal and updates. Keep reasoning brief (1–3 sentences on routine GUI steps). Use `notes` alongside actions on multi-step collection tasks, never reopen completed filter/sort stages, and submit directly with `done` as soon as visible results answer the request.
+Follow the current request and user corrections. For multi-stage work, pair a short public `notes(plan=[...])` with the first action. Update stages from observed outcomes. Retain useful findings, changed constraints and blockers across views. Finish when the requested result is supported.
 
 ## recent_tool_feedback_limit
 8

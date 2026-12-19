@@ -5,6 +5,7 @@ package com.droidance.core.agent.workspace
 
 import com.droidance.core.agent.blob.BlobStore
 import com.droidance.core.agent.event.*
+import com.droidance.core.agent.tools.NotesTool
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
@@ -58,8 +59,13 @@ data class ActiveWorkspaceContext(
     val text: String,
     val totalChars: Int,
     val nextOffset: Int,
-    val hasMore: Boolean
+    val hasMore: Boolean,
+    val recentOffset: Int? = null,
+    val recentText: String? = null,
+    val taskNotes: ActiveWorkspaceContext? = null
 ) {
+    val deliveredChars: Int get() = text.length + recentText.orEmpty().length + (taskNotes?.deliveredChars ?: 0)
+
     fun render(): String = "<model_authored_active_work_file>\n" + Json.encodeToString(this) +
         "\n</model_authored_active_work_file>"
 }
@@ -143,12 +149,32 @@ class TaskWorkspace @Inject constructor(private val events: AgentEventStore, pri
                               maxChars: Int): ActiveWorkspaceContext? {
         require(maxChars >= 2)
         val version = activeFile(history, scope) ?: return null
-        // Read the exact committed version from this context snapshot, never a mutable parallel cache.
+        // Preserve the active deliverable and the current task plan under a single text budget.
+        // Both versions must come from this decision's committed snapshot.
+        val notes = if (version.path != NotesTool.PATH && maxChars >= 4) {
+            current(history, scope).firstOrNull { it.path == NotesTool.PATH && it.chars > 0 }
+        } else null
+        val reserved = notes?.let {
+            minOf(it.chars, maxOf(maxChars / 2, maxChars - version.chars))
+        } ?: 0
+        val active = excerpt(version, maxChars - reserved)
+        return if (notes == null) active else active.copy(taskNotes = excerpt(notes, reserved))
+    }
+
+    private fun excerpt(version: WorkspaceFileVersion, limit: Int): ActiveWorkspaceContext {
         val content = readVersion(version)
-        var end = minOf(content.length, maxChars)
-        if (end in 1 until content.length && content[end - 1].isHighSurrogate() && content[end].isLowSurrogate()) end--
-        return ActiveWorkspaceContext(version.path, version.contentRef, content.substring(0, end),
-            content.length, end, end < content.length)
+        // A growing scratchpad needs its plan at the start and the newest observations at the end.
+        // Keep nextOffset a true read cursor into the original, including when a surrogate straddles it.
+        val tail = if (version.path == NotesTool.PATH && content.length > limit) limit / 2 else 0
+        var end = minOf(content.length, limit - tail)
+        if (end in 1 until content.length && content[end - 1].isHighSurrogate()) end--
+        var start = content.length - tail
+        if (start in 1 until content.length && content[start].isLowSurrogate()) start++
+        return ActiveWorkspaceContext(
+            version.path, version.contentRef, content.substring(0, end), content.length, end, end < content.length,
+            recentOffset = start.takeIf { it < content.length },
+            recentText = content.substring(start).takeIf { it.isNotEmpty() }
+        )
     }
 
     fun stoppedReplyExcerpt(history: List<AgentEventEnvelope>, scope: TurnEventScope,

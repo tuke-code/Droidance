@@ -17,6 +17,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Follow the agent’s published plan, findings, handoffs and setbacks in the activity log. Routine actions are grouped. Long tasks keep the plan and newest notes in view, and recalled excerpts include relevant passages.
 - Choose Realtime or Combo in Live & voice settings. Live opens settings if setup is incomplete. Combo remembers recent requests and corrections across pauses. The message field has smaller corners.
 - Streamline pure-vision execution speed and task completion discipline: cut system-prompt and routine tool-schema bloat, remove verification-paranoia wording that caused completed filter/sort panels to be reopened after items were already collected, keep routine 6-step checkpoints on steady low reasoning effort so provider KV-cache prefix reuse stays hot, cap replayed reasoning per round to prevent monologue snowballing, settle pure scroll/swipe batches with `gesture_capture_policy`, shorten click/scroll settle and swipe durations, and widen vertical scroll travel.
 - Eliminate pure-vision tap drift by removing the external dark coordinate ruler border on model screenshots and crops, unifying all `screen_act` and `android_read(op="crop")` coordinates directly on full-bleed displayed image pixels (`0..width-1`, `0..height-1`) with single-step physical projection, and drawing the same-page hollow red tap crosshair 1:1 on the unbordered frame.

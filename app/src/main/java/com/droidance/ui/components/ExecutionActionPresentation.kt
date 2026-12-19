@@ -68,6 +68,7 @@ internal fun executionActionResourceOrNull(toolName: String, toolArguments: Stri
             "press_key" -> R.string.execution_action_press_key
             else -> R.string.execution_action_screen_act
         }
+        "notes" -> R.string.execution_action_notes
         "workspace" -> R.string.execution_action_workspace
         "automation" -> R.string.execution_action_automation
         "program" -> R.string.execution_action_program

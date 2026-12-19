@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="execution_grouped_operations">%1$d operations</string>
+    <string name="execution_action_notes">Update task notes</string>
+    <string name="execution_plan_count">Plan · %1$d/%2$d steps</string>
+    <string name="execution_step_pending">Pending</string>
+    <string name="execution_step_active">In progress</string>
+    <string name="execution_step_last_active">Last active step</string>
+    <string name="execution_step_done">Completed</string>
+    <string name="execution_step_failed">Failed</string>
+    <string name="execution_past_handoff">Past handoff request</string>
+    <string name="execution_failure_permission">The required permission was not granted.</string>
+</resources>

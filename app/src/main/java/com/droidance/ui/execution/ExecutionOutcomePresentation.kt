@@ -11,7 +11,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import com.droidance.R
+import com.droidance.core.agent.event.ToolActivityReadModel
 import com.droidance.core.agent.event.ToolActivityState
+import com.droidance.core.agent.event.ToolDetailReadModel
 import com.droidance.core.agent.event.ToolExecutionStatus
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -33,15 +35,22 @@ internal data class ExecutionOutcomePresentation(
     val reasonResource: Int?
 )
 
+internal fun executionFailureStatus(
+    activity: ToolActivityReadModel, detail: ToolDetailReadModel?
+): ToolExecutionStatus? = when (val status = detail?.executionStatus) {
+    ToolExecutionStatus.SUCCEEDED -> null
+    null -> when (activity.state) {
+        ToolActivityState.REJECTED -> ToolExecutionStatus.NOT_EXECUTED
+        ToolActivityState.FAILED -> ToolExecutionStatus.FAILED
+        else -> null
+    }
+    else -> status
+}
+
 /** Retained delivery facts describe this call; they never establish the user's business outcome. */
 internal fun executionOutcomePresentation(record: ExecutionCallRecord): ExecutionOutcomePresentation? {
     val detail = record.detail
-    val status = detail?.executionStatus ?: when (record.activity.state) {
-        ToolActivityState.REJECTED -> ToolExecutionStatus.NOT_EXECUTED
-        ToolActivityState.FAILED -> ToolExecutionStatus.FAILED
-        else -> return null
-    }
-    if (status == ToolExecutionStatus.SUCCEEDED) return null
+    val status = executionFailureStatus(record.activity, detail) ?: return null
     val arguments = runCatching { Json.parseToJsonElement(detail?.argumentsJson.orEmpty()) as? JsonObject }.getOrNull()
     val batch = detail?.technicalName?.substringBefore('.') == "screen_act" &&
         arguments?.get("actions") is JsonArray
@@ -65,6 +74,7 @@ internal fun executionFailureReasonResource(code: String?): Int? = when (code) {
     "ARGUMENT_SCHEMA_MISMATCH", "SCREEN_ACT_BATCH_REJECTED" -> R.string.execution_failure_arguments
     "PRE_ACTION_OBSERVATION_CHANGED", "STALE_OBSERVATION", "VISIT_RETURN_NOT_CONFIRMED" -> R.string.execution_failure_page_changed
     "BATCH_EXECUTION_SURFACE_CHANGED" -> R.string.execution_failure_surface_changed
+    "INPUT_PERMISSION_DENIED", "SYSTEM_QUERY_PERMISSION_DENIED", "PERMISSION_DENIED" -> R.string.execution_failure_permission
     "TEXT_INPUT_BACKEND_NOT_READY" -> R.string.execution_failure_input_unavailable
     "TEXT_INPUT_TARGET_FOCUS_UNVERIFIED", "BATCH_INPUT_FOCUS_UNAVAILABLE" -> R.string.execution_failure_input_focus
     "BATCH_CAPTURE_FAILED", "BATCH_CAPTURE_UNAVAILABLE", "POST_ACTION_OBSERVATION_UNAVAILABLE",
@@ -72,6 +82,18 @@ internal fun executionFailureReasonResource(code: String?): Int? = when (code) {
     "BATCH_CAPTURE_CAPACITY" -> R.string.execution_failure_capture_capacity
     "TOOL_EXECUTION_TIMEOUT" -> R.string.execution_failure_timeout
     else -> null
+}
+
+/** One reason in the timeline. The detail sheet retains per-action counts and uncertainty. */
+internal fun executionIssueHint(record: ExecutionCallRecord): Int? {
+    val status = executionFailureStatus(record.activity, record.detail) ?: return null
+    return executionFailureReasonResource(record.detail?.diagnosticCode ?: record.activity.diagnosticCode)
+        ?: when (status) {
+            ToolExecutionStatus.NOT_EXECUTED -> R.string.execution_step_not_executed
+            ToolExecutionStatus.CANCELED -> R.string.execution_operation_canceled
+            ToolExecutionStatus.INTERRUPTED -> R.string.execution_operation_interrupted
+            else -> R.string.ui_operation_failed
+        }
 }
 
 @Composable

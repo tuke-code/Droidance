@@ -133,20 +133,20 @@ class TaskRunMemory {
             ledger.forEachIndexed { idx, entry -> lines += "${idx + 1}. $entry" }
         }
         detectedActionCycle?.let { cycle ->
-            lines += "LOOP WARNING: Repeating action cycle detected ($cycle). STOP repeating this sequence—inspect what is blocking progress, try a different control/method, or deliver your supported findings with done."
+            lines += "LOOP WARNING: Repeating action cycle detected ($cycle)."
         }
         val visitCount = visits(hash)
         if (visitCount >= 2) {
-            lines += "WARNING: Returned to a previously seen screen (visit #$visitCount). Do NOT reopen completed filter/sort panels or repeat steps already listed above; advance to unseen items, try a different control, or call done if your notes already satisfy the request."
+            lines += "WARNING: Returned to a previously seen screen (visit #$visitCount)."
         }
         if (lastDeviceActionStalled) {
             lines += "WARNING: Last action did not advance the screen (UNCHANGED or not executed). Re-check exact pixel coordinates (or red crosshair offset) or switch method."
         }
         if (unresolved) {
-            lines += "WARNING: Previous action effect is unknown; verify the current screenshot before retrying."
+            lines += "WARNING: Previous action effect is unknown."
         }
         if (reviewDue) {
-            lines += "CHECKPOINT: $callsSinceUpdate device steps since last notes update — if your notes already contain the requested findings, call done now; otherwise save newly seen items/stages with notes(...) and move forward (never reopen completed filter/sort controls)."
+            lines += "CHECKPOINT: $callsSinceUpdate device steps since the last notes update."
         }
         return lines.joinToString("\n")
     }

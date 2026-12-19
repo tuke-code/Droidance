@@ -62,6 +62,7 @@ object ProgressiveMemorySelector {
         }.map { it.toPayload(MemoryContextScope.CORE_PROFILE, summaryMaxChars) }
         val coreRefs = core.mapTo(mutableSetOf(), MemoryContextItemPayload::ref)
         val tokens = tokenizeMemoryQuery(query)
+        val excerptTerms = tokens.filter { it.length <= summaryMaxChars - 2 }.sortedByDescending(String::length)
         val related = entries.asSequence()
             .filterNot { it.ref in coreRefs }
             .map { entry ->
@@ -90,7 +91,8 @@ object ProgressiveMemorySelector {
                         ProgressiveMemoryScope.EPISODE -> MemoryContextScope.EPISODE
                         ProgressiveMemoryScope.EXPERIENCE -> MemoryContextScope.EXPERIENCE
                     },
-                    summaryMaxChars = summaryMaxChars
+                    summaryMaxChars = summaryMaxChars,
+                    tokens = excerptTerms
                 )
             }
             // Deduplicate the exact text the Agent will see, before allocating recall slots.
@@ -106,13 +108,34 @@ object ProgressiveMemorySelector {
 
     private fun ProgressiveMemoryEntry.toPayload(
         scope: MemoryContextScope,
-        summaryMaxChars: Int
+        summaryMaxChars: Int,
+        tokens: List<String> = emptyList()
     ): MemoryContextItemPayload = MemoryContextItemPayload(
         ref = ref,
         scope = scope,
-        summary = content.replace(Regex("\\s+"), " ").trim().take(summaryMaxChars),
+        summary = excerpt(content.replace(Regex("\\s+"), " ").trim(), summaryMaxChars, tokens),
         sourceThroughSequence = sourceThroughSequence
     )
+
+    // A match near the end of a long record must survive the bounded preview and deduplication.
+    // Keep the source handle so the agent can expand an excerpt before relying on it.
+    private fun excerpt(text: String, limit: Int, tokens: List<String>): String {
+        if (text.length <= limit) return text
+        val match = tokens.asSequence()
+            .firstNotNullOfOrNull { token ->
+                text.indexOf(token, ignoreCase = true).takeIf { it >= 0 }?.let { it to token.length }
+            }
+        val (index, length) = match ?: (0 to 0)
+        var start = if (index + length < limit) 0
+            else (index - (limit - length - 2).coerceAtLeast(0) / 2).coerceAtMost(text.length - limit + 1)
+        if (text[start].isLowSurrogate()) start++
+        val prefix = if (start > 0) "…" else ""
+        var end = minOf(text.length, start + limit - prefix.length)
+        if (end == text.length) return prefix + text.substring(start)
+        end--
+        if (text[end].isLowSurrogate()) end--
+        return prefix + text.substring(start, end) + "…"
+    }
 
     private fun searchable(entry: ProgressiveMemoryEntry): String =
         if (entry.scope == ProgressiveMemoryScope.EPISODE) entry.content.lowercase()

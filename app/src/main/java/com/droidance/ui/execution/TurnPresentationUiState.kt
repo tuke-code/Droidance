@@ -15,7 +15,6 @@ import com.droidance.core.agent.harness.ZERO_TOOL_DECISION_KEY
 import com.droidance.core.agent.harness.ZeroToolRoundDecision
 import com.droidance.core.agent.event.ResultCardReadModel
 import com.droidance.core.agent.event.ToolDetailReadModel
-import com.droidance.core.agent.event.ModelRoundDetailReadModel
 import com.droidance.core.agent.event.TurnActivityReadModel
 import com.droidance.core.agent.event.TurnReadModelState
 import com.droidance.core.agent.event.LifecycleActivityKind
@@ -24,6 +23,46 @@ import com.droidance.core.agent.event.ToolActivityReadModel
 import com.droidance.core.agent.event.ToolActivityState
 import com.droidance.core.agent.event.ToolPresentationCategory
 import com.droidance.core.agent.event.reportedToolResults
+import com.droidance.core.agent.event.ToolExecutionStatus
+import com.droidance.core.agent.tools.NotesTool
+import com.droidance.core.knowledge.memory.MemorySecretRedactor
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+
+internal enum class TaskPlanStepStatus {
+    PENDING,
+    IN_PROGRESS,
+    DONE,
+    FAILED
+}
+
+internal data class TaskPlanStepUiState(
+    val title: String,
+    val status: TaskPlanStepStatus
+)
+
+/** The only public part of a notes receipt is its explicitly shared checklist. */
+internal fun ToolActivityReadModel.publicPlanSteps(
+    details: Map<String, ToolDetailReadModel>
+): List<TaskPlanStepUiState>? {
+    if (!visible || state != ToolActivityState.VERIFIED) return null
+    val detail = detailFrom(details)?.takeIf {
+        it.technicalName == NotesTool.NAME && it.executionStatus == ToolExecutionStatus.SUCCEEDED
+    } ?: return null
+    val plan = runCatching {
+        NotesTool.parsePlan(Json.parseToJsonElement(detail.argumentsJson).jsonObject["plan"])
+    }.getOrNull() ?: return null
+    return plan.mapNotNull { item ->
+        val title = timelineActionTitle(item.step) ?: return@mapNotNull null
+        val status = when (item.status) {
+            "done" -> TaskPlanStepStatus.DONE
+            "in_progress" -> TaskPlanStepStatus.IN_PROGRESS
+            "failed" -> TaskPlanStepStatus.FAILED
+            else -> TaskPlanStepStatus.PENDING
+        }
+        TaskPlanStepUiState(MemorySecretRedactor.redact(title), status)
+    }.takeIf { it.isNotEmpty() }
+}
 
 /**
  * EventStore-backed projection with the active Turn's live monotonic clock.
@@ -41,7 +80,6 @@ data class TurnPresentationUiState(
     val resultCard: ResultCardReadModel?,
     val hasDeviceExecution: Boolean,
     val androidActivated: Boolean = false,
-    val roundDetails: Map<String, ModelRoundDetailReadModel> = emptyMap(),
     val terminalStatus: String? = null,
     val terminalDiagnosticCode: String? = null,
     val executionClock: TaskExecutionClock.Snapshot? = null,
@@ -50,8 +88,17 @@ data class TurnPresentationUiState(
     val applyingGuidance: Boolean = false,
     val isSegmented: Boolean = false,
     /** Replies persisted by earlier builds as a separate stage kind; shown like reported results. */
-    val stageResults: List<ConversationEntryReadModel> = emptyList()
+    val stageResults: List<ConversationEntryReadModel> = emptyList(),
+    val handoffHistory: List<ConversationEntryReadModel> = emptyList()
 ) {
+    // A completed turn is not evidence that any individual step succeeded or failed.
+    private val latestPlan = activity.entries.asReversed().firstNotNullOfOrNull { entry ->
+        if (entry is ToolActivityReadModel && entry.turnId == turnId)
+            entry.publicPlanSteps(toolDetails)?.let { entry to it }
+        else null
+    }
+    internal val planSteps get() = latestPlan?.second.orEmpty()
+
     val isTerminal: Boolean
         get() = isCurrentSegment && activity.state == TurnReadModelState.TERMINAL
 
@@ -84,22 +131,30 @@ data class TurnPresentationUiState(
                 .filter { it.text.isNotBlank() }.sortedBy { it.sequence }
         }
 
-    private fun currentProgress(active: Boolean, livePaused: Boolean): PublicProgressReadModel? =
-        if (showCurrentProgress(active, livePaused)) publicUpdates().lastOrNull() else null
+    private fun currentProgress(active: Boolean, livePaused: Boolean): PublicProgressReadModel? {
+        if (!showCurrentProgress(active, livePaused)) return null
+        val update = publicUpdates().lastOrNull() ?: return null
+        val plan = latestPlan?.first ?: return update
+        // Narration in a tool response precedes its calls. Older stages belong in history.
+        return update.takeIf { plan.roundId in it.roundIds || it.sequence > plan.sequence }
+    }
 
-    /** The live line: the model's latest status text, or the running step's action_title before any text. */
+    /** Routine operation labels stay in details once there is a checklist. */
     fun liveStatus(active: Boolean, livePaused: Boolean = false): String =
-        currentProgress(active, livePaused)?.text ?: liveActionTitle(active, livePaused)
+        currentProgress(active, livePaused)?.text ?: if (planSteps.isEmpty()) liveActionTitle(active, livePaused) else ""
 
     /** The step running now, from the model's action_title; replaced by the next step and never kept as a reply. */
     fun liveActionTitle(active: Boolean, livePaused: Boolean = false): String =
         if (!showCurrentProgress(active, livePaused)) "" else activity.entries.filterIsInstance<ToolActivityReadModel>()
             .filter { it.turnId == turnId && it.visible }.maxByOrNull { it.sequence }
+            ?.takeUnless { executionFailureStatus(it, it.detailFrom(toolDetails)) != null }
             ?.presentation?.actionTitle?.let(PublicAssistantText::sanitize)?.trim().orEmpty()
 
     /** Earlier status text, kept in the collapsed execution log next to the steps it accompanied. */
-    fun progressHistory(active: Boolean, livePaused: Boolean = false): List<PublicProgressReadModel> =
-        publicUpdates().filterNot { it.eventId == currentProgress(active, livePaused)?.eventId }
+    fun progressHistory(active: Boolean, livePaused: Boolean = false): List<PublicProgressReadModel> {
+        val currentId = currentProgress(active, livePaused)?.eventId
+        return publicUpdates().filterNot { it.eventId == currentId }
+    }
 
     fun handoffReason(liveReason: String = ""): String = when {
         !isCurrentSegment || isTerminal -> ""
@@ -110,14 +165,7 @@ data class TurnPresentationUiState(
     /** Use the current accepted handoff's model metadata, including after reattachment. */
     fun handoffTitle(): String? {
         if (!isCurrentSegment || isTerminal || activity.state != TurnReadModelState.WAITING_FOR_USER) return null
-        val acceptedCalls = activity.entries.filterIsInstance<ToolActivityReadModel>()
-            .filter { it.turnId == turnId && it.state == ToolActivityState.VERIFIED }
-        val request = activity.entries.filterIsInstance<LifecycleActivityReadModel>()
-            .filter { it.turnId == turnId && it.kind == LifecycleActivityKind.USER_INTERVENTION &&
-                acceptedCalls.any { call -> call.callId == it.callId } }
-            .maxByOrNull { it.sequence } ?: return null
-        return acceptedCalls.firstOrNull { it.callId == request.callId }
-            ?.presentation?.actionTitle?.trim()?.takeIf(String::isNotEmpty)
+        return timelineActionTitle(activity.acceptedHandoffs().lastOrNull()?.presentation?.actionTitle)
     }
 
     /** Accumulated transport text is only a fallback before a typed public reply exists. */
@@ -127,7 +175,7 @@ data class TurnPresentationUiState(
 
     val hasDurablePresentation: Boolean
         get() = if (!isCurrentSegment) hasPublicResponse() ||
-            EventStoreExecutionTimelinePresenter.hasHistory(activity, publicUpdates())
+            EventStoreExecutionTimelinePresenter.hasHistory(activity, publicUpdates(), handoffHistory)
         else !isTerminal || showExecutionLog() ||
             opening.isNotBlank() ||
             finalSummary.isNotBlank() ||
@@ -150,10 +198,19 @@ data class TurnPresentationUiState(
     }.map { PublicAssistantText.sanitize(it).trim() }.filter(String::isNotBlank).joinToString("\n\n")
 
     fun showExecutionLog(): Boolean =
-        hasExecutionPresentation || activity.entries.any {
+        hasExecutionPresentation || handoffHistory.isNotEmpty() || activity.entries.any {
             it is ToolActivityReadModel && it.turnId == turnId && it.visible &&
                 it.presentation.category != ToolPresentationCategory.COMPLETION
         }
+}
+
+internal fun TurnActivityReadModel.acceptedHandoffs(): List<ToolActivityReadModel> {
+    val accepted = entries.filterIsInstance<ToolActivityReadModel>()
+        .filter { it.turnId == turnId && it.state == ToolActivityState.VERIFIED }
+        .associateBy { it.callId }
+    return entries.filterIsInstance<LifecycleActivityReadModel>()
+        .filter { it.turnId == turnId && it.kind == LifecycleActivityKind.USER_INTERVENTION }
+        .sortedBy { it.sequence }.mapNotNull { accepted[it.callId] }
 }
 
 object RetainedVirtualExecutionOwnerPolicy {

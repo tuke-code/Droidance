@@ -4,6 +4,7 @@
 package com.droidance.ui.execution
 
 import com.droidance.core.agent.PublicAssistantText
+import com.droidance.core.agent.event.ConversationEntryReadModel
 import com.droidance.core.agent.event.NoticeActivityReadModel
 import com.droidance.core.agent.event.PublicProgressReadModel
 import com.droidance.core.agent.event.ToolActivityReadModel
@@ -16,19 +17,28 @@ data class ExecutionProgressNode(
     val sequence: Long,
     val text: String,
     val calls: List<ToolActivityReadModel>,
-    val roundIds: List<String>
+    val roundIds: List<String>,
+    val planTitle: String? = null,
+    val handoff: Boolean = false
 )
 
 object EventStoreExecutionTimelinePresenter {
-    fun hasHistory(activity: TurnActivityReadModel, progressHistory: List<PublicProgressReadModel>): Boolean =
-        progressHistory.any { timelineActionTitle(it.text) != null } || activity.entries.any {
-            it.turnId == activity.turnId && it.visible && (it is ToolActivityReadModel ||
-                it is NoticeActivityReadModel && timelineActionTitle(it.text) != null)
-        }
+    fun hasHistory(
+        activity: TurnActivityReadModel,
+        progressHistory: List<PublicProgressReadModel>,
+        handoffHistory: List<ConversationEntryReadModel> = emptyList()
+    ): Boolean =
+        handoffHistory.any { it.turnId == activity.turnId && timelineActionTitle(it.text) != null } ||
+            progressHistory.any { timelineActionTitle(it.text) != null } || activity.entries.any {
+                it.turnId == activity.turnId && it.visible && (it is ToolActivityReadModel ||
+                    it is NoticeActivityReadModel && timelineActionTitle(it.text) != null)
+            }
 
     fun present(
         activity: TurnActivityReadModel,
-        progressHistory: List<PublicProgressReadModel> = activity.publicProgressHistory
+        progressHistory: List<PublicProgressReadModel> = activity.publicProgressHistory,
+        toolDetails: Map<String, ToolDetailReadModel> = emptyMap(),
+        handoffHistory: List<ConversationEntryReadModel> = emptyList()
     ): List<ExecutionProgressNode> {
         val callsByRound = activity.entries.filterIsInstance<ToolActivityReadModel>()
             .filter { it.visible && it.turnId == activity.turnId }
@@ -44,17 +54,60 @@ object EventStoreExecutionTimelinePresenter {
             .mapNotNull { notice -> timelineActionTitle(notice.text)?.let {
                 ExecutionProgressNode(notice.itemId, notice.sequence, it, emptyList(), emptyList())
             } }
+        val handoffs = handoffHistory.filter { it.turnId == activity.turnId }.mapNotNull { message ->
+            timelineActionTitle(message.text)?.let {
+                ExecutionProgressNode(message.sourceEventId, message.sequence, it, emptyList(), emptyList(), handoff = true)
+            }
+        }
         val narratedCalls = progress.flatMap { it.calls }.mapTo(mutableSetOf()) { it.callId }
         // Receipts exist independently of optional model narration, including the live round.
         val receipts = callsByRound.mapNotNull { (roundId, round) ->
             val unnarrated = round.filterNot { it.callId in narratedCalls }.sortedBy { it.sequence }
             unnarrated.firstOrNull()?.let { first ->
-                ExecutionProgressNode("call:${first.callId}", first.sequence, "", unnarrated, listOf(roundId))
+                val plan = unnarrated.asReversed().firstNotNullOfOrNull { it.publicPlanSteps(toolDetails) }
+                val title = plan?.singleOrNull { it.status == TaskPlanStepStatus.IN_PROGRESS }?.title
+                ExecutionProgressNode("call:${first.callId}", first.sequence, "", unnarrated, listOf(roundId), title)
             }
         }
-        return (progress + notices + receipts).sortedBy { it.sequence }
+        return groupRoutineCalls((progress + notices + handoffs + receipts).sortedBy { it.sequence }, toolDetails)
+    }
+
+    // Preserve the actual ownership of narrated rounds. Group only adjacent, unreported
+    // operations and start a fresh row for a new stage, a notice or an unsuccessful call.
+    private fun groupRoutineCalls(
+        nodes: List<ExecutionProgressNode>,
+        details: Map<String, ToolDetailReadModel>
+    ): List<ExecutionProgressNode> = buildList {
+        val group = mutableListOf<ExecutionProgressNode>()
+        fun flush() {
+            val first = group.firstOrNull() ?: return
+            add(if (group.size == 1) first else first.copy(
+                calls = group.flatMap { it.calls },
+                roundIds = group.flatMap { it.roundIds }
+            ))
+            group.clear()
+        }
+        for (node in nodes) {
+            if (node.text.isNotEmpty() || node.firstIssue(details) != null) {
+                flush()
+                add(node)
+            } else {
+                if (node.planTitle != null && node.planTitle != group.firstOrNull()?.planTitle) flush()
+                group.add(node)
+            }
+        }
+        flush()
     }
 }
+
+internal fun ToolActivityReadModel.detailFrom(details: Map<String, ToolDetailReadModel>) =
+    details[callId]?.takeIf { it.callId == callId && it.turnId == turnId && it.roundId == roundId }
+
+internal fun ExecutionProgressNode.firstIssue(details: Map<String, ToolDetailReadModel>): ExecutionCallRecord? =
+    calls.firstNotNullOfOrNull { call ->
+        val detail = call.detailFrom(details)
+        if (executionFailureStatus(call, detail) != null) ExecutionCallRecord(call, detail) else null
+    }
 
 internal data class ExecutionCallRecord(
     val activity: ToolActivityReadModel,
@@ -111,9 +164,7 @@ internal fun executionRecords(
     programShellCalls: List<com.droidance.core.agent.event.ProgramShellCallReadModel> = emptyList()
 ): List<ExecutionCallRecord> {
     return node.calls.map { call ->
-        val detail = toolDetails[call.callId]?.takeIf {
-            it.callId == call.callId && it.turnId == call.turnId && it.roundId == call.roundId
-        }?.let { detail ->
+        val detail = call.detailFrom(toolDetails)?.let { detail ->
             detail.copy(attachments = orderedExecutionImages(detail.attachments))
         }
         val commands = when (detail?.technicalName) {

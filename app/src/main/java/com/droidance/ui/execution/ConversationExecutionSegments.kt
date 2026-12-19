@@ -65,7 +65,6 @@ fun AgentThreadReadModel.segmentPresentations(timing: LiveTaskTiming?): List<Tur
             if (owned.isEmpty()) null else update.copy(eventId = "${update.eventId}:${segment.input.itemId}", roundIds = owned)
         }
         val details = toolDetails.filterValues { it.turnId == turn.turnId && it.roundId in segment.roundIds }
-        val rounds = roundDetails.filterValues { it.turnId == turn.turnId && it.roundId in segment.roundIds }
         val result = resultCards.lastOrNull { card -> card.turnId == turn.turnId &&
             toolDetails[card.callId]?.roundId in segment.roundIds }
         val baseline = if (segment.input.kind == ConversationEntryKind.USER_MESSAGE) 0L else segment.input.activeDurationMillis
@@ -91,6 +90,14 @@ fun AgentThreadReadModel.segmentPresentations(timing: LiveTaskTiming?): List<Tur
         // No empty historical card between consecutive guidance messages.
         if (!segment.isCurrent && segment.replies.isEmpty() && segment.roundIds.isEmpty() && entries.isEmpty()) return@mapNotNull null
         val replies = segment.replies
+        val requests = replies.filter { it.kind == ConversationEntryKind.ASSISTANT_USER_INTERVENTION }
+        val acceptedRequests = if (requests.isEmpty()) emptyList() else {
+            val acceptedRounds = whole.acceptedHandoffs().map { it.roundId }.toSet()
+            requests.filter { it.roundId in acceptedRounds }.sortedBy { it.sequence }
+        }
+        val activeRequest = acceptedRequests.lastOrNull()?.takeIf {
+            segment.isCurrent && turn.state == TurnReadModelState.WAITING_FOR_USER
+        }
         TurnPresentationUiState(
             turnId = turn.turnId, messageId = segment.messageId, isCurrentSegment = segment.isCurrent,
             isSegmented = segmented,
@@ -102,11 +109,12 @@ fun AgentThreadReadModel.segmentPresentations(timing: LiveTaskTiming?): List<Tur
             stageResults = replies.filter { it.kind == ConversationEntryKind.ASSISTANT_STAGE_RESULT }
                 .sortedBy { it.sequence }.map { it.copy(text = com.droidance.core.agent.PublicAssistantText.sanitize(it.text).trim()) }
                 .filter { it.text.isNotBlank() },
-            intervention = replies.lastOrNull { it.kind == ConversationEntryKind.ASSISTANT_USER_INTERVENTION }?.text.orEmpty(),
+            intervention = activeRequest?.text.orEmpty(),
+            handoffHistory = acceptedRequests.filterNot { it === activeRequest },
             finalSummary = (replies.lastOrNull { it.kind == ConversationEntryKind.TURN_ASSISTANT_REPLY && !it.isModelRequestFailureNotice() }
                 ?: replies.lastOrNull { it.kind == ConversationEntryKind.TURN_SYSTEM_NOTICE && !it.isModelRequestFailureNotice() })
                 ?.text.orEmpty(),
-            activity = activity, toolDetails = details, roundDetails = rounds, resultCard = result,
+            activity = activity, toolDetails = details, resultCard = result,
             hasDeviceExecution = details.values.any { it.startedAt != null &&
                 it.executionStatus != ToolExecutionStatus.NOT_EXECUTED &&
                 it.technicalName !in setOf("done", "present_result_card") },

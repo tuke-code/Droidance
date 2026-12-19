@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="execution_grouped_operations">%1$d 条操作记录</string>
+    <string name="execution_action_notes">更新任务笔记</string>
+    <string name="execution_plan_count">计划已完成 %1$d/%2$d 步</string>
+    <string name="execution_step_pending">待执行</string>
+    <string name="execution_step_active">进行中</string>
+    <string name="execution_step_last_active">上次执行到这一步</string>
+    <string name="execution_step_done">已完成</string>
+    <string name="execution_step_failed">未能完成</string>
+    <string name="execution_past_handoff">曾请求接管</string>
+    <string name="execution_failure_permission">未获得所需权限。</string>
+</resources>

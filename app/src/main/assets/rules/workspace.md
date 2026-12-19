@@ -3,7 +3,7 @@
 ## description
 Optional durable UTF-8 files for this task. Use list/read/write/append/edit and focus when external working memory or a requested file is useful. write/append/edit with activate=true commits and selects the version atomically; source_turn_id reads earlier tasks without changing ownership.
 
-The active file is attached with contentRef, totalChars, nextOffset and hasMore. Read missing sections when needed. edit requires path, old_text, replacement text and expected_ref from the inspected version; on a conflict read the current version first. Append additions or edit a correction rather than rewriting the entire record after every action.
+The active file is attached with contentRef, totalChars, nextOffset and hasMore. When another file is active, taskNotes holds the current scratchpad. Long notes include recentText starting at recentOffset in addition to the opening text. If hasMore is true, read any needed gap from nextOffset before relying on a complete record or replacing it. edit requires path, old_text, replacement text and expected_ref from the inspected version; on a conflict read the current version first. Append additions or edit a correction rather than rewriting the entire record after every action.
 
 Captured images remain retrievable by reference. Extract needed facts on receipt. Earlier pages are not automatically resent. Follow collection_contract to carry findings across views. A progress sentence is not a substitute for source evidence.
 
@@ -17,13 +17,13 @@ help(ref="tool_name") returns that tool's full definition without device access 
 {"maxFiles":64,"maxFileChars":65536,"maxRetainedBytes":4194304,"pageChars":12000}
 
 ## collection_contract
-Scan lists swiftly with `scroll(direction="down", amount="large")` or `collect`, appending each newly seen distinct item (`model | price | sales/note`) into `notes` before scrolling away. Call `done` immediately once the requested count/scope is collected; earlier structured records remain retrievable with `workspace(op="objects", record_ids=[...])`.
+Carry distinct findings forward using `notes(text=...)` alongside actions. Keep each item, its source, requested fields, units and remaining uncertainty together. Update `plan` only when the stage changes. For a correction, revise the affected facts and preserve unrelated findings. Use `workspace(op="objects", record_ids=[...])` for retained structured records.
 
 ## context_policy
 {"maxActiveChars":16000,"deviceChangesBeforeReview":6,"browsingOperations":{"screen_act":["scroll","swipe"]}}
 
 ## browsing_review
-Record distinct visible items into `notes` as you scroll. Never reopen completed filter/sort panels. Once enough distinct items are collected to answer the user's request, call `done` immediately—mark any missing card sub-fields as unavailable rather than opening detail pages unnecessarily.
+Compare newly visible facts to saved findings. Pursue only missing requirements. If the requested scope is covered, finish.
 
 ## record_recovery
 Inspect the reported record or storage issue and preserve supported findings. Repair a rejected findings write before navigating away when later work depends on those findings; a rejected write did not save them. Read the current version before a conflicting edit; expected_ref must identify the version being corrected. Retrieve journal entries or original sources only for missing history or uncertainty. A record change is working state, not proof of progress or permission to browse. Do not replay completed device actions to rebuild notes. If storage is unavailable, retain accessible sources and report the actual limitation.
@@ -45,7 +45,7 @@ On rejection, repair the reported field, step or reference. A rejected update di
 The task's device mutation budget is exhausted. Inspect retained sources with read-only tools, then deliver supported findings with explicit unresolved requirements. A record, plan or review cannot renew this budget. Do not repeat the refused mutation.
 
 ## execution_review_advisory
-Progress check: compare your `notes` against the user's goal. If you already have enough collected findings to answer the request, call `done` immediately. Never reopen completed filter/sort panels or repeat unchanged taps; otherwise advance to unseen items or try a different control.
+Compare the plan and findings with the latest goal. Continue from the first unresolved outcome or finish with supported results and any remaining limits.
 
 ## output_contract
 When task_memo is useful, declare the original requirements, and any output restrictions; omit empty fields. Requirements keep IDs r1, r2, etc.; output_constraints keep separate IDs c1, c2, etc. Preserve their order and conditions. Only files the user explicitly asked to receive are requested_deliverables; retain each path and requirement_id. Append a missed requirement rather than rewriting scope to fit an answer; refresh an existing declaration after a user update. Without a declaration, keep following the original request and explicit updates; do not invent requirement IDs or create a memo merely to deliver a result.

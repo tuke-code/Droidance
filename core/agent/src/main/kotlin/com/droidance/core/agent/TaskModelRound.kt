@@ -563,7 +563,11 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         val hasEffectKey = turnEventsForContext.any {
             it.eventKind == AgentEventKind.TOOL_CALL && it.payloadJson.contains("effect_key")
         }
-        val primary = if (hasEffectKey) basePrimary + "effect_checkpoint" else basePrimary
+        val primary = basePrimary.toMutableSet()
+        if (hasEffectKey) primary.add("effect_checkpoint")
+        if (activeWorkspaceContext?.hasMore == true || activeWorkspaceContext?.taskNotes?.hasMore == true) {
+            primary.add("workspace")
+        }
         val subset = tools.filter { it.name in primary }.takeIf { s ->
             s.any { it.name == DeviceToolNames.SCREEN_ACT } && s.any { it.name == "done" }
         }
@@ -662,7 +666,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     ), com.droidance.core.agent.workspace.TaskWorkspace.overview(
         turnEventsForContext, durableTurn.scope, MAX_TASK_NOTE_CHARS
     )).filter(String::isNotBlank).joinToString("\n")
-    val workspaceContent = activeWorkspaceContext?.takeIf { it.totalChars > 0 }?.render().orEmpty()
+    val workspaceContent = activeWorkspaceContext?.takeIf { it.totalChars > 0 || it.taskNotes != null }?.render().orEmpty()
     val modelRoundWorkingMemory = listOfNotNull(taskExecutionFacts, workingState, taskWorkspaceContext, workspaceContent)
         .filter(String::isNotBlank)
         .joinToString("\n")
@@ -1035,7 +1039,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         "inventory_context_query" to inventoryQuery,
         "active_workspace_path" to activeWorkspaceContext?.path.orEmpty(),
         "active_workspace_content_ref" to activeWorkspaceContext?.contentRef.orEmpty(),
-        "active_workspace_delivered_chars" to (activeWorkspaceContext?.text?.length ?: 0).toString(),
+        "active_workspace_delivered_chars" to (activeWorkspaceContext?.deliveredChars ?: 0).toString(),
         "active_workspace_has_more" to (activeWorkspaceContext?.hasMore ?: false).toString(),
         "browse_calls_since_record_change" to workspaceBrowsingFacts.browseCallsSinceRecordChange.toString(),
         "device_calls_since_record_change" to workspaceBrowsingFacts.deviceCallsSinceRecordChange.toString(),
