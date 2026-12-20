@@ -97,6 +97,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     private HandlerThread frameThread;
     private int displayId = -1;
     private java.util.function.BooleanSupplier mainLease;
+    MainScreenHand mainHand;
 
     // Local to the paired runtime. The published virtual-display Binder never accepts display 0.
     VirtualSpaceSidecarService mainEndpoint(java.util.function.BooleanSupplier lease) throws Exception {
@@ -491,6 +492,9 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
                 );
                 try {
                     prepareMotionEvent(event, targetDisplayId);
+                    if (mainHand != null && action != MotionEvent.ACTION_CANCEL) {
+                        mainHand.show(x, y, x, y, 1, action != MotionEvent.ACTION_DOWN);
+                    }
                     if (action == MotionEvent.ACTION_MOVE) {
                         if (injectInputEventOnce(event, INJECT_INPUT_EVENT_MODE_ASYNC)) return true;
                         noteInputEvidence("touch_move", INPUT_PATH_REFLECTION, false, "injectInputEvent returned false");
@@ -533,6 +537,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
         int dur = Math.max(durationMs, 1);
         beginRuntimeInputDispatch();
         try {
+            if (mainHand != null) mainHand.show(startX, startY, endX, endY, dur, true);
             injectSwipe(targetDisplayId, startX, startY, endX, endY, dur);
             noteInputEvidence("swipe", INPUT_PATH_REFLECTION, true, "");
             return true;
@@ -1889,6 +1894,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     private boolean injectTapSafely(int targetDisplayId, int x, int y, int durationMs) {
         try {
             if (!acceptsDisplay(targetDisplayId)) return false;
+            if (mainHand != null) mainHand.show(x, y, x, y, durationMs, false);
             injectTap(targetDisplayId, x, y, durationMs);
             noteInputEvidence("tap", INPUT_PATH_REFLECTION, true,
                     "x=" + x + ",y=" + y + ",injectedAtElapsedMs=" + SystemClock.elapsedRealtime());

@@ -47,6 +47,7 @@ internal interface RuntimeOwnerEntryPoint {
     fun permissions(): com.droidance.core.device.permission.PermissionBroker
     fun foreground(): AppForegroundState
     fun surfaces(): RuntimeSurfaceController
+    fun handRenderer(): com.droidance.ui.overlay.RuntimeSurfaceBitmapRenderer
     fun virtualSpace(): VirtualSpaceManager
     fun sidecarBridge(): VirtualSpaceSidecarBridge
     fun preparation(): com.droidance.daemon.DeviceExecutionGuard
@@ -445,7 +446,9 @@ object RuntimeProcessHost {
             if (main) {
                 require(request?.requestId == id && request.source == MessageSource.DIRECT)
                 check(tasks.values.none { it.finishedAt == 0L } && entry.tasks().activeTasks.value.values.all { it.isEmpty() })
-                entry.sidecarBridge().authorizeMain(id, IMainScreenControl.Stub.asInterface(requireNotNull(control)))
+                entry.sidecarBridge().authorizeMain(id, IMainScreenControl.Stub.asInterface(requireNotNull(control))) {
+                    entry.handRenderer().pointerBitmapPng()
+                }
             }
             val task = Task()
             if (tasks.putIfAbsent(id, task) != null) return Bundle().apply { putString("id", id) }

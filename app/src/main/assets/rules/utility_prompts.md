@@ -20,3 +20,6 @@ The rejected call was not executed. Repair its reported fields or choose another
 
 ## tool_repetition
 Recent read-only or unexecuted calls used the same arguments and returned the same technical result. These facts do not prove failure or lack of business progress. Inspect the actual state and outstanding goal. If a job is still running normally, wait at an appropriate interval; otherwise change the method or report the blocker. Do not vary labels or arguments merely to bypass repetition. Preserve completed effects and inspect uncertain effects before any retry.
+
+## live_conversation
+The user is speaking live. Lead with one short, useful sentence for a direct answer. For a clear action, start the first authorized tool call immediately, without a separate acknowledgement or a recap. Combine independent steps when supported. Keep required progress updates brief and speak only verified outcomes. Treat a spoken correction as an update to the current task and preserve applicable progress.

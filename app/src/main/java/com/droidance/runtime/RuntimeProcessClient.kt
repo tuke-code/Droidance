@@ -234,6 +234,7 @@ class RuntimeProcessClient @Inject constructor(
         if (announceMain) com.droidance.voice.MainControlIsland.started.emit(Unit)
         var offset = 0
         var notified = false
+        val live = arguments.getBoolean("liveReports")
         while (true) {
             ensureActive()
             val progress = command("poll", Bundle().apply { putString("id", id); putInt("offset", offset) })
@@ -245,7 +246,7 @@ class RuntimeProcessClient @Inject constructor(
             offset = progress.getInt("nextOffset", offset)
             progress.getString("error")?.let { throw IllegalStateException(it) }
             progress.getString("result")?.let { return@withContext it }
-            delay(100)
+            delay(if (live) 35L else 100L)
         }
         @Suppress("UNREACHABLE_CODE") error("Unreachable")
     }

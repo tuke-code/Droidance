@@ -26,6 +26,7 @@ internal class LiveDisplay(private val context: android.content.Context, private
         var observed = 0L
         var frameId = 0L
         var previous: ByteArray? = null
+        var previousSource: ByteArray? = null
         fun active() = !end.isCompleted && runCatching { control.active(id) }.getOrDefault(false)
     }
 
@@ -46,7 +47,7 @@ internal class LiveDisplay(private val context: android.content.Context, private
                     try {
                         check(session.active())
                         session.binding = if (main) {
-                            bridge.authorizeMain(id, session.control)
+                            bridge.authorizeMain(id, session.control) { entry.handRenderer().pointerBitmapPng() }
                             checkNotNull(bridge.mainBinding())
                         } else checkNotNull(entry.virtualSpace().activeBinding()).also {
                             check(it.displayId > 0 && it.runtimeMode == RuntimeMode.STANDARD && bridge.isBoundSessionAlive(it))
@@ -97,6 +98,20 @@ internal class LiveDisplay(private val context: android.content.Context, private
 
     private fun frame(s: Session, base: Long): Bundle {
         val bytes = checkNotNull(bridge.captureFrame(s.binding, true, 8)).png
+        // Always take a fresh frame. An identical source can reuse its encoded representation
+        // without another full-resolution decode, scale and JPEG compression.
+        val encoded = if (bytes.contentEquals(s.previousSource)) checkNotNull(s.previous)
+            else encodeFrame(s, bytes)
+        check(s.active())
+        s.observed = SystemClock.elapsedRealtime()
+        val reply = LiveFrameDelta.pack(encoded, s.previous.takeIf { base == s.frameId }, base)
+        s.previousSource = bytes
+        s.previous = encoded
+        reply.putLong("frameId", ++s.frameId)
+        return reply
+    }
+
+    private fun encodeFrame(s: Session, bytes: ByteArray): ByteArray {
         val image = checkNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
         try {
             s.width = image.width
@@ -113,13 +128,7 @@ internal class LiveDisplay(private val context: android.content.Context, private
                 check(jpeg.size() <= 190_000)
             }
             finally { if (scaled !== image) scaled.recycle() }
-            check(s.active())
-            s.observed = SystemClock.elapsedRealtime()
-            val encoded = jpeg.toByteArray()
-            val reply = LiveFrameDelta.pack(encoded, s.previous.takeIf { base == s.frameId }, base)
-            s.previous = encoded
-            reply.putLong("frameId", ++s.frameId)
-            return reply
+            return jpeg.toByteArray()
         } finally { image.recycle() }
     }
 

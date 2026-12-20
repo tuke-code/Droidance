@@ -1080,11 +1080,12 @@ class VirtualSpaceSidecarBridge @Inject constructor(
     @Volatile private var mainLease: MainLease? = null
 
     @Synchronized
-    fun authorizeMain(request: String, control: IMainScreenControl) {
+    fun authorizeMain(request: String, control: IMainScreenControl, pointer: () -> ByteArray) {
         check(RuntimeProcessRole.isOwner && mainLease == null && control.active(request))
         val resident = serviceOrNull(RuntimeMode.STANDARD) as? VirtualSpaceSidecarService
             ?: error("Main screen requires the local runtime owner")
         val endpoint = resident.mainEndpoint { authorized(request, control) }
+        endpoint.mainHand = MainScreenHand(context, pointer)
         mainLease = MainLease(request, SidecarSessionBinding(RuntimeMode.STANDARD, 0,
             "main:" + endpoint.runtimeIdentity), endpoint, control)
     }
@@ -1097,7 +1098,9 @@ class VirtualSpaceSidecarBridge @Inject constructor(
 
     @Synchronized
     fun releaseMain(request: String) {
-        if (mainLease?.request == request) mainLease = null
+        val lease = mainLease?.takeIf { it.request == request } ?: return
+        mainLease = null
+        lease.endpoint.mainHand?.close()
     }
 
     fun mainBinding(): SidecarSessionBinding? = mainLease?.binding?.takeIf(::isBoundSessionAlive)

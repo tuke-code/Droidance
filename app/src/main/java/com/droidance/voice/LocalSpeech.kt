@@ -37,6 +37,7 @@ internal suspend fun recognizeLocally(
     var busy = 0
     // The platform owns the microphone for one request at a time. Never start a parallel AudioRecord.
     while (currentCoroutineContext().isActive) {
+        var completed = false
         val listener = SystemListener()
         val recognizer = withContext(NonCancellable + Dispatchers.Main.immediate) {
             SpeechRecognizer.createSpeechRecognizer(context)
@@ -66,6 +67,7 @@ internal suspend fun recognizeLocally(
                             if (event.done) finalText(event.text) else partial(event.text)
                         }
                         if (event.done) {
+                            completed = true
                             busy = 0
                             break
                         }
@@ -76,7 +78,7 @@ internal suspend fun recognizeLocally(
             listener.events.close()
             withContext(NonCancellable + Dispatchers.Main.immediate) { recognizer.destroy() }
         }
-        delay(if (busy > 0) 500L else 150L)
+        delay(when { busy > 0 -> 500L; completed -> 40L; else -> 150L })
     }
 }
 

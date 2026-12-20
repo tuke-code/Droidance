@@ -498,6 +498,14 @@ public final class SidecarRuntimeSurface {
             releaseCursorLayer();
             cursorLayer = new SurfaceLayer(
                     "Droidance Runtime Hand", width, height, cursorDisplayLayerStack, false);
+            // Keep the pointer out of subsequent model frames and motion samples.
+            try (SurfaceControl.Transaction transaction = new SurfaceControl.Transaction()) {
+                SurfaceControl.Transaction.class.getMethod("setSkipScreenshot", SurfaceControl.class, boolean.class)
+                        .invoke(transaction, cursorLayer.control, true);
+                transaction.apply();
+            } catch (ReflectiveOperationException unavailable) {
+                Log.w(TAG, "Cursor screenshot exclusion unavailable", unavailable);
+            }
         }
         Canvas canvas = null;
         try {

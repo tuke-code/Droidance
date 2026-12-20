@@ -863,7 +863,10 @@ class AgentRuntime @Inject constructor(
         val restoredHistory = conversationHistoryReader.read(conversationId)
         conversationHistory.clear()
         conversationHistory.addAll(restoredHistory)
-        processInputInternal(request, onStreamContent, onTurnStarted = { onTurnStarted() })
+        val voiceContext = if (onStreamContent is com.droidance.core.agent.LiveVoiceStream)
+            ruleConfigManager.readMarkdownSection("utility_prompts.md", "live_conversation") else ""
+        processInputInternal(request, onStreamContent, roundContext = { voiceContext },
+            onTurnStarted = { onTurnStarted() })
     }
 
     @kotlinx.serialization.Serializable
