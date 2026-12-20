@@ -43,7 +43,7 @@ class LiveService : Service() {
     private fun updateCaption(value: String) {
         scope.launch {
             caption = value.takeLast(90)
-            if (!showStats) { label.text = caption; island.resize() }
+            if (!showStats) panel.showCaption(caption)
         }
     }
 
@@ -108,7 +108,7 @@ class LiveService : Service() {
                             check(!foreground.value)
                             connectedOnce = true
                             render()
-                            updateCaption(title)
+                            updateCaption("")
                         }
                     }
                     withTimeoutOrNull(15 * 60_000L) {
@@ -233,19 +233,18 @@ class LiveService : Service() {
         panel.pause.setOnClickListener { togglePause(combo) }
         panel.end.setOnClickListener { end() }
         render()
-        label.setText(R.string.live_connecting)
+        panel.showCaption(getString(R.string.live_connecting))
         if (!combo) label.setOnLongClickListener {
             showStats = !showStats
-            if (!showStats) { label.text = caption; island.resize() }
+            if (!showStats) panel.showCaption(caption)
             true
         }
         if (!combo) scope.launch {
             while (isActive) {
                 if (showStats) {
                     val frames = stats.frames
-                    label.text = getString(R.string.live_metrics, frames?.samples ?: 0, stats.images.get(),
-                        stats.actions.get(), stats.actionMs)
-                    island.resize()
+                    panel.showCaption(getString(R.string.live_metrics, frames?.samples ?: 0, stats.images.get(),
+                        stats.actions.get(), stats.actionMs))
                 }
                 delay(500)
             }

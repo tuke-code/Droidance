@@ -65,6 +65,12 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         arrange()
     }
 
+    fun showCaption(text: String) {
+        caption.text = text
+        caption.visibility = if (text.isBlank()) GONE else VISIBLE
+        changed()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val max = (resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(240))
         val width = resolveSize(minOf(dp(if (compact) 240 else 288), max), widthMeasureSpec)
@@ -86,7 +92,14 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         status.visibility = if (compact) GONE else VISIBLE
         arrow.visibility = if (compact) GONE else VISIBLE
         header.contentDescription = context.getString(if (compact) R.string.island_expand else R.string.island_fold)
-        if (compact) removeView(caption)
+        if (live) {
+            caption.setSingleLine(compact)
+            caption.maxLines = if (compact) 1 else 2
+            caption.ellipsize = if (compact) TextUtils.TruncateAt.START else TextUtils.TruncateAt.END
+            caption.gravity = if (compact) Gravity.CENTER else Gravity.START
+            caption.visibility = if (caption.text.isBlank()) GONE else VISIBLE
+        }
+        if (!live && compact) removeView(caption)
         else if (caption.parent == null) addView(caption, 1, LayoutParams(-1, -2))
     }
 
