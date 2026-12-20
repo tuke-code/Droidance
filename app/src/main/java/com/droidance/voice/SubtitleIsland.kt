@@ -3,6 +3,9 @@
 package com.droidance.voice
 
 import android.content.Context
+import android.content.res.Configuration
+import com.droidance.settings.AppThemeMode
+import com.droidance.settings.GeneralSettingsRepository
 import android.graphics.*
 import android.graphics.drawable.*
 import android.text.TextUtils
@@ -27,31 +30,40 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
     private val buttons = listOf(mic, sound, resume, end)
     private val actions = LinearLayout(context)
     var changed: () -> Unit = {}
-    private var compact = live
+    private var compact = false
+    private val dark = when (GeneralSettingsRepository(context).themeMode()) {
+        AppThemeMode.DARK -> true
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.SYSTEM -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+    }
+    private val ink = if (dark) 0xfff2f6ff.toInt() else 0xff202b40.toInt()
 
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xff1a1b1f.toInt(), 0xff08090b.toInt())).apply {
+            if (dark) intArrayOf(0xff26384a.toInt(), 0xff222236.toInt())
+            else intArrayOf(0xffe0f5ff.toInt(), 0xfff5f7ff.toInt(), 0xffe8e6ff.toInt())).apply {
             cornerRadius = dp(25).toFloat()
-            setStroke(dp(1), 0x19ffffff)
+            setStroke(dp(1), if (dark) 0x34ffffff else 0x445f7bbe)
         }
         header.gravity = Gravity.CENTER_VERTICAL
         header.filterTouchesWhenObscured = true
         header.addView(mascot, dp(44), dp(44))
         resume.visibility = GONE
-        status.setTextColor(Color.WHITE)
+        status.setTextColor(ink)
+        status.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         status.textSize = 13f
         status.setSingleLine()
         status.ellipsize = TextUtils.TruncateAt.END
         status.setPadding(dp(7), 0, 0, 0)
         header.addView(status, LayoutParams(0, -2, 1f))
         arrow.setImageResource(R.drawable.ic_island_fold)
-        arrow.setColorFilter(0xffa8a9af.toInt())
+        arrow.setColorFilter(if (dark) 0xffc2ccdc.toInt() else 0xff61718c.toInt())
         header.addView(arrow, dp(20), dp(20))
         caption.textSize = 14f
-        caption.setTextColor(0xfff4f4f7.toInt())
+        caption.setTextColor(ink)
         caption.maxLines = 2
         caption.ellipsize = TextUtils.TruncateAt.END
         caption.setPadding(dp(12), dp(1), dp(12), dp(11))
@@ -80,7 +92,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val max = (resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(240))
-        val width = resolveSize(minOf(dp(if (compact && resume.visibility != VISIBLE) 204 else 280), max), widthMeasureSpec)
+        val width = resolveSize(minOf(dp(if (compact && resume.visibility != VISIBLE) 204 else 304), max), widthMeasureSpec)
         super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec)
     }
 
@@ -114,12 +126,12 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
     private fun style(button: ImageButton) {
         val fill = when {
             button === end -> 0xffed424e.toInt()
-            button.isSelected -> 0xff303137.toInt()
+            button.isSelected -> if (dark) 0xff42485c.toInt() else 0xffd5dcef.toInt()
             else -> Color.TRANSPARENT
         }
-        button.setColorFilter(if (button.isSelected) 0xffc9cbd2.toInt() else 0xfff5f6f8.toInt())
+        button.setColorFilter(if (button === end) Color.WHITE else ink)
         val circle = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) }
-        button.background = InsetDrawable(RippleDrawable(android.content.res.ColorStateList.valueOf(0x44ffffff),
+        button.background = InsetDrawable(RippleDrawable(android.content.res.ColorStateList.valueOf(if (dark) 0x44ffffff else 0x226077aa),
             circle, null), dp(7))
         val padding = dp(if (button === resume) 12 else 13)
         button.setPadding(padding, padding, padding, padding)

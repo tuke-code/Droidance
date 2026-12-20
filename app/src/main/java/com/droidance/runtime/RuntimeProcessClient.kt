@@ -181,6 +181,7 @@ class RuntimeProcessClient @Inject constructor(
             val result = runTask("conversation", Bundle().apply {
                 putString("conversationId", conversationId)
                 putString("request", Json.encodeToString(request))
+                putBoolean("liveReports", liveControl != null)
                 putString("id", request.requestId)
             }, stream, started, liveControl ?: island?.control, announceMain = island != null)
             val outcome = Json.decodeFromString<AgentRuntime.RuntimeTurnOutcome>(result)
@@ -238,7 +239,8 @@ class RuntimeProcessClient @Inject constructor(
             val progress = command("poll", Bundle().apply { putString("id", id); putInt("offset", offset) })
             if (progress.getBoolean("started") && !notified) { notified = true; started() }
             progress.getParcelableArrayList<Bundle>("chunks").orEmpty().forEach { chunk ->
-                stream(AssistantStreamChunk(chunk.getString("text").orEmpty(), chunk.getString("round")))
+                stream(AssistantStreamChunk(chunk.getString("text").orEmpty(), chunk.getString("round"),
+                    chunk.getBoolean("liveReport")))
             }
             offset = progress.getInt("nextOffset", offset)
             progress.getString("error")?.let { throw IllegalStateException(it) }

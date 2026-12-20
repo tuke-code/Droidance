@@ -236,6 +236,7 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                 .contract.forArguments(call.arguments).binding == ToolBinding.DEVICE_BOUND
     }
     // Device-round public text is rendered by the durable process timeline.
+    val firstDeviceRound = deviceToolSelected && !executionStarted
     if (deviceToolSelected) {
         ensureDurableExecutionBinding(repairPurpose)
     }
@@ -244,6 +245,17 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
         calls = toolCalls
     )
     val durablePreparedExecution = durableCommit.prepared
+
+    // Only committed public handovers can be voiced before the final reply.
+    suspend fun publishLiveReport(text: String) {
+        if (executionStrategy?.spaceSelection?.effectiveSpace !=
+            com.droidance.core.agent.device.ExecutionSpace.MAIN_SCREEN) return
+        val clean = PublicAssistantText.sanitize(text).trim()
+        if (clean.isNotBlank()) onStreamContent(AssistantStreamChunk(clean, durableRound.scope.roundId, liveReport = true))
+    }
+    if (firstDeviceRound && durablePreparedExecution.roundPlan.selectedCalls.isNotEmpty()) {
+        durablePublicBlocks.firstOrNull()?.let { publishLiveReport(it) }
+    }
 
     fun hasGroundedExecution(): Boolean {
         return executionToolCalls > 0 || evidenceLedger.hasEvidence()
@@ -574,6 +586,9 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                 attachments = attachments
             )
             settledSelectedCalls += call.callId
+            if (succeeded && toolCall.name == com.droidance.core.agent.tools.ReportResultTool.NAME) {
+                com.droidance.core.agent.tools.ReportResultTool.text(toolCall.arguments)?.let { publishLiveReport(it) }
+            }
             batchCaptures[call.callId]?.screenshots.orEmpty().forEach { frame ->
                 evidenceLedger.registerImageEvidence(
                     observationId = checkNotNull(frame.attachment.observationId),

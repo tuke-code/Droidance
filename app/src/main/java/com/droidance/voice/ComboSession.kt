@@ -37,13 +37,18 @@ internal class ComboSession(
         val playback = audio.takeIf {
             settings.allowInterrupt && settings.outputSource != SpeechSource.CUSTOM && settings.playback != null
         }
-        val turns = ComboTurns(
+        val local = if (settings.outputSource.device) runCatching { SessionSpeaker(context) }.getOrNull() else null
+        coroutineContext.job.invokeOnCompletion { local?.close() }
+        lateinit var turns: ComboTurns
+        turns = ComboTurns(
             plan = plan,
             run = { request, started ->
                 check(visible())
                 bind(request.requestId)
                 try {
-                    val result = client.conversation(thread, request, {}, started, control)
+                    val result = client.conversation(thread, request, { chunk ->
+                        if (chunk.liveReport) turns.report(request.requestId, chunk.text)
+                    }, started, control)
                     when {
                         result.modelRequestFailed || result.status == "error" -> { caption(failed); null }
                         result.status == "cancelled" -> null
@@ -70,7 +75,10 @@ internal class ComboSession(
                 caption(reply)
                 try {
                     if (controls.speaker.value) coroutineScope {
-                        val speaking = launch { speakReply(context, settings, reply, playback) }
+                        val speaking = launch(Dispatchers.IO) {
+                            if (local != null) local.speak(reply, settings.outputSource == SpeechSource.LOCAL, settings.speed)
+                            else speakReply(context, settings, reply, playback)
+                        }
                         val watcher = launch {
                             controls.speaker.first { !it }
                             speaking.cancel()
@@ -121,35 +129,48 @@ internal class ComboTurns(
     private val allowInterrupt: Boolean = true
 ) {
     private sealed interface Event {
+        data class Report(val id: String, val text: String) : Event
         data object Cut : Event
         data class Final(val text: String) : Event
         data class Finished(val reply: String?) : Event
     }
     private val events = Channel<Event>(64)
 
+    fun report(id: String, text: String) { events.trySend(Event.Report(id, text)) }
     fun cut() { if (allowInterrupt) check(events.trySend(Event.Cut).isSuccess) }
     fun final(text: String) {
         if (text.isNotBlank()) check(events.trySend(Event.Final(text.trim())).isSuccess)
     }
 
     suspend fun process(): Unit = coroutineScope {
-        var playback: Job? = null
+        val playback = mutableListOf<Job>()
+        var lastReport: String? = null
+        fun enqueue(text: String) {
+            playback.removeAll { it.isCompleted }
+            val previous = playback.lastOrNull()
+            playback.add(launch { previous?.join(); speak(text) })
+        }
         var active: String? = null
         var started = CompletableDeferred<Boolean>()
         var interrupted = false
         for (event in events) {
-            if (event !is Event.Finished) {
-                if (playback != null) {
+            if (event is Event.Cut || event is Event.Final) {
+                lastReport = null
+                if (playback.isNotEmpty()) {
                     if (allowInterrupt) {
-                        playback.cancel()
+                        playback.forEach { it.cancel() }
                         interrupt()
                     } else {
-                        playback.join()
+                        playback.joinAll()
                     }
-                    playback = null
+                    playback.clear()
                 }
             }
             when (event) {
+                is Event.Report -> if (active == event.id && !interrupted && event.text != lastReport) {
+                    lastReport = event.text
+                    enqueue(event.text)
+                }
                 Event.Cut -> interrupted = true
                 is Event.Final -> {
                     val target = active
@@ -172,7 +193,7 @@ internal class ComboTurns(
                 }
                 is Event.Finished -> {
                     active = null
-                    if (!interrupted && !event.reply.isNullOrBlank()) playback = launch { speak(event.reply) }
+                    if (!interrupted && !event.reply.isNullOrBlank() && event.reply.trim() != lastReport) enqueue(event.reply)
                 }
             }
         }

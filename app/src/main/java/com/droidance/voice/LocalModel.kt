@@ -110,7 +110,7 @@ internal suspend fun recognizeSenseVoice(
                 for (segment in segments) segment.await().takeIf(String::isNotEmpty)?.let(finalText)
             }
             var candidate: Deferred<String>? = null
-            val buffer = ComboUtterance { preview ->
+            val buffer = ComboUtterance(tailFrames = 16) { preview ->
                 candidate?.cancel()
                 candidate = preview?.let(::decode)
             }

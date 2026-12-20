@@ -11,6 +11,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.channels.Channel
 import java.util.Locale
 
@@ -121,33 +122,46 @@ internal suspend fun speakLocally(
     offline: Boolean = false,
     rate: Float = 1f
 ) = withContext(Dispatchers.IO) {
-    val initialized = CompletableDeferred<Int>()
-    val engine = TextToSpeech(context.applicationContext) { initialized.complete(it) }
-    try {
-        check(withTimeoutOrNull(10000) { initialized.await() } == TextToSpeech.SUCCESS)
-        if (offline) {
-            val voice = offlineVoice(engine)
-            check(engine.setVoice(checkNotNull(voice)) == TextToSpeech.SUCCESS)
+    SessionSpeaker(context).use { it.speak(text, offline, rate) }
+}
+
+/** Bind the device voice once alongside recognition. A cancelled utterance releases the
+ * playback lock before a correction can enqueue a new utterance. */
+internal class SessionSpeaker(context: Context) : AutoCloseable {
+    private val initialized = CompletableDeferred<Int>()
+    private val engine = TextToSpeech(context.applicationContext) { initialized.complete(it) }
+    private val playback = kotlinx.coroutines.sync.Mutex()
+    private var sequence = 0L
+
+    suspend fun speak(text: String, offline: Boolean, rate: Float) = playback.withLock {
+        try {
+            check(withTimeoutOrNull(10000) { initialized.await() } == TextToSpeech.SUCCESS)
+            if (offline) {
+                val voice = offlineVoice(engine)
+                check(engine.setVoice(checkNotNull(voice)) == TextToSpeech.SUCCESS)
+            }
+            check(engine.setSpeechRate(rate) == TextToSpeech.SUCCESS)
+            for (chunk in text.chunked(TextToSpeech.getMaxSpeechInputLength())) {
+                currentCoroutineContext().ensureActive()
+                val id = (++sequence).toString()
+                val done = CompletableDeferred<Boolean>()
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) { if (utteranceId == id) done.complete(true) }
+                    @Deprecated("Required by Android")
+                    override fun onError(utteranceId: String?) { if (utteranceId == id) done.complete(false) }
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        if (utteranceId == id) done.complete(false)
+                    }
+                })
+                check(engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
+                check(withTimeoutOrNull(15000L + chunk.length * 1000L) { done.await() } == true)
+            }
+        } finally {
+            engine.stop()
+            engine.setOnUtteranceProgressListener(null)
         }
-        check(engine.setSpeechRate(rate) == TextToSpeech.SUCCESS)
-        for ((index, chunk) in text.chunked(TextToSpeech.getMaxSpeechInputLength()).withIndex()) {
-            ensureActive()
-            val id = index.toString()
-            val done = CompletableDeferred<Boolean>()
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) { if (utteranceId == id) done.complete(true) }
-                @Deprecated("Required by Android")
-                override fun onError(utteranceId: String?) { if (utteranceId == id) done.complete(false) }
-                override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                    if (utteranceId == id) done.complete(false)
-                }
-            })
-            check(engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
-            check(withTimeoutOrNull(15000L + chunk.length * 1000L) { done.await() } == true)
-        }
-    } finally {
-        engine.stop()
-        engine.shutdown()
     }
+
+    override fun close() = engine.shutdown()
 }

@@ -174,6 +174,7 @@ object RuntimeProcessHost {
                 putInt("nextOffset", cursor + chunks.size)
                 putParcelableArrayList("chunks", ArrayList(chunks.map { chunk -> Bundle().apply {
                     putString("text", chunk.text); putString("round", chunk.roundId)
+                    putBoolean("liveReport", chunk.liveReport)
                 } }))
                 if (cursor + chunks.size == baseOffset + buffer.size) putString("result", result)
             }
@@ -450,8 +451,9 @@ object RuntimeProcessHost {
             if (tasks.putIfAbsent(id, task) != null) return Bundle().apply { putString("id", id) }
             if (operation == "conversation") {
                 try {
+                    val liveReports = main && values.getBoolean("liveReports")
                     val job = entry.tasks().submit(values.getString("conversationId")!!, checkNotNull(request),
-                        onStream = task::append,
+                        onStream = { if (!it.liveReport || liveReports) task.append(it) },
                         onCompleted = { task.started = true; task.result = Json.encodeToString(it) },
                         onFailure = { task.error = if (it is CancellationException) "Task canceled" else "Resident task failed: ${it.javaClass.simpleName}" },
                         onFinished = {

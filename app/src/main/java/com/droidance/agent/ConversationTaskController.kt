@@ -172,7 +172,7 @@ class ConversationTaskController @Inject constructor(
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val wrappedStream: suspend (AssistantStreamChunk) -> Unit = { chunk ->
-                    _activeTasks.update { tasks ->
+                    if (!chunk.liveReport) _activeTasks.update { tasks ->
                         val current = tasks[conversationId] ?: return@update tasks
                         tasks + (conversationId to current.map {
                             if (it.turnId == turnId) it.copy(streamingByRound = it.streamingByRound +
