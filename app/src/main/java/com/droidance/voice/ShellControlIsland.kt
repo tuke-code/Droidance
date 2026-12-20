@@ -38,7 +38,7 @@ internal class ShellControlIsland(
     }
     var paused = false
         set(value) { if (field != value) { field = value; resize() } }
-    private var top = false
+    private var top = (panel as? SubtitleIsland)?.live == true
     private var closed = false
     private var job: Job? = null
     @Volatile private var owner: IBinder? = null
@@ -99,10 +99,11 @@ internal class ShellControlIsland(
                     val density = context.resources.displayMetrics.density
                     val inset = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching {
                         context.getSystemService(WindowManager::class.java).currentWindowMetrics.windowInsets
-                            .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars()).bottom
+                            .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                            .let { if (top) it.top else it.bottom }
                     }.getOrDefault(0) else (48 * density).toInt()
-                    val gap = (if (top) (60 * density).toInt() else maxOf((26 * density).toInt(),
-                        inset + (6 * density).toInt())).coerceAtMost(size.y / 5)
+                    val gap = maxOf(((if (top) 36 else 26) * density).toInt(),
+                        inset + (6 * density).toInt()).coerceAtMost(size.y / 5)
                     panel.measure(View.MeasureSpec.makeMeasureSpec(size.x, View.MeasureSpec.AT_MOST),
                         View.MeasureSpec.makeMeasureSpec(size.y - gap, View.MeasureSpec.AT_MOST))
                     val w = panel.measuredWidth

@@ -12,7 +12,7 @@ import com.droidance.R
 import kotlin.math.sin
 
 /** One shell surface for both ordinary main-screen turns and continuous Live. */
-internal class SubtitleIsland(context: Context, private val live: Boolean) : LinearLayout(context) {
+internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayout(context) {
     private val density = resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).toInt()
     private val header = LinearLayout(context)
@@ -27,15 +27,15 @@ internal class SubtitleIsland(context: Context, private val live: Boolean) : Lin
     private val buttons = listOf(mic, sound, pause, end)
     private val actions = LinearLayout(context)
     var changed: () -> Unit = {}
-    private var compact = false
+    private var compact = live
 
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xff26272c.toInt(), 0xff111216.toInt())).apply {
+            intArrayOf(0xff1a1b1f.toInt(), 0xff08090b.toInt())).apply {
             cornerRadius = dp(25).toFloat()
-            setStroke(1, 0x28ffffff)
+            setStroke(dp(1), 0x19ffffff)
         }
         header.gravity = Gravity.CENTER_VERTICAL
         header.filterTouchesWhenObscured = true
@@ -47,12 +47,13 @@ internal class SubtitleIsland(context: Context, private val live: Boolean) : Lin
         status.setPadding(dp(7), 0, 0, 0)
         header.addView(status, LayoutParams(0, -2, 1f))
         arrow.setImageResource(R.drawable.ic_island_fold)
+        arrow.setColorFilter(0xffa8a9af.toInt())
         header.addView(arrow, dp(20), dp(20))
-        caption.textSize = 15f
+        caption.textSize = 14f
         caption.setTextColor(0xfff4f4f7.toInt())
         caption.maxLines = 2
         caption.ellipsize = TextUtils.TruncateAt.END
-        caption.setPadding(0, 0, 0, dp(9))
+        caption.setPadding(dp(12), dp(1), dp(12), dp(11))
         caption.filterTouchesWhenObscured = true
         buttons.forEach { button ->
             button.filterTouchesWhenObscured = true
@@ -66,47 +67,46 @@ internal class SubtitleIsland(context: Context, private val live: Boolean) : Lin
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val max = (resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(240))
-        val width = resolveSize(minOf(dp(if (compact) 284 else 320), max), widthMeasureSpec)
+        val width = resolveSize(minOf(dp(if (compact) 240 else 288), max), widthMeasureSpec)
         super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec)
     }
 
     private fun arrange() {
-        actions.removeAllViews()
-        (header.parent as? ViewGroup)?.removeView(header)
-        removeView(caption)
-        removeView(actions)
-        setPadding(dp(if (compact) 12 else 17), dp(3), dp(if (compact) 6 else 17), dp(if (compact) 3 else 11))
+        if (actions.parent == null) {
+            setPadding(dp(5), dp(2), dp(5), dp(2))
+            addView(actions, 0, LayoutParams(-1, dp(44)))
+            actions.addView(header, LayoutParams(0, -1, 1f))
+            buttons.forEach { button ->
+                actions.addView(button, dp(44), dp(44))
+                style(button)
+            }
+        }
+        header.gravity = if (compact) Gravity.CENTER else Gravity.CENTER_VERTICAL
+        header.setPadding(if (compact) 0 else dp(10), 0, 0, 0)
+        status.visibility = if (compact) GONE else VISIBLE
         arrow.visibility = if (compact) GONE else VISIBLE
         header.contentDescription = context.getString(if (compact) R.string.island_expand else R.string.island_fold)
-        if (compact) actions.addView(header, LayoutParams(0, dp(46), 1f))
-        else {
-            addView(header, 0, LayoutParams(-1, dp(44)))
-            addView(caption, 1, LayoutParams(-1, -2))
-        }
-        buttons.forEachIndexed { index, button ->
-            if (!compact && index > 0) actions.addView(Space(context), LayoutParams(0, 1, 1f))
-            val size = if (compact) 44 else 48
-            button.setPadding(dp(13), dp(13), dp(13), dp(13))
-            actions.addView(button, dp(size), dp(size))
-            style(button)
-        }
-        addView(actions, if (compact) 0 else 2, LayoutParams(-1, -2))
+        if (compact) removeView(caption)
+        else if (caption.parent == null) addView(caption, 1, LayoutParams(-1, -2))
     }
 
     private fun style(button: ImageButton) {
         val fill = when {
-            button === end -> 0xfff34550.toInt()
-            button.isSelected -> 0xffeeeeef.toInt()
-            else -> 0xff333439.toInt()
+            button === end -> 0xffed424e.toInt()
+            button.isSelected -> 0xff303137.toInt()
+            else -> Color.TRANSPARENT
         }
-        button.setColorFilter(if (button.isSelected) 0xff16171b.toInt() else Color.WHITE)
+        button.setColorFilter(if (button.isSelected) 0xffc9cbd2.toInt() else 0xfff5f6f8.toInt())
         val circle = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) }
         button.background = InsetDrawable(RippleDrawable(android.content.res.ColorStateList.valueOf(0x44ffffff),
-            circle, null), dp(if (compact) 4 else 3))
+            circle, null), dp(if (button === end) 5 else 6))
+        val padding = dp(if (button === pause) 10 else 12)
+        button.setPadding(padding, padding, padding, padding)
     }
 
     fun render(listening: Boolean, reading: Boolean, paused: Boolean, state: Int) {
         status.setText(state)
+        androidx.core.view.ViewCompat.setStateDescription(header, context.getString(state))
         bars.running = !paused && (!live || listening)
         fun icon(button: ImageButton, off: Boolean, drawable: Int, description: Int) {
             button.isSelected = off
@@ -125,7 +125,7 @@ internal class SubtitleIsland(context: Context, private val live: Boolean) : Lin
     private class Wave(context: Context) : View(context) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
         private val heights = floatArrayOf(.32f,.65f,.84f,.59f,.32f)
-        private val colors = intArrayOf(0x77dbff,0x83c6ff,0xa8a2ff,0xd299fc,0xf7aad7)
+        private val colors = intArrayOf(0x78e1ed,0x83d4fc,0xa3baff,0xb4a6ff,0xc3a0ff)
         var running = true
             set(value) { field = value; invalidate() }
 
@@ -135,7 +135,7 @@ internal class SubtitleIsland(context: Context, private val live: Boolean) : Lin
             for (i in colors.indices) {
                 paint.color = if (running) colors[i] or Color.BLACK else Color.GRAY
                 val x = (i + .5f) * width / 5
-                val amount = if (animate) .7f + .28f * sin(drawingTime / 155.0 + i * 1.6).toFloat() else .75f
+                val amount = if (animate) .7f + .28f * sin(drawingTime / 200.0 + i * 1.6).toFloat() else .75f
                 val half = if (running) heights[i] * height * .5f * amount else .5f
                 canvas.drawLine(x, height / 2f - half, x, height / 2f + half, paint)
             }
