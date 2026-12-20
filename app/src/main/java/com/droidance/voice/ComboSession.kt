@@ -40,7 +40,6 @@ internal class ComboSession(
         val turns = ComboTurns(
             plan = plan,
             run = { request, started ->
-                controls.paused.first { !it }
                 check(visible())
                 bind(request.requestId)
                 try {
@@ -70,10 +69,10 @@ internal class ComboSession(
                 check(visible())
                 caption(reply)
                 try {
-                    if (controls.speaker.value && !controls.paused.value) coroutineScope {
+                    if (controls.speaker.value) coroutineScope {
                         val speaking = launch { speakReply(context, settings, reply, playback) }
                         val watcher = launch {
-                            controls.audible.first { !it }
+                            controls.speaker.first { !it }
                             speaking.cancel()
                         }
                         speaking.join()
@@ -90,19 +89,22 @@ internal class ComboSession(
         launch { turns.process() }
         if (playback != null) {
             launch { playback.play(speed = settings.speed) }
-            launch { controls.audible.collect { if (!it) playback.interrupt() } }
+            launch { controls.speaker.collect { if (!it) playback.interrupt() } }
         }
-        var started = false
-        controls.listening.collectLatest { enabled ->
+        // A mic toggle can cancel the recorder while the activity is moving to the background.
+        // Keep this one-time transition in the session scope.
+        val connected = async(start = CoroutineStart.LAZY) { ready() }
+        controls.microphone.collectLatest { enabled ->
+            if (!enabled) connected.await()
             if (enabled) listenSpeech(context, settings,
                 partial = { text -> if (text.isNotBlank()) { turns.cut(); caption(text) } },
                 finalText = { text ->
-                    if (controls.microphone.value && !controls.paused.value) {
+                    if (controls.microphone.value) {
                         caption(text)
                         turns.final(text)
                     }
                 },
-                ready = { if (!started) { ready(); started = true } },
+                ready = { connected.await() },
                 onSpeech = turns::cut, visible = visible)
         }
     }

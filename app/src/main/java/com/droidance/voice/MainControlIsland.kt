@@ -36,7 +36,7 @@ internal class MainControlIsland(
     private val power = context.getSystemService(PowerManager::class.java)
     private val lock = context.getSystemService(KeyguardManager::class.java)
     private val row = SubtitleIsland(context, live = false)
-    private val pause = row.pause
+    private val resumeButton = row.resume
     private val island = ShellControlIsland(context, client, row, ::stop)
     private val attached get() = island.visible
     private var paused = false
@@ -46,18 +46,14 @@ internal class MainControlIsland(
     private var title = ""
     fun voiceVisible(visible: Boolean) {
         voiceActive = visible
-        pause.isEnabled = !visible
-        pause.alpha = if (visible) 0.4f else 1f
+        resumeButton.isEnabled = !visible
+        resumeButton.alpha = if (visible) 0.4f else 1f
     }
     val control = object : IMainScreenControl.Stub() {
         override fun active(requestId: String): Boolean = requestId == id && current === this@MainControlIsland &&
             attached && power.isInteractive && !lock.isKeyguardLocked
         override fun clearTarget(requestId: String, x: Int, y: Int): Boolean {
-            if (!active(requestId)) return false
-            val area = island.bounds ?: return false
-            if (!area.contains(x, y)) return true
-            row.post { if (attached && island.bounds === area) island.move() }
-            return false
+            return active(requestId) && island.avoid(x, y)
         }
     }
 
@@ -85,7 +81,7 @@ internal class MainControlIsland(
                     .onFailure { toast(R.string.voice_failed) }
             }
         }
-        pause.setOnClickListener { change(paused) }
+        resumeButton.setOnClickListener { change(true) }
         row.end.setOnClickListener { stop() }
         current = this
         island.show(scope)

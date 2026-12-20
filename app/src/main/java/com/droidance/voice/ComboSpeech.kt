@@ -72,7 +72,7 @@ internal suspend fun listenSpeech(
 
 /** Keep 300 ms before onset. Wait another 480 ms after the detector falls quiet
  * before uploading a complete utterance. Never dispatch a truncated instruction. */
-internal class ComboUtterance {
+internal class ComboUtterance(private val preview: ((ShortArray?) -> Unit)? = null) {
     private val samples = ShortArray(CloudSpeech.RATE * 30)
     private val preRoll = CloudSpeech.RATE * 3 / 10
     private var size = 0
@@ -81,7 +81,10 @@ internal class ComboUtterance {
     private var overflow = false
 
     fun speech(active: Boolean) {
-        if (active) recording = true
+        if (active) {
+            if (tail > 0) preview?.invoke(null)
+            recording = true
+        }
         tail = if (active) 0 else 24
     }
 
@@ -96,7 +99,12 @@ internal class ComboUtterance {
             samples.copyInto(samples, 0, size - preRoll, size)
             size = preRoll
         }
-        if (!recording || tail == 0 || --tail > 0) return null
+        if (!recording || tail == 0) return null
+        tail--
+        // Decode locally during the last 320 ms of silence, never dispatch until the endpoint.
+        if (tail == 16 && !overflow) preview?.invoke(samples.copyOf(size))
+        if (tail > 0) return null
+        if (overflow) preview?.invoke(null)
         recording = false
         val clip = if (overflow) null else samples.copyOf(size)
         size = 0

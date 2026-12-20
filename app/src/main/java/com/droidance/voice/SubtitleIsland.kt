@@ -9,22 +9,22 @@ import android.text.TextUtils
 import android.view.*
 import android.widget.*
 import com.droidance.R
-import kotlin.math.sin
+import com.droidance.ui.mascot.*
 
 /** One shell surface for both ordinary main-screen turns and continuous Live. */
 internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayout(context) {
     private val density = resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).toInt()
     private val header = LinearLayout(context)
-    private val bars = Wave(context)
+    private val mascot = IslandMascot(context)
     private val status = TextView(context)
     private val arrow = ImageView(context)
     val caption = TextView(context)
     val mic = ImageButton(context)
     val sound = ImageButton(context)
-    val pause = ImageButton(context)
+    val resume = ImageButton(context)
     val end = ImageButton(context)
-    private val buttons = listOf(mic, sound, pause, end)
+    private val buttons = listOf(mic, sound, resume, end)
     private val actions = LinearLayout(context)
     var changed: () -> Unit = {}
     private var compact = live
@@ -39,7 +39,8 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         }
         header.gravity = Gravity.CENTER_VERTICAL
         header.filterTouchesWhenObscured = true
-        header.addView(bars, dp(24), dp(30))
+        header.addView(mascot, dp(44), dp(44))
+        resume.visibility = GONE
         status.setTextColor(Color.WHITE)
         status.textSize = 13f
         status.setSingleLine()
@@ -59,10 +60,16 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
             button.filterTouchesWhenObscured = true
             button.scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        header.setOnClickListener { compact = !compact; arrange(); changed() }
+        header.setOnClickListener { toggleDetails() }
         end.setImageResource(R.drawable.ic_island_end)
         end.contentDescription = context.getString(if (live) R.string.live_stop else R.string.voice_stop)
         arrange()
+    }
+
+    fun toggleDetails() {
+        compact = !compact
+        arrange()
+        changed()
     }
 
     fun showCaption(text: String) {
@@ -73,7 +80,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val max = (resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(240))
-        val width = resolveSize(minOf(dp(if (compact) 240 else 288), max), widthMeasureSpec)
+        val width = resolveSize(minOf(dp(if (compact && resume.visibility != VISIBLE) 204 else 280), max), widthMeasureSpec)
         super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec)
     }
 
@@ -113,15 +120,16 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         button.setColorFilter(if (button.isSelected) 0xffc9cbd2.toInt() else 0xfff5f6f8.toInt())
         val circle = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(fill) }
         button.background = InsetDrawable(RippleDrawable(android.content.res.ColorStateList.valueOf(0x44ffffff),
-            circle, null), dp(if (button === end) 5 else 6))
-        val padding = dp(if (button === pause) 10 else 12)
+            circle, null), dp(7))
+        val padding = dp(if (button === resume) 12 else 13)
         button.setPadding(padding, padding, padding, padding)
     }
 
     fun render(listening: Boolean, reading: Boolean, paused: Boolean, state: Int) {
         status.setText(state)
         androidx.core.view.ViewCompat.setStateDescription(header, context.getString(state))
-        bars.running = !paused && (!live || listening)
+        mascot.dance = !paused && (!live || listening)
+        resume.visibility = if (!live && paused) VISIBLE else GONE
         fun icon(button: ImageButton, off: Boolean, drawable: Int, description: Int) {
             button.isSelected = off
             button.setImageResource(drawable)
@@ -132,28 +140,22 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
             if (!live) R.string.voice_input else if (listening) R.string.island_mic_off else R.string.island_mic_on)
         icon(sound, !reading, if (reading) R.drawable.ic_live_sound else R.drawable.ic_live_mute,
             if (reading) R.string.voice_read_off else R.string.voice_read_on)
-        icon(pause, paused, if (paused) R.drawable.ic_overlay_play else R.drawable.ic_overlay_pause,
-            if (paused) R.string.voice_continue else R.string.voice_pause)
+        if (!live && paused) icon(resume, false, R.drawable.ic_overlay_play, R.string.voice_continue)
     }
 
-    private class Wave(context: Context) : View(context) {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-        private val heights = floatArrayOf(.32f,.65f,.84f,.59f,.32f)
-        private val colors = intArrayOf(0x78e1ed,0x83d4fc,0xa3baff,0xb4a6ff,0xc3a0ff)
-        var running = true
+    private class IslandMascot(context: Context) : View(context) {
+        private val painter = MascotPainter(context)
+        private val frame = RectF()
+        var dance = true
             set(value) { field = value; invalidate() }
 
         override fun onDraw(canvas: Canvas) {
-            paint.strokeWidth = width / 8f
-            val animate = running && android.animation.ValueAnimator.areAnimatorsEnabled()
-            for (i in colors.indices) {
-                paint.color = if (running) colors[i] or Color.BLACK else Color.GRAY
-                val x = (i + .5f) * width / 5
-                val amount = if (animate) .7f + .28f * sin(drawingTime / 200.0 + i * 1.6).toFloat() else .75f
-                val half = if (running) heights[i] * height * .5f * amount else .5f
-                canvas.drawLine(x, height / 2f - half, x, height / 2f + half, paint)
-            }
-            if (animate) postInvalidateDelayed(40)
+            val reduced = !android.animation.ValueAnimator.areAnimatorsEnabled()
+            val pose = if (dance) MascotMotion.loopingDancePose(drawingTime, reduced)
+                else MascotMotion.pose(drawingTime, MascotMood.LISTENING, reduced)
+            frame.set(0f, 0f, width.toFloat(), height.toFloat())
+            painter.draw(canvas, frame, MascotFraming.FULL, pose)
+            if (!reduced) postInvalidateDelayed(40)
         }
     }
 }

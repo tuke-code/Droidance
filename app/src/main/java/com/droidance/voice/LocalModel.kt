@@ -90,28 +90,38 @@ internal suspend fun recognizeSenseVoice(
     val recognizer = LocalModel.open(context)
     try {
         coroutineScope {
-            val segments = Channel<ShortArray>(3)
-            launch(Dispatchers.Default) {
-                for (samples in segments) {
+            val segments = Channel<Deferred<String>>(3)
+            val decoder = Mutex()
+            fun decode(samples: ShortArray) = async(Dispatchers.Default) {
+                decoder.withLock {
+                    ensureActive()
                     val stream = recognizer.createStream()
                     try {
                         stream.acceptWaveform(FloatArray(samples.size) { samples[it] / 32768f }, 16000)
                         recognizer.decode(stream)
                         ensureActive()
-                        recognizer.getResult(stream).text.trim().takeIf(String::isNotEmpty)?.let(finalText)
+                        recognizer.getResult(stream).text.trim()
                     } finally {
                         stream.release()
                     }
                 }
             }
-            val buffer = ComboUtterance()
+            launch {
+                for (segment in segments) segment.await().takeIf(String::isNotEmpty)?.let(finalText)
+            }
+            var candidate: Deferred<String>? = null
+            val buffer = ComboUtterance { preview ->
+                candidate?.cancel()
+                candidate = preview?.let(::decode)
+            }
             ready()
             audio.record(16000, { speech ->
                 if (speech) onSpeech()
                 buffer.speech(speech)
             }) { packet ->
                 buffer.append(Base64.decode(packet, Base64.NO_WRAP))?.let { clip ->
-                    check(segments.trySend(clip).isSuccess)
+                    check(segments.trySend(candidate ?: decode(clip)).isSuccess)
+                    candidate = null
                 }
             }
         }

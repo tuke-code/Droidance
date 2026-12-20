@@ -17,12 +17,12 @@ import com.droidance.ui.viewmodel.composerModelPlan
 import com.droidance.core.device.agent.device.IMainScreenControl
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.collectLatest
 import java.util.UUID
 
 /** Started only after per-session consent from a visible activity. Never restored by Android. */
 class LiveService : Service() {
     companion object {
+        internal val toggleIsland = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         internal val running = mutableStateOf(false)
         private const val CHANNEL = "live_voice"
         private const val STOP = "com.droidance.live.STOP"
@@ -36,7 +36,6 @@ class LiveService : Service() {
     private val panel by lazy { SubtitleIsland(this, live = true) }
     private val controls = LiveControls()
     private var connectedOnce = false
-    private var changing = false
     private val stats = LiveStats()
     private var showStats = false
     private var caption = ""
@@ -67,11 +66,7 @@ class LiveService : Service() {
     private val control = object : IMainScreenControl.Stub() {
         override fun active(requestId: String) = authorizedRequest == requestId && visible()
         override fun clearTarget(requestId: String, x: Int, y: Int): Boolean {
-            if (!active(requestId) || controls.paused.value) return false
-            val area = island.bounds ?: return false
-            if (!area.contains(x, y)) return true
-            scope.launch { if (island.bounds === area) island.move() }
-            return false
+            return active(requestId) && island.avoid(x, y)
         }
     }
 
@@ -133,12 +128,9 @@ class LiveService : Service() {
                             check(client.transfer("liveStart", args).getBoolean("ready"))
                             try {
                                 val instructions = assets.open("rules/live_voice.md").bufferedReader().use { it.readText() }
-                                controls.paused.collectLatest { paused ->
-                                    if (!paused) LiveSession(checkNotNull(settings.realtime), client, id,
-                                        { visible() && !controls.paused.value }, ::confirm,
-                                        stats = stats, caption = ::updateCaption, controls = controls)
-                                        .run(instructions, connected)
-                                }
+                                LiveSession(checkNotNull(settings.realtime), client, id,
+                                    ::visible, ::confirm, stats = stats, caption = ::updateCaption,
+                                    controls = controls).run(instructions, connected)
                             } finally {
                                 authorizedRequest = null
                                 runCatching { client.transfer("liveEnd", Bundle().apply { putString("id", id) }) }
@@ -177,51 +169,18 @@ class LiveService : Service() {
     }
 
     private fun render() {
-        val paused = controls.paused.value
         val mic = controls.microphone.value
-        panel.render(mic, controls.speaker.value, paused, when {
+        panel.render(mic, controls.speaker.value, false, when {
             !connectedOnce -> R.string.live_connecting
-            paused -> R.string.voice_paused
             !mic -> R.string.island_muted
             else -> R.string.island_listening
         })
-        panel.pause.isEnabled = connectedOnce && !changing
-        panel.mic.isEnabled = connectedOnce
-        panel.pause.alpha = if (panel.pause.isEnabled) 1f else .45f
-        panel.mic.alpha = if (panel.mic.isEnabled) 1f else .45f
-        island.paused = paused
         island.resize()
-    }
-
-    private fun togglePause(combo: Boolean) {
-        if (changing || !connectedOnce) return
-        val target = !controls.paused.value
-        val turn = authorizedRequest.takeIf { combo }
-        if (turn == null) {
-            controls.paused.value = target
-            render()
-            return
-        }
-        changing = true
-        render()
-        scope.launch {
-            val accepted = withContext(Dispatchers.IO) {
-                runCatching {
-                    client.command("mainControl", Bundle().apply {
-                        putString("turnId", "turn:$turn")
-                        putBoolean("resume", !target)
-                    }).getBoolean("result")
-                }.getOrDefault(false)
-            }
-            if (accepted || authorizedRequest == null) controls.paused.value = target
-            else Toast.makeText(this@LiveService, R.string.voice_stale, Toast.LENGTH_SHORT).show()
-            changing = false
-            render()
-        }
     }
 
     private fun showControls(combo: Boolean) {
         panel.changed = island::resize
+        scope.launch { toggleIsland.collect { panel.toggleDetails() } }
         panel.mic.setOnClickListener {
             controls.microphone.value = !controls.microphone.value
             render()
@@ -230,7 +189,6 @@ class LiveService : Service() {
             controls.speaker.value = !controls.speaker.value
             render()
         }
-        panel.pause.setOnClickListener { togglePause(combo) }
         panel.end.setOnClickListener { end() }
         render()
         panel.showCaption(getString(R.string.live_connecting))

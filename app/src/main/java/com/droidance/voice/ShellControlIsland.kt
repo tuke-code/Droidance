@@ -14,6 +14,7 @@ import com.droidance.core.device.agent.device.RuntimeUnavailableException
 import com.droidance.runtime.RuntimeProcessClient
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlin.math.roundToInt
 
 /** The app keeps the actual controls, touch handlers and secrets. Shell places only this small surface. */
 @Suppress("DEPRECATION")
@@ -38,7 +39,11 @@ internal class ShellControlIsland(
     }
     var paused = false
         set(value) { if (field != value) { field = value; resize() } }
-    private var top = (panel as? SubtitleIsland)?.live == true
+    private val prefs = context.getSharedPreferences("main_island_position", Context.MODE_PRIVATE)
+    private var position = IslandPosition(prefs.getFloat("x", .5f),
+        prefs.getFloat("y", if ((panel as? SubtitleIsland)?.live == true) 0f else 1f))
+    private val travel = Rect()
+    @Volatile private var touching = false
     private var closed = false
     private var job: Job? = null
     @Volatile private var owner: IBinder? = null
@@ -46,7 +51,31 @@ internal class ShellControlIsland(
         private set
     val visible get() = bounds != null && owner?.isBinderAlive == true
 
-    fun move() { top = !top; resize() }
+    private fun rememberPosition() {
+        prefs.edit().putFloat("x", position.x).putFloat("y", position.y).apply()
+    }
+
+    fun move() {
+        position = position.copy(y = if (position.y < .5f) 1f else 0f)
+        rememberPosition()
+        resize()
+    }
+
+    // The caller must re-observe after a move. Never inject into a previously obscured target.
+    fun avoid(x: Int, y: Int): Boolean {
+        val area = bounds ?: return false
+        if (touching) return false
+        if (!area.contains(x, y)) return true
+        panel.post {
+            if (!closed && !touching && area === bounds) {
+                position = position.awayFrom(x - travel.left, y - travel.top, travel.width(),
+                    travel.height(), area.width(), area.height())
+                resize()
+            }
+        }
+        return false
+    }
+
     fun resize() { changes.trySend(Unit) }
 
     // The shell binder broadcast can arrive just after the app returns to the foreground.
@@ -74,6 +103,40 @@ internal class ShellControlIsland(
                 binder.linkToDeath(death, 0)
                 owner = binder
                 val root = object : FrameLayout(context) {
+                    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+                    private var startX = 0f
+                    private var startY = 0f
+                    private var origin = position
+                    private var dragging = false
+
+                    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                        val action = event.actionMasked
+                        if (action == MotionEvent.ACTION_DOWN) {
+                            touching = true
+                            dragging = false
+                            origin = position
+                            startX = event.rawX
+                            startY = event.rawY
+                        }
+                        val dx = event.rawX - startX
+                        val dy = event.rawY - startY
+                        if (action == MotionEvent.ACTION_MOVE && !dragging &&
+                            dx * dx + dy * dy > slop * slop) {
+                            dragging = true
+                            val cancel = MotionEvent.obtain(event)
+                            cancel.action = MotionEvent.ACTION_CANCEL
+                            try { super.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
+                        }
+                        if (dragging) {
+                            position = if (action == MotionEvent.ACTION_CANCEL) origin else
+                                origin.moved(dx, dy, travel.width(), travel.height())
+                            if (action == MotionEvent.ACTION_UP) rememberPosition()
+                            resize()
+                        } else super.dispatchTouchEvent(event)
+                        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) touching = false
+                        return true
+                    }
+
                     override fun setLayoutParams(params: ViewGroup.LayoutParams?) {
                         if (params is WindowManager.LayoutParams) {
                             params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -100,16 +163,19 @@ internal class ShellControlIsland(
                     val inset = if (android.os.Build.VERSION.SDK_INT >= 30) runCatching {
                         context.getSystemService(WindowManager::class.java).currentWindowMetrics.windowInsets
                             .getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-                            .let { if (top) it.top else it.bottom }
-                    }.getOrDefault(0) else (48 * density).toInt()
-                    val gap = maxOf(((if (top) 36 else 26) * density).toInt(),
-                        inset + (6 * density).toInt()).coerceAtMost(size.y / 5)
-                    panel.measure(View.MeasureSpec.makeMeasureSpec(size.x, View.MeasureSpec.AT_MOST),
-                        View.MeasureSpec.makeMeasureSpec(size.y - gap, View.MeasureSpec.AT_MOST))
+                    }.getOrNull() else null
+                    val margin = (6 * density).roundToInt()
+                    val left = (inset?.left ?: 0) + margin
+                    val right = (inset?.right ?: 0) + margin
+                    val upper = maxOf((36 * density).roundToInt(), (inset?.top ?: 0) + margin)
+                    val lower = maxOf((26 * density).roundToInt(), (inset?.bottom ?: (48 * density).toInt()) + margin)
+                    panel.measure(View.MeasureSpec.makeMeasureSpec((size.x - left - right).coerceAtLeast(1), View.MeasureSpec.AT_MOST),
+                        View.MeasureSpec.makeMeasureSpec((size.y - upper - lower).coerceAtLeast(1), View.MeasureSpec.AT_MOST))
                     val w = panel.measuredWidth
                     val h = panel.measuredHeight
-                    val x = (size.x - w) / 2
-                    val y = if (top) gap else size.y - h - gap
+                    travel.set(left, upper, size.x - right - w, size.y - lower - h)
+                    val x = left + (travel.width() * position.x).roundToInt()
+                    val y = upper + (travel.height() * position.y).roundToInt()
                     val next = Rect(x, y, x + w, y + h)
                     val previous = bounds
                     val inactive = paused
@@ -118,7 +184,7 @@ internal class ShellControlIsland(
                     val corners = com.droidance.ui.overlay.DeviceCornerRadius.resolve(context).toPathRadii()
                     if (previous == null) viewHost.setView(root, w, h) else {
                         bounds = Rect(previous).apply { union(next) }
-                        viewHost.relayout(w, h)
+                        if (previous.width() != w || previous.height() != h) viewHost.relayout(w, h)
                     }
                     val child = checkNotNull(viewHost.surfacePackage)
                     try {
