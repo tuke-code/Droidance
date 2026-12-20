@@ -22,7 +22,7 @@ import java.util.UUID
 /** Started only after per-session consent from a visible activity. Never restored by Android. */
 class LiveService : Service() {
     companion object {
-        internal val toggleIsland = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        internal val moveIsland = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         internal val running = mutableStateOf(false)
         private const val CHANNEL = "live_voice"
         private const val STOP = "com.droidance.live.STOP"
@@ -180,7 +180,7 @@ class LiveService : Service() {
 
     private fun showControls(combo: Boolean) {
         panel.changed = island::resize
-        scope.launch { toggleIsland.collect { panel.toggleDetails() } }
+        scope.launch { moveIsland.collect { island.move() } }
         panel.mic.setOnClickListener {
             controls.microphone.value = !controls.microphone.value
             render()

@@ -21,7 +21,6 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
     private val header = LinearLayout(context)
     private val mascot = IslandMascot(context)
     private val status = TextView(context)
-    private val arrow = ImageView(context)
     val caption = TextView(context)
     val mic = ImageButton(context)
     val sound = ImageButton(context)
@@ -30,7 +29,6 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
     private val buttons = listOf(mic, sound, resume, end)
     private val actions = LinearLayout(context)
     var changed: () -> Unit = {}
-    private var compact = false
     private val dark = when (GeneralSettingsRepository(context).themeMode()) {
         AppThemeMode.DARK -> true
         AppThemeMode.LIGHT -> false
@@ -50,18 +48,15 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         }
         header.gravity = Gravity.CENTER_VERTICAL
         header.filterTouchesWhenObscured = true
-        header.addView(mascot, dp(44), dp(44))
         resume.visibility = GONE
         status.setTextColor(ink)
         status.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         status.textSize = 13f
         status.setSingleLine()
         status.ellipsize = TextUtils.TruncateAt.END
-        status.setPadding(dp(7), 0, 0, 0)
+        status.setPadding(dp(13), 0, 0, 0)
         header.addView(status, LayoutParams(0, -2, 1f))
-        arrow.setImageResource(R.drawable.ic_island_fold)
-        arrow.setColorFilter(if (dark) 0xffc2ccdc.toInt() else 0xff61718c.toInt())
-        header.addView(arrow, dp(20), dp(20))
+        header.addView(mascot, dp(44), dp(44))
         caption.textSize = 14f
         caption.setTextColor(ink)
         caption.maxLines = 2
@@ -72,16 +67,17 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
             button.filterTouchesWhenObscured = true
             button.scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        header.setOnClickListener { toggleDetails() }
         end.setImageResource(R.drawable.ic_island_end)
         end.contentDescription = context.getString(if (live) R.string.live_stop else R.string.voice_stop)
-        arrange()
-    }
-
-    fun toggleDetails() {
-        compact = !compact
-        arrange()
-        changed()
+        setPadding(dp(5), dp(2), dp(5), dp(2))
+        addView(actions, LayoutParams(-1, dp(44)))
+        actions.addView(header, LayoutParams(0, -1, 1f))
+        buttons.forEach { button ->
+            actions.addView(button, dp(44), dp(44))
+            style(button)
+        }
+        addView(caption, LayoutParams(-1, -2))
+        if (live) caption.visibility = GONE
     }
 
     fun showCaption(text: String) {
@@ -92,35 +88,8 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val max = (resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(240))
-        val width = resolveSize(minOf(dp(if (compact && resume.visibility != VISIBLE) 204 else 304), max), widthMeasureSpec)
+        val width = resolveSize(minOf(dp(304), max), widthMeasureSpec)
         super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec)
-    }
-
-    private fun arrange() {
-        if (actions.parent == null) {
-            setPadding(dp(5), dp(2), dp(5), dp(2))
-            addView(actions, 0, LayoutParams(-1, dp(44)))
-            actions.addView(header, LayoutParams(0, -1, 1f))
-            buttons.forEach { button ->
-                actions.addView(button, dp(44), dp(44))
-                style(button)
-            }
-        }
-        header.gravity = if (compact) Gravity.CENTER else Gravity.CENTER_VERTICAL
-        header.setPadding(if (compact) 0 else dp(10), 0, 0, 0)
-        status.visibility = if (compact) GONE else VISIBLE
-        arrow.visibility = if (compact) GONE else VISIBLE
-        header.contentDescription = context.getString(if (compact) R.string.island_expand else R.string.island_fold)
-        if (live) {
-            caption.setSingleLine(compact)
-            caption.setHorizontallyScrolling(false)
-            caption.maxLines = if (compact) 1 else 2
-            caption.ellipsize = if (compact) TextUtils.TruncateAt.START else TextUtils.TruncateAt.END
-            caption.gravity = if (compact) Gravity.CENTER else Gravity.START
-            caption.visibility = if (caption.text.isBlank()) GONE else VISIBLE
-        }
-        if (!live && compact) removeView(caption)
-        else if (caption.parent == null) addView(caption, 1, LayoutParams(-1, -2))
     }
 
     private fun style(button: ImageButton) {

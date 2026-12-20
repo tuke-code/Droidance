@@ -453,6 +453,7 @@ object RuntimeProcessHost {
                 try {
                     val liveReports = main && values.getBoolean("liveReports")
                     val job = entry.tasks().submit(values.getString("conversationId")!!, checkNotNull(request),
+                        liveReports = liveReports,
                         onStream = { if (!it.liveReport || liveReports) task.append(it) },
                         onCompleted = { task.started = true; task.result = Json.encodeToString(it) },
                         onFailure = { task.error = if (it is CancellationException) "Task canceled" else "Resident task failed: ${it.javaClass.simpleName}" },

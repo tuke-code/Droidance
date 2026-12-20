@@ -24,8 +24,6 @@
     <string name="voice_transcribing">正在识别…</string>
     <string name="voice_synthesis_failed">语音播放失败，请重试。</string>
     <string name="voice_task">主屏 · %1$s</string>
-    <string name="island_expand">展开字幕</string>
-    <string name="island_fold">收起字幕</string>
     <string name="island_mic_off">关闭麦克风</string>
     <string name="island_mic_on">打开麦克风</string>
     <string name="island_listening">聆听中</string>

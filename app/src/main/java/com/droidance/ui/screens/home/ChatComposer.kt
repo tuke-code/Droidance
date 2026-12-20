@@ -556,7 +556,7 @@ internal fun ChatInputBar(
                             val canAct = if (liveRunning) !hasDraft else isEnabled && !startingLive && (hasDraft || !isProcessing)
                             IconButton(
                                 onClick = {
-                                    if (liveRunning) com.droidance.voice.LiveService.toggleIsland.tryEmit(Unit)
+                                    if (liveRunning) com.droidance.voice.LiveService.moveIsland.tryEmit(Unit)
                                     else if (hasDraft) submitMessage()
                                     else { leaveEditor(); startingLive = true }
                                 },
@@ -570,14 +570,8 @@ internal fun ChatInputBar(
                                     if (hasDraft) ConversationActionGlyph(R.drawable.ic_conversation_send,
                                         stringResource(R.string.composer_send), modifier = Modifier.size(16.dp),
                                         tint = palette.surface)
-                                    else {
-                                        val liveLabel = stringResource(R.string.composer_live)
-                                        com.droidance.ui.mascot.AnimatedMascot(
-                                            Modifier.size(29.dp).semantics { contentDescription = liveLabel },
-                                            com.droidance.ui.mascot.MascotFraming.FULL,
-                                            com.droidance.ui.mascot.MascotMood.DANCING
-                                        )
-                                    }
+                                    else Icon(painterResource(R.drawable.ic_live_wave),
+                                        stringResource(R.string.composer_live), Modifier.size(16.dp), tint = palette.surface)
                                 }
                             }
                         }

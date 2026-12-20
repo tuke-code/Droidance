@@ -1165,6 +1165,10 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 memory.lastDeviceActionStalled ||
                 memory.detectedActionCycle != null
         }
+        val voice = (onStreamContent as? LiveVoiceStream)?.takeIf {
+            !executionStarted && totalToolCalls == 0 && !focusedReview && !focusedRecovery &&
+                !finalizationRepair && !restrictMutations && pendingObservation == null
+        }?.let { LivePhrases(checkNotNull(roundSession.pending).scope.roundId, it) }
         suspend fun collectResponse() =
             operatorStreamCollector.collect(
                 diagnosticScope = checkNotNull(roundSession.pending).scope.let {
@@ -1186,9 +1190,10 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 isolatedContext = focusedReview || focusedRecovery || finalizationRepair || restrictMutations,
                 startedAt = llmStarted,
                 onMetrics = { requestMetrics = it },
-                // Buffer operator prose until tool selection is known. A completion
-                // candidate must not stream as an accepted answer before its guards run.
-                onContent = {},
+                // Live previews are separate from committed text and stop at the first tool delta.
+                onContent = { delta ->
+                    if (voice != null && streamProgress.toolCalls.isEmpty()) voice.append(delta)
+                },
                 progress = streamProgress
             )
         val lateCheck = pendingObservation?.takeIf { canAttachScreenshot }?.let(toolExecutor::inferenceCheck)

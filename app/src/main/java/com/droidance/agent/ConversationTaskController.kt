@@ -162,7 +162,8 @@ class ConversationTaskController @Inject constructor(
         onStream: suspend (AssistantStreamChunk) -> Unit,
         onCompleted: (AgentRuntime.RuntimeTurnOutcome) -> Unit,
         onFailure: (Exception) -> Unit,
-        onFinished: () -> Unit
+        onFinished: () -> Unit,
+        liveReports: Boolean = false
     ): Job {
         synchronized(submissionLock) { requireConversationWritable(conversationId) }
         val turnId = "turn:${request.requestId}"
@@ -181,6 +182,7 @@ class ConversationTaskController @Inject constructor(
                     }
                     onStream(chunk)
                 }
+                val output = if (liveReports) com.droidance.core.agent.LiveVoiceStream(wrappedStream) else wrappedStream
                 suspend fun executeSlot(): AgentRuntime.RuntimeTurnOutcome {
                     // Reserve each queue slot while an explicit steering action is being
                     // persisted. A failed steer leaves this same slot and its order intact.
@@ -201,7 +203,7 @@ class ConversationTaskController @Inject constructor(
                         } ?: break
                         gate.await()
                     }
-                    return runtime.processConversationInput(conversationId, request, wrappedStream) {
+                    return runtime.processConversationInput(conversationId, request, output) {
                         synchronized(submissionLock) {
                             if (submission.removed) throw CancellationException("Queued message removed")
                             started.complete(Unit)
@@ -209,7 +211,7 @@ class ConversationTaskController @Inject constructor(
                     }
                 }
                 onCompleted(if (runtime.remoteQueue) {
-                    runtime.processConversationInput(conversationId, request, wrappedStream) {
+                    runtime.processConversationInput(conversationId, request, output) {
                         submission.enteringRuntime = true
                         started.complete(Unit)
                     }

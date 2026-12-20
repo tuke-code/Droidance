@@ -47,7 +47,7 @@ internal class ComboSession(
                 bind(request.requestId)
                 try {
                     val result = client.conversation(thread, request, { chunk ->
-                        if (chunk.liveReport) turns.report(request.requestId, chunk.text)
+                        if (chunk.liveReport) turns.report(request.requestId, chunk.text, chunk.roundId)
                     }, started, control)
                     when {
                         result.modelRequestFailed || result.status == "error" -> { caption(failed); null }
@@ -129,14 +129,16 @@ internal class ComboTurns(
     private val allowInterrupt: Boolean = true
 ) {
     private sealed interface Event {
-        data class Report(val id: String, val text: String) : Event
+        data class Report(val id: String, val text: String, val round: String?) : Event
         data object Cut : Event
         data class Final(val text: String) : Event
         data class Finished(val reply: String?) : Event
     }
-    private val events = Channel<Event>(64)
+    private val events = Channel<Event>(Channel.UNLIMITED)
 
-    fun report(id: String, text: String) { events.trySend(Event.Report(id, text)) }
+    fun report(id: String, text: String, round: String? = null) {
+        events.trySend(Event.Report(id, text, round))
+    }
     fun cut() { if (allowInterrupt) check(events.trySend(Event.Cut).isSuccess) }
     fun final(text: String) {
         if (text.isNotBlank()) check(events.trySend(Event.Final(text.trim())).isSuccess)
@@ -144,21 +146,31 @@ internal class ComboTurns(
 
     suspend fun process(): Unit = coroutineScope {
         val playback = mutableListOf<Job>()
-        var lastReport: String? = null
+        var lastReport = ""
+        var lastRound: String? = null
+        var interruptedRound: String? = null
         fun enqueue(text: String) {
+            // A completed network upload can still have PCM queued on the device.
+            // Keep the last job as an interrupt handle even when the final tail is empty.
+            if (text.isBlank()) return
             playback.removeAll { it.isCompleted }
             val previous = playback.lastOrNull()
-            playback.add(launch { previous?.join(); speak(text) })
+            playback.add(launch {
+                previous?.join()
+                ensureActive()
+                speak(text)
+            })
         }
         var active: String? = null
         var started = CompletableDeferred<Boolean>()
         var interrupted = false
         for (event in events) {
             if (event is Event.Cut || event is Event.Final) {
-                lastReport = null
+                if (lastRound != null) interruptedRound = lastRound
+                lastReport = ""
                 if (playback.isNotEmpty()) {
                     if (allowInterrupt) {
-                        playback.forEach { it.cancel() }
+                        playback.asReversed().forEach { it.cancel() }
                         interrupt()
                     } else {
                         playback.joinAll()
@@ -167,19 +179,30 @@ internal class ComboTurns(
                 }
             }
             when (event) {
-                is Event.Report -> if (active == event.id && !interrupted && event.text != lastReport) {
-                    lastReport = event.text
-                    enqueue(event.text)
+                is Event.Report -> {
+                    if (active != event.id) continue
+                    if (interrupted) {
+                        interruptedRound = event.round
+                        continue
+                    }
+                    if (event.round != null && event.round == interruptedRound) continue
+                    val text = event.text.trim()
+                    val prefix = if (event.round == lastRound) lastReport else ""
+                    enqueue(text.removePrefix(prefix).trim())
+                    lastReport = text
+                    lastRound = event.round
                 }
                 Event.Cut -> interrupted = true
                 is Event.Final -> {
                     val target = active
                     if (target != null) {
-                        if (!started.await() || !steer(target, event.text)) rejected()
-                        else interrupted = false
+                        interrupted = !started.await() || !steer(target, event.text)
+                        if (interrupted) rejected()
                         continue
                     }
                     interrupted = false
+                    lastRound = null
+                    interruptedRound = null
                     val request = TurnRequest.create(MessageSource.DIRECT, event.text, modelPlan = plan,
                         executionSpace = ExecutionSpace.MAIN_SCREEN)
                     active = request.requestId
@@ -193,7 +216,9 @@ internal class ComboTurns(
                 }
                 is Event.Finished -> {
                     active = null
-                    if (!interrupted && !event.reply.isNullOrBlank() && event.reply.trim() != lastReport) enqueue(event.reply)
+                    if (!interrupted && !event.reply.isNullOrBlank()) {
+                        enqueue(event.reply.trim().removePrefix(lastReport).trim())
+                    }
                 }
             }
         }
