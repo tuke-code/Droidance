@@ -94,6 +94,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         header.contentDescription = context.getString(if (compact) R.string.island_expand else R.string.island_fold)
         if (live) {
             caption.setSingleLine(compact)
+            caption.setHorizontallyScrolling(false)
             caption.maxLines = if (compact) 1 else 2
             caption.ellipsize = if (compact) TextUtils.TruncateAt.START else TextUtils.TruncateAt.END
             caption.gravity = if (compact) Gravity.CENTER else Gravity.START
