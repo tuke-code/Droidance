@@ -10,6 +10,10 @@ import kotlinx.serialization.json.*
 /** Zero-schema execution state folded from committed events, including before checkpoints. */
 class TaskRunMemory {
     private val outcomes = ArrayDeque<JsonObject>()
+    // Keep evidence pointers separately from the rolling UI trace. A steer supersedes
+    // the plan, but cannot undo actions that have already been delivered.
+    private val progressReceipts = ArrayDeque<JsonObject>()
+    private var beforeSteer: JsonObject? = null
     private val ledger = ArrayDeque<String>()
     private val actionSignatures = ArrayDeque<String>()
     private var callsSinceUpdate = 0
@@ -32,7 +36,19 @@ class TaskRunMemory {
         }
     }
 
-    internal fun steer() {
+    internal fun steer(sequence: Long) {
+        if (outcomes.isNotEmpty() || lastRecordSequence > 0L || progressReceipts.isNotEmpty()) {
+            beforeSteer = buildJsonObject {
+                put("user_update_seq", sequence)
+                if (lastRecordSequence > 0L) put("record_seq", lastRecordSequence)
+                progressReceipts.lastOrNull()?.let { put("last_progress", it) }
+                outcomes.lastOrNull()?.let { receipt ->
+                    put("last_action", JsonObject(receipt - "code"))
+                }
+                if (unresolved) put("effect_unknown", true)
+            }
+        }
+        progressReceipts.clear()
         lastRecordSequence = 0L
         unresolved = false
         lastDeviceActionStalled = false
@@ -85,6 +101,18 @@ class TaskRunMemory {
                 put("transition", it.transition.name)
             }
         })
+        if (result.isVerifiedSuccess && !unresolved &&
+            (result.actionEvidence?.goalProgress == GoalProgressEvidence.GOAL_PROGRESS ||
+                result.validation?.goalProgress == true)
+        ) {
+            progressReceipts.addLast(buildJsonObject {
+                put("seq", event.sequence)
+                put("op", operation.take(48))
+                result.validation?.pageKey?.substringAfterLast('/')?.substringAfterLast('.')?.take(32)
+                    ?.takeIf(String::isNotBlank)?.let { put("page", it) }
+            })
+            if (progressReceipts.size > 3) progressReceipts.removeFirst()
+        }
         if (outcomes.size > 3) outcomes.removeFirst()
         ledger.addLast(formatLedgerEntry(call, result))
         if (ledger.size > 8) ledger.removeFirst()
@@ -108,12 +136,19 @@ class TaskRunMemory {
     fun reviewDue(policy: TaskExecutionPolicy): Boolean =
         callsSinceUpdate >= policy.reviewAfterCalls && callsSinceUpdate % policy.reviewAfterCalls == 0
 
-    fun hasActionableState(hash: String): Boolean = unresolved || visits(hash) > 1 || detectedActionCycle != null
+    private fun earlierProgress() = progressReceipts.filter { progress ->
+        outcomes.none { it["seq"] == progress["seq"] }
+    }
+
+    fun hasActionableState(hash: String): Boolean = beforeSteer != null || earlierProgress().isNotEmpty() ||
+        unresolved || visits(hash) > 1 || detectedActionCycle != null
 
     fun visits(hash: String): Int = if (hash.isEmpty()) 0 else
         (departures[hash] ?: 0) + if (lastActionFrame == hash) 0 else 1
 
     fun snapshot(hash: String = ""): JsonObject = buildJsonObject {
+        beforeSteer?.let { put("history_before_user_update", it) }
+        earlierProgress().takeIf { it.isNotEmpty() }?.let { put("earlier_progress", JsonArray(it)) }
         if (outcomes.isNotEmpty()) {
             put("recent_receipts", JsonArray(outcomes.toList()))
             put("actions_since_update", callsSinceUpdate)
@@ -126,8 +161,9 @@ class TaskRunMemory {
 
     /** Compact, human-readable execution ledger so fast VLMs keep track of completed stages without parsing JSON. */
     fun renderLedger(hash: String = "", reviewDue: Boolean = false): String {
-        if (ledger.isEmpty() && !unresolved && !reviewDue && detectedActionCycle == null) return ""
         val lines = mutableListOf<String>()
+        beforeSteer?.let { lines += "History before user update: $it" }
+        earlierProgress().takeIf { it.isNotEmpty() }?.let { lines += "Earlier progress: ${JsonArray(it)}" }
         if (ledger.isNotEmpty()) {
             lines += "Recent device actions (oldest -> newest):"
             ledger.forEachIndexed { idx, entry -> lines += "${idx + 1}. $entry" }

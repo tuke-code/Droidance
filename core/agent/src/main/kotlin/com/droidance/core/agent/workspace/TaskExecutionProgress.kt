@@ -246,7 +246,7 @@ data class TaskExecutionProgress(val plan: TaskExecutionPlan?, val attempts: Map
                 AgentEventKind.USER_STEER -> {
                     plan = null
                     reviewed.clear()
-                    memory?.steer()
+                    memory?.steer(event.sequence)
                 }
                 AgentEventKind.MODEL_ROUND_COMPLETED -> memory?.round(event)
                 AgentEventKind.TOOL_CALL -> event.callId?.let {
