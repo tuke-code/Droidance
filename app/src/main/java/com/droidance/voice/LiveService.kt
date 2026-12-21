@@ -10,6 +10,7 @@ import android.view.*
 import android.widget.*
 import androidx.compose.runtime.mutableStateOf
 import com.droidance.DroidanceApp
+import com.droidance.core.model.llm.models.ProviderConfig
 import com.droidance.R
 import com.droidance.ui.viewmodel.ComposerModelOption
 import com.droidance.ui.viewmodel.ComposerPreferences
@@ -18,6 +19,13 @@ import com.droidance.core.device.agent.device.IMainScreenControl
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import java.util.UUID
+
+internal fun VoiceSettings.comboPlan(current: ComposerModelOption?, configs: List<ProviderConfig>) =
+    composerModelPlan(ComposerPreferences(when (liveMode) {
+        LiveMode.COMBO -> current
+        LiveMode.FIXED -> ComposerModelOption(fixedProviderId, fixedProviderId, fixedModelId)
+        LiveMode.REALTIME -> error("Full duplex uses a voice model")
+    }), configs)
 
 /** Started only after per-session consent from a visible activity. Never restored by Android. */
 class LiveService : Service() {
@@ -88,7 +96,7 @@ class LiveService : Service() {
                 val settings = withContext(Dispatchers.IO) { VoiceSettings.read(this@LiveService) }
                 check(settings.configured)
                 check(settings.route == intent.getStringExtra("route"))
-                val combo = settings.liveMode == LiveMode.COMBO
+                val combo = settings.liveMode != LiveMode.REALTIME
                 showControls(combo)
                 withTimeout(2500) { while (!island.visible) delay(16) }
                 check(visible())
@@ -109,12 +117,12 @@ class LiveService : Service() {
                     withTimeoutOrNull(15 * 60_000L) {
                         if (combo) {
                             val thread = requireNotNull(intent.getStringExtra("thread")).also { require(it.isNotBlank()) }
-                            val selected = intent.getStringExtra("provider")?.let {
+                            val current = intent.getStringExtra("provider")?.let {
                                 ComposerModelOption(it, it, requireNotNull(intent.getStringExtra("model")))
                             }
                             val configs = voiceProviders(this@LiveService).getEnabledConfigs()
                             check(configs.isNotEmpty())
-                            val plan = composerModelPlan(ComposerPreferences(selected), configs)
+                            val plan = settings.comboPlan(current, configs)
                             ComboSession(this@LiveService, settings, client, thread, plan, control, { authorizedRequest = it },
                                 ::visible, ::updateCaption, getString(R.string.voice_stale),
                                 getString(R.string.voice_synthesis_failed), getString(R.string.live_agent_failed), controls).run(connected)

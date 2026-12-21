@@ -1,6 +1,7 @@
 <resources>
-    <string name="combo_title">Combo</string>
-    <string name="live_native">Realtime</string>
+    <string name="combo_title">Current model</string>
+    <string name="combo_fixed">Fixed model</string>
+    <string name="live_native">Full duplex</string>
     <string name="combo_disclosure">The selected services process speech and replies. Your agent receives text and can view and control the main screen for up to 15 minutes. Hide sensitive information.</string>
     <string name="live_metrics_hint">Hold the floating label to see session statistics.</string>
     <string name="live_metrics">%1$d samples · %2$d images · %3$d actions\n%4$d ms</string>

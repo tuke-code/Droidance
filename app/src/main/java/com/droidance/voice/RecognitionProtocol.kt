@@ -28,11 +28,11 @@ internal class RecognitionProtocol(
     val request: Request = when (provider) {
         AsrProvider.SONIOX -> SonioxStream.request(endpoint)
         AsrProvider.QWEN -> SonioxStream.request(endpoint).let {
-            it.newBuilder().url(it.url.newBuilder().addQueryParameter("model", endpoint.model).build()).build()
+            it.newBuilder().url(it.url.newBuilder().setQueryParameter("model", endpoint.model).build()).build()
         }
         AsrProvider.DOUBAO -> {
             require(endpoint.url.startsWith("wss://") && endpoint.key.isNotBlank())
-            Request.Builder().url(endpoint.url)
+            Request.Builder().url(endpoint.url).keyId(endpoint.keyId)
                 .header("X-Api-Key", endpoint.key)
                 .header("X-Api-Resource-Id", endpoint.model)
                 .header("X-Api-Request-Id", UUID.randomUUID().toString())

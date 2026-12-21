@@ -36,7 +36,8 @@ data class SpeechEndpoint(
     val key: String,
     val model: String,
     val voice: String = "",
-    val tts: TtsProvider = TtsProvider.COMPATIBLE
+    val tts: TtsProvider = TtsProvider.COMPATIBLE,
+    val keyId: String = ""
 ) {
     override fun toString() = "SpeechEndpoint(redacted)"
 }
@@ -47,7 +48,10 @@ data class LiveEndpoint(
     val url: String,
     val key: String,
     val model: String,
-    val voice: String
+    val voice: String,
+    val speed: Float = 1f,
+    val keyId: String = "",
+    val transcription: String = ""
 ) {
     override fun toString() = "LiveEndpoint($provider)"
 }
@@ -70,7 +74,7 @@ data class ComboSettings(
 )
 
 @Serializable
-enum class LiveMode { COMBO, REALTIME }
+enum class LiveMode { COMBO, FIXED, REALTIME }
 
 enum class VoiceProvider(val host: String, private val liveEndpoint: LiveEndpoint? = null) {
     DOUBAO("openspeech.bytedance.com", LiveEndpoint("doubao", "wss://openspeech.bytedance.com/api/v3/realtime",
@@ -80,42 +84,17 @@ enum class VoiceProvider(val host: String, private val liveEndpoint: LiveEndpoin
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent",
         "", "gemini-4-live", "Kore")),
     SONIOX("stt-rt.soniox.com"),
-    QWEN("dashscope.aliyuncs.com");
+    QWEN("dashscope.aliyuncs.com"),
+    CUSTOM("");
 
     val endpoint get() = requireNotNull(liveEndpoint)
     val supportsLive get() = liveEndpoint != null
 
     fun accepts(url: String) = runCatching {
         val uri = URI(url)
-        uri.scheme in setOf("https", "wss") && uri.host.equals(host, true) &&
+        host.isNotBlank() && uri.scheme in setOf("https", "wss") && uri.host.equals(host, true) &&
             uri.userInfo == null && uri.port in setOf(-1, 443)
     }.getOrDefault(false)
-}
-
-@Serializable
-enum class SpeechSource(val service: VoiceProvider? = null) {
-    SYSTEM, LOCAL, DOUBAO(VoiceProvider.DOUBAO), QWEN(VoiceProvider.QWEN),
-    OPENAI(VoiceProvider.OPENAI), SONIOX(VoiceProvider.SONIOX), CUSTOM;
-
-    val device get() = this == SYSTEM || this == LOCAL
-}
-
-@Serializable
-data class SpeechOptions(
-    val model: String = "",
-    val voice: String = "",
-    val url: String = "",
-    val key: String = ""
-) {
-    override fun toString() = "SpeechOptions(redacted)"
-
-    fun endpoint() = runCatching {
-        val uri = URI(url)
-        require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.rawUserInfo == null &&
-            uri.fragment == null && uri.port in -1..65535 && uri.port != 0)
-        require(model.isNotBlank() && key.all { it.code in 33..126 })
-        SpeechEndpoint(url, key, model, voice)
-    }.getOrNull()
 }
 
 @dagger.hilt.EntryPoint
@@ -136,29 +115,22 @@ data class VoiceSettings(
     val offlineDictation: Boolean = false,
     private val savedOutputs: Map<TtsProvider, SpeechEndpoint> = emptyMap(),
     val liveMode: LiveMode = LiveMode.COMBO,
-    val inputSource: SpeechSource = SpeechSource.DOUBAO,
-    val outputSource: SpeechSource = SpeechSource.DOUBAO,
-    val inputs: Map<SpeechSource, SpeechOptions> = emptyMap(),
-    val outputs: Map<SpeechSource, SpeechOptions> = emptyMap(),
+    val inputSource: String = VoiceProvider.DOUBAO.name,
+    val outputSource: String = VoiceProvider.DOUBAO.name,
+    val inputs: Map<String, SpeechOptions> = emptyMap(),
+    val outputs: Map<String, SpeechOptions> = emptyMap(),
     val workspace: String = "",
     val allowInterrupt: Boolean = true,
-    val speed: Float = 1f,
+    private val speed: Float = 1f,
     val readReplies: Boolean = false,
-    val realtimeProvider: VoiceProvider = if (live?.provider == "openai") VoiceProvider.OPENAI else VoiceProvider.DOUBAO,
+    val realtimeProvider: String = if (live?.provider == "openai") VoiceProvider.OPENAI.name else VoiceProvider.DOUBAO.name,
+    val duplex: Map<String, SpeechOptions> = emptyMap(),
+    val fixedProviderId: String = "",
+    val fixedModelId: String = "",
     private val keys: Map<VoiceProvider, String> = emptyMap(),
     @kotlinx.serialization.Transient private val modelKeys: Map<VoiceProvider, String> = emptyMap()
 ) {
-    override fun toString() = "VoiceSettings($liveMode, $realtimeProvider)"
-
-    internal fun forSpeech(): VoiceSettings {
-        if (liveMode == LiveMode.COMBO) return this
-        val source = when (realtimeProvider) {
-            VoiceProvider.OPENAI -> SpeechSource.OPENAI
-            VoiceProvider.DOUBAO -> SpeechSource.DOUBAO
-            else -> return copy(liveMode = LiveMode.COMBO)
-        }
-        return copy(liveMode = LiveMode.COMBO, inputSource = source, outputSource = source)
-    }
+    override fun toString() = "VoiceSettings($liveMode)"
 
     // Use only credentials bound to this provider's official host. Ambiguous credentials
     // require an explicit choice. An explicit clear must also suppress automatic reuse.
@@ -194,56 +166,106 @@ data class VoiceSettings(
     }
     internal fun useModelKey(service: VoiceProvider) = withKey(service, "").copy(keys = keys - service)
     internal fun hasModelKey(service: VoiceProvider) = service in modelKeys
-    internal fun valid() = realtimeProvider.supportsLive && outputSource != SpeechSource.SONIOX &&
-        speed in 0.5f..2f && keys.values.all { key -> key.all { it.code in 33..126 } }
+    internal fun valid() = speed in 0.5f..2f && keys.values.all { key -> key.all { it.code in 33..126 } }
 
-    private fun credential(service: VoiceProvider) = keyFor(service).takeIf {
-        it.isNotBlank() && it.all { c -> c.code in 33..126 }
+    internal fun selected(kind: VoiceKind) = when (kind) {
+        VoiceKind.INPUT -> inputSource
+        VoiceKind.OUTPUT -> outputSource
+        VoiceKind.DUPLEX -> realtimeProvider
     }
 
-    internal val realtime get() = credential(realtimeProvider)?.let { realtimeProvider.endpoint.copy(key = it) }
-    internal val streamProvider get() = when (inputSource) {
-        SpeechSource.QWEN -> AsrProvider.QWEN
-        SpeechSource.DOUBAO -> AsrProvider.DOUBAO
-        SpeechSource.SONIOX -> AsrProvider.SONIOX
+    internal fun profiles(kind: VoiceKind) = when (kind) {
+        VoiceKind.INPUT -> inputs
+        VoiceKind.OUTPUT -> outputs
+        VoiceKind.DUPLEX -> duplex
+    }
+
+    internal fun select(kind: VoiceKind, id: String) = when (kind) {
+        VoiceKind.INPUT -> copy(inputSource = id)
+        VoiceKind.OUTPUT -> copy(outputSource = id)
+        VoiceKind.DUPLEX -> copy(realtimeProvider = id)
+    }
+
+    internal fun edit(kind: VoiceKind, id: String, profile: SpeechOptions?): VoiceSettings {
+        val entries = profiles(kind)
+        val updated = if (profile == null) entries - id else entries + (id to profile)
+        val next = when (kind) {
+            VoiceKind.INPUT -> copy(inputs = updated)
+            VoiceKind.OUTPUT -> copy(outputs = updated)
+            VoiceKind.DUPLEX -> copy(duplex = updated)
+        }
+        return when {
+            profile != null -> next.select(kind, id)
+            id == selected(kind) -> next.select(kind, "")
+            else -> next
+        }
+    }
+
+    // Provider IDs identify the editable starter settings. Added profiles have independent IDs and keys.
+    internal fun profile(kind: VoiceKind, id: String = selected(kind)): SpeechOptions? {
+        val saved = profiles(kind)[id]
+        if (saved?.protocol != null) return saved
+        val service = kind.protocols.firstOrNull { it.name == id } ?: return null
+        val base = kind.template(service)
+        return base.copy(
+            model = saved?.model?.takeIf { it.isNotBlank() } ?: base.model,
+            voice = saved?.voice?.takeIf { it.isNotBlank() } ?: base.voice,
+            url = saved?.url?.takeIf { it.isNotBlank() } ?: base.url,
+            key = saved?.key.orEmpty(),
+            workspace = if (kind == VoiceKind.INPUT && service == VoiceProvider.QWEN) workspace else "",
+            speed = if (kind == VoiceKind.OUTPUT) speed else 1f
+        )
+    }
+
+    internal fun sharedService(kind: VoiceKind, id: String, profile: SpeechOptions): VoiceProvider? {
+        val service = profile.protocol ?: return null
+        if (service.name != id || service == VoiceProvider.CUSTOM || service !in kind.protocols) return null
+        return service.takeIf { profile.url == kind.template(service).url }
+    }
+
+    internal fun resolve(kind: VoiceKind, id: String = selected(kind)): SpeechEndpoint? {
+        val profile = profile(kind, id) ?: return null
+        val service = sharedService(kind, id, profile)
+        val options = if (service == null) profile else profile.copy(key = keyFor(service))
+        return options.endpoint(kind)
+    }
+
+    internal val realtime get() = profile(VoiceKind.DUPLEX)?.let { options ->
+        resolve(VoiceKind.DUPLEX)?.let {
+            LiveEndpoint(checkNotNull(options.protocol).endpoint.provider, it.url, it.key, it.model, it.voice,
+                options.speed ?: 1f, it.keyId, options.transcription)
+        }
+    }
+    internal val streamProvider get() = when (profile(VoiceKind.INPUT)?.protocol) {
+        VoiceProvider.QWEN -> AsrProvider.QWEN
+        VoiceProvider.DOUBAO -> AsrProvider.DOUBAO
+        VoiceProvider.SONIOX -> AsrProvider.SONIOX
         else -> null
     }
-
-    internal fun preset(source: SpeechSource, recording: Boolean): SpeechEndpoint? {
-        if (recording) return when (source) {
-            SpeechSource.OPENAI -> SpeechEndpoint("https://api.openai.com/v1/audio/transcriptions", "", "gpt-4o-mini-transcribe")
-            SpeechSource.QWEN -> AsrProvider.QWEN.preset
-            SpeechSource.SONIOX -> AsrProvider.SONIOX.preset
-            SpeechSource.DOUBAO -> AsrProvider.DOUBAO.preset
-            else -> null
-        }
-        return when (source) {
-            SpeechSource.OPENAI -> TtsProvider.COMPATIBLE.preset()
-            SpeechSource.QWEN -> TtsProvider.QWEN.preset()
-            SpeechSource.DOUBAO -> TtsProvider.DOUBAO.preset()
-            else -> null
+    internal val mp3 get() = profile(VoiceKind.OUTPUT)?.protocol == VoiceProvider.CUSTOM
+    internal val playbackSpeed get() = profile(VoiceKind.OUTPUT)?.speed ?: 1f
+    internal val recognition get() = resolve(VoiceKind.INPUT)
+    internal val playback get() = resolve(VoiceKind.OUTPUT)
+    internal val hasInput get() = inputSource == LOCAL_ASR || recognition != null
+    internal fun inputReady(context: Context) = if (inputSource == LOCAL_ASR) LocalModel.installed(context) else recognition != null
+    internal val configured get() = when (liveMode) {
+        LiveMode.REALTIME -> realtime != null
+        LiveMode.COMBO -> hasInput && playback != null
+        LiveMode.FIXED -> hasInput && playback != null && fixedProviderId.isNotBlank() && fixedModelId.isNotBlank()
+    }
+    internal fun ready(context: Context): Boolean {
+        if (!configured) return false
+        if (liveMode == LiveMode.REALTIME) return true
+        if (!inputReady(context)) return false
+        return liveMode != LiveMode.FIXED || voiceProviders(context).getEnabledConfigs().any {
+            it.id == fixedProviderId && (fixedModelId == it.defaultModel || fixedModelId in it.models)
         }
     }
 
-    private fun resolve(source: SpeechSource, recording: Boolean): SpeechEndpoint? {
-        val options = (if (recording) inputs else outputs)[source] ?: SpeechOptions()
-        if (source == SpeechSource.CUSTOM) return options.endpoint()?.takeIf { recording || it.voice.isNotBlank() }
-        val base = preset(source, recording) ?: return null
-        val key = credential(source.service ?: return null) ?: return null
-        val url = if (recording && source == SpeechSource.QWEN) {
-            if (!workspace.matches(Regex("[a-zA-Z0-9-]{1,63}"))) return null
-            base.url.replace("{WorkspaceId}", workspace)
-        } else base.url
-        return base.copy(key = key, url = url, model = options.model.ifBlank { base.model },
-            voice = options.voice.ifBlank { base.voice })
+    internal val route get() = when (liveMode) {
+        LiveMode.REALTIME -> "REALTIME/$realtimeProvider"
+        else -> "$liveMode/$inputSource/$outputSource"
     }
-
-    internal val recognition get() = resolve(inputSource, true)
-    internal val playback get() = resolve(outputSource, false)
-    internal val configured get() = if (liveMode == LiveMode.REALTIME) realtime != null else
-        (inputSource.device || recognition != null) && (outputSource.device || playback != null)
-    internal val route get() = if (liveMode == LiveMode.COMBO)
-        "COMBO/$inputSource/$outputSource" else "REALTIME/$realtimeProvider"
 
     companion object {
         private const val ALIAS = "droidance.voice"

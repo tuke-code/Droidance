@@ -107,7 +107,7 @@ internal class LiveSession(
             ready()
             val firstAudio = CompletableDeferred<Unit>()
             launch { frames.monitor() }
-            launch { audio.play() }
+            launch { audio.play(speed = protocol.endpoint.speed) }
             launch { controls.speaker.collect { if (!it) audio.interrupt() } }
             launch {
                 controls.microphone.collectLatest { enabled ->

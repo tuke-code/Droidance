@@ -100,6 +100,7 @@ fun SettingsScreen(
                         title = stringResource(R.string.speech_models_title),
                         value = stringResource(when (overview.voiceMode) {
                             com.droidance.voice.LiveMode.COMBO -> R.string.combo_title
+                            com.droidance.voice.LiveMode.FIXED -> R.string.combo_fixed
                             com.droidance.voice.LiveMode.REALTIME -> R.string.live_native
                             null -> R.string.speech_models_none
                         }),

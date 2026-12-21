@@ -51,7 +51,7 @@ internal fun VoiceDictation(onDismiss: () -> Unit, onOpenSettings: (() -> Unit)?
         else fail(R.string.voice_permission_missing)
     }
     LaunchedEffect(Unit) {
-        if (withContext(Dispatchers.IO) { VoiceSettings.load(context).forSpeech().configured }) {
+        if (withContext(Dispatchers.IO) { VoiceSettings.load(context).inputReady(context) }) {
             permission.launch(android.Manifest.permission.RECORD_AUDIO)
         } else if (onOpenSettings != null) {
             onDismiss()

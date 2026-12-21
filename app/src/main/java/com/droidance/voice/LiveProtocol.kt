@@ -40,12 +40,12 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
     val inputRate = if (provider == "openai") 24000 else 16000
     val request: Request = Request.Builder().apply {
         require(endpoint.url.startsWith("wss://"))
-        url(endpoint.url)
+        url(endpoint.url).keyId(endpoint.keyId)
         when (provider) {
             "gemini" -> header("x-goog-api-key", endpoint.key)
             "doubao" -> header("X-Api-Key", endpoint.key)
             "qwen", "openai" -> {
-                url(build().url.newBuilder().addQueryParameter("model", endpoint.model).build())
+                url(build().url.newBuilder().setQueryParameter("model", endpoint.model).build())
                 header("Authorization", "Bearer ${endpoint.key}")
             }
             else -> error("Unsupported live provider")
@@ -87,10 +87,11 @@ internal class LiveProtocol(val endpoint: LiveEndpoint) {
                 val pcm = obj("type" to "audio/pcm", "rate" to inputRate)
                 obj(
                     "input" to obj("format" to pcm,
-                        "transcription" to obj("model" to "gpt-4o-mini-transcribe"),
                         "turn_detection" to obj(
                         "type" to "server_vad", "create_response" to true, "interrupt_response" to true
-                    )),
+                    )).apply {
+                        if (endpoint.transcription.isNotBlank()) put("transcription", obj("model" to endpoint.transcription))
+                    },
                     "output" to obj("format" to pcm, "voice" to endpoint.voice)
                 )
             }

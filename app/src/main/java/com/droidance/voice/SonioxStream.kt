@@ -55,7 +55,7 @@ internal class SonioxStream(
     companion object {
         fun request(endpoint: SpeechEndpoint): Request {
             require(endpoint.url.startsWith("wss://") && endpoint.key.isNotBlank())
-            return Request.Builder().url(endpoint.url).header("Authorization", "Bearer ${endpoint.key}").build()
+            return Request.Builder().url(endpoint.url).keyId(endpoint.keyId).header("Authorization", "Bearer ${endpoint.key}").build()
         }
 
         fun configuration(model: String) = buildJsonObject {

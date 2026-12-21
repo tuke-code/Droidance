@@ -25,10 +25,8 @@ internal suspend fun listenSpeech(
     visible: () -> Boolean = { true }
 ): Unit = withContext(Dispatchers.IO) {
     val audio = LiveAudio()
-    val source = settings.inputSource
-    if (source == SpeechSource.SYSTEM || source == SpeechSource.LOCAL) {
-        recognizeLocally(context, source == SpeechSource.LOCAL, audio, ready, onSpeech,
-            { check(visible()); partial(it) }, { check(visible()); finalText(it) })
+    if (settings.inputSource == LOCAL_ASR) {
+        recognizeLocally(context, audio, ready, onSpeech) { check(visible()); finalText(it) }
         return@withContext
     }
     val endpoint = checkNotNull(settings.recognition)
@@ -114,24 +112,20 @@ internal class ComboUtterance(private val tailFrames: Int = 24, private val prev
 }
 
 internal suspend fun speakReply(
-    context: Context,
     settings: VoiceSettings,
     text: String,
     playback: LiveAudio? = null,
     media: Boolean = false
 ): Unit = withContext(Dispatchers.IO) {
-    val output = settings.playback
-    if (output == null) {
-        check(settings.outputSource == SpeechSource.SYSTEM || settings.outputSource == SpeechSource.LOCAL)
-        speakLocally(context, text, settings.outputSource == SpeechSource.LOCAL, settings.speed)
-    } else if (settings.outputSource == SpeechSource.CUSTOM) {
+    val output = checkNotNull(settings.playback)
+    if (settings.mp3) {
         // The compatible speech endpoint defaults to MP3. Many servers do not offer raw PCM.
-        CloudSpeech.speak(output, text, settings.speed)
+        CloudSpeech.speak(output, text, settings.playbackSpeed)
     } else {
         val audio = playback ?: LiveAudio()
         if (playback == null) launch {
             audio.play(if (media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION,
-                settings.speed)
+                settings.playbackSpeed)
         }
         try {
             StreamSpeaker(output, audio).speak(flowOf(text))
@@ -157,6 +151,6 @@ internal suspend fun testVoice(context: Context, settings: VoiceSettings, onText
             capture.cancelAndJoin()
         }
         withContext(Dispatchers.Main) { onText(text) }
-        withTimeoutOrNull(30_000) { speakReply(context, settings, text, media = true) }
+        withTimeoutOrNull(30_000) { speakReply(settings, text, media = true) }
             ?: throw IOException("Playback timed out")
     }

@@ -10,8 +10,8 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Added
 
-- Live defaults to Combo. Spoken requests use the current agent, model selection, conversation history and activity log. Interrupt playback to add a correction to an ongoing task.
-- Doubao Speech uses one key for recognition and playback. Realtime supports Doubao and OpenAI. Chat dictation and read-aloud use the selected voice service.
+- Live can follow the current chat model, use a dedicated AI model, or connect to a full-duplex voice model. Both combinations keep the current conversation and support spoken interruptions.
+- Manage recognition and playback separately. Add named voice models with editable protocols, endpoints, credentials, voice IDs and playback speeds. Android system speech services have been removed.
 
 ### Changed
 

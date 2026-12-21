@@ -79,7 +79,7 @@ class SettingsOverviewViewModel @Inject constructor(
         )
         viewModelScope.launch {
             val liveModel = withContext(Dispatchers.IO) {
-                VoiceSettings.load(appContext).takeIf { it.configured }?.liveMode
+                VoiceSettings.load(appContext).takeIf { it.ready(appContext) }?.liveMode
             }
             _overview.value = _overview.value.copy(voiceMode = liveModel)
         }

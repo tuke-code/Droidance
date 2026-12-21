@@ -91,9 +91,9 @@ internal object SynthesisSocket {
     }
 
     private class Qwen(private val endpoint: SpeechEndpoint) : Wire {
-        override val request = Request.Builder()
+        override val request = Request.Builder().keyId(endpoint.keyId)
             .url(("https://" + endpoint.url.removePrefix("wss://")).toHttpUrl().newBuilder()
-                .addQueryParameter("model", endpoint.model).build())
+                .setQueryParameter("model", endpoint.model).build())
             .header("Authorization", "Bearer ${endpoint.key}").build()
 
         private fun send(socket: WebSocket, type: String, body: JsonObjectBuilder.() -> Unit = {}) {
@@ -140,7 +140,7 @@ internal object SynthesisSocket {
 
     private class Doubao(private val endpoint: SpeechEndpoint) : Wire {
         private val session = UUID.randomUUID().toString()
-        override val request = Request.Builder().url(endpoint.url)
+        override val request = Request.Builder().url(endpoint.url).keyId(endpoint.keyId)
             .header("X-Api-Key", endpoint.key)
             .header("X-Api-Resource-Id", endpoint.model)
             .header("X-Api-Connect-Id", UUID.randomUUID().toString()).build()

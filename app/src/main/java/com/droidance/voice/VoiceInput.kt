@@ -30,9 +30,9 @@ class VoiceInput(private val context: Context) : AutoCloseable {
         recording = capture
         job = CoroutineScope(Dispatchers.Main).launch {
             val words = try {
-                val settings = withContext(Dispatchers.IO) { VoiceSettings.read(context).forSpeech() }
+                val settings = withContext(Dispatchers.IO) { VoiceSettings.read(context) }
                 val stream = settings.recognition
-                if (settings.inputSource.device) {
+                if (settings.inputSource == LOCAL_ASR) {
                     coroutineScope {
                         val result = CompletableDeferred<String>()
                         var latest = ""

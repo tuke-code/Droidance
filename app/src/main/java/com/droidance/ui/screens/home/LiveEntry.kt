@@ -53,12 +53,12 @@ internal fun LiveEntry(
     }
 
     LaunchedEffect(Unit) {
-        val saved = withContext(Dispatchers.IO) { VoiceSettings.load(context) }
+        val saved = withContext(Dispatchers.IO) { VoiceSettings.load(context).takeIf { it.ready(context) } }
         if (!enabled) {
             close()
             return@LaunchedEffect
         }
-        if (!saved.configured) {
+        if (saved == null) {
             close()
             onOpenSettings()
             return@LaunchedEffect

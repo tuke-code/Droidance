@@ -76,7 +76,7 @@ internal class StreamSpeaker(
                 put("voice", endpoint.voice)
                 put("response_format", "pcm")
             }
-            return Request.Builder().url(endpoint.url)
+            return Request.Builder().url(endpoint.url).keyId(endpoint.keyId)
                 .header("Authorization", "Bearer ${endpoint.key}")
                 .post(json.toString().toRequestBody("application/json".toMediaType())).build()
         }

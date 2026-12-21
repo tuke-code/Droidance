@@ -18,11 +18,11 @@ class ReplySpeaker(private val context: Context) : AutoCloseable {
     fun speak(text: String) {
         if (closed || text.isBlank()) return
         stop()
-        val settings = runCatching { VoiceSettings.read(context).forSpeech() }
+        val settings = runCatching { VoiceSettings.read(context) }
             .getOrElse { return playbackFailed() }
         playback = CoroutineScope(Dispatchers.Main).launch {
             try {
-                speakReply(context, settings, text, media = true)
+                speakReply(settings, text, media = true)
             } catch (failure: CancellationException) {
                 throw failure
             } catch (_: Exception) {

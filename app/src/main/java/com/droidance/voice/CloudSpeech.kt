@@ -30,7 +30,7 @@ internal object CloudSpeech {
     }
 
     private fun request(endpoint: SpeechEndpoint, body: RequestBody): Request {
-        val builder = Request.Builder().url(endpoint.url)
+        val builder = Request.Builder().url(endpoint.url).keyId(endpoint.keyId)
         if (endpoint.key.isNotBlank()) builder.header("Authorization", "Bearer ${endpoint.key}")
         return builder.post(body).build().also { require(it.isHttps) }
     }
