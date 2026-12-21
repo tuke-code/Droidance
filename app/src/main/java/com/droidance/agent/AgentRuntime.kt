@@ -854,6 +854,11 @@ class AgentRuntime @Inject constructor(
         block()
     }
 
+    /** Best-effort connection pool pre-warm before a live utterance submits. */
+    internal fun warmupConnection(plan: com.droidance.core.model.llm.ModelStreamPlan) {
+        runCatching { llmRouter.warmupConnection(plan) }
+    }
+
     /** One disposable observation on the foreground lane. No tools or conversation history. */
     internal suspend fun previewLocation(
         plan: com.droidance.core.model.llm.ModelStreamPlan, text: String, jpeg: String

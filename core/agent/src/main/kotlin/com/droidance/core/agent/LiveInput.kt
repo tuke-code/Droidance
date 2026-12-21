@@ -14,12 +14,23 @@ class LiveInput(
     private val onFirstDelivery: (() -> Unit)? = null
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<LiveInput>
-    private val speaking = MutableStateFlow(false)
-    fun hold() { speaking.value = true }
-    fun release() { speaking.value = false }
+    private val holdLock = Any()
+    private var voiceHeld = false
+    private var touchHeld = false
+    private val held = MutableStateFlow(false)
+
+    private fun updateHeld() {
+        held.value = voiceHeld || touchHeld
+    }
+
+    fun hold() = synchronized(holdLock) { voiceHeld = true; updateHeld() }
+    fun release() = synchronized(holdLock) { voiceHeld = false; updateHeld() }
+    fun holdTouch() = synchronized(holdLock) { touchHeld = true; updateHeld() }
+    fun releaseTouch() = synchronized(holdLock) { touchHeld = false; updateHeld() }
+
     suspend fun awaitQuiet() {
         // Never resume an unconfirmed action if recognition loses the correction.
-        if (speaking.value) kotlinx.coroutines.withTimeout(35_000) { speaking.first { !it } }
+        if (held.value) kotlinx.coroutines.withTimeout(35_000) { held.first { !it } }
     }
 
     val firstDeliveryMs = java.util.concurrent.atomic.AtomicLong()

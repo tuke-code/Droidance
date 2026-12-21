@@ -56,6 +56,7 @@ internal class LivePreparation(
         if (provisional != null || text.trim().length < 2 || text.length > 512) return
         provisional = text
         selection = plan
+        entry.runtime().warmupConnection(plan)
         work = scope.launch(Dispatchers.IO) {
             try {
                 val jpeg = LiveCapture.peek(id) ?: return@launch

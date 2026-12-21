@@ -523,8 +523,17 @@ object RuntimeProcessHost {
                 runCatching { it.adopt(requireNotNull(request)) }.getOrNull()
             }, onFirstDelivery = { task.notifyChange() }) else null
             if (pending?.held == true) input?.hold()
+            val touchMonitor = input?.let { live ->
+                PhysicalTouchMonitor(
+                    VirtualSpaceSidecarService::isSyntheticMainInputActive,
+                    controlIsland::currentBounds,
+                    { live.holdTouch() },
+                    { live.releaseTouch() }
+                ).also { it.start() }
+            }
             task = Task(input)
             fun releaseMain() {
+                touchMonitor?.close()
                 if (main) {
                     input?.hint?.consume(null)
                     LiveCapture.stop(id)

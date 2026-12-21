@@ -66,7 +66,7 @@ class TouchInputService(
             val startY = json.int("startY") ?: return ToolProtocolResult.missingArgument("startY")
             val endX = json.int("endX") ?: return ToolProtocolResult.missingArgument("endX")
             val endY = json.int("endY") ?: return ToolProtocolResult.missingArgument("endY")
-            val duration = json.int("duration") ?: 500
+            val duration = json.int("duration") ?: 260
             val gesture = when (val mapped = mapGestureOrBoundsFail(startX, startY, endX, endY)) {
                 is GestureMapping.Valid -> mapped
                 is GestureMapping.Invalid -> return mapped.result

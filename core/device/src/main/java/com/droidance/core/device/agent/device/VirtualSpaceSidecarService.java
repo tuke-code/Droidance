@@ -1443,6 +1443,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
         final java.lang.reflect.Constructor<?> argsBuilderCtor;
         final Method argsBuild;
         final Method argsSetFrameScale;
+        final Method argsSetExcludeLayers;
         final Class<?> listenerClass;
         final Method getHardwareBuffer;
 
@@ -1466,6 +1467,10 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
             try { setScale = captureArgsBuilderClass.getMethod("setFrameScale", float.class); }
             catch (NoSuchMethodException ignored) {}
             this.argsSetFrameScale = setScale;
+            Method setExclude = null;
+            try { setExclude = captureArgsBuilderClass.getMethod("setExcludeLayers", SurfaceControl[].class); }
+            catch (NoSuchMethodException ignored) {}
+            this.argsSetExcludeLayers = setExclude;
             this.captureDisplay = windowManagerClass.getMethod(
                     "captureDisplay", int.class, captureArgsClass, listenerClass);
             Class<?> bufferClass = Class.forName("android.window.ScreenCapture$ScreenshotHardwareBuffer");
@@ -1520,9 +1525,30 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
 
     private Bitmap captureComposedBitmap(int targetDisplayId, float frameScale) throws Exception {
         ComposedCaptureHandles handles = resolveCaptureHandles();
+        SurfaceControl[] excluded = handles.argsSetExcludeLayers != null ? OverlayLayerExclusion.snapshot() : null;
+        try {
+            return captureComposedBitmap(handles, targetDisplayId, frameScale, excluded);
+        } catch (InterruptedException interrupted) {
+            throw interrupted;
+        } catch (Exception excludedFailure) {
+            if (excluded == null) throw excludedFailure;
+            Log.w("FramePipeline", "Excluded capture unavailable, retrying plain: " + deepestCauseMessage(excludedFailure));
+            return captureComposedBitmap(handles, targetDisplayId, frameScale, null);
+        }
+    }
+
+    private Bitmap captureComposedBitmap(
+            ComposedCaptureHandles handles,
+            int targetDisplayId,
+            float frameScale,
+            SurfaceControl[] excludedLayers
+    ) throws Exception {
         Object captureArgsBuilder = handles.argsBuilderCtor.newInstance();
         if (frameScale > 0f && frameScale < 1.0f && handles.argsSetFrameScale != null) {
             handles.argsSetFrameScale.invoke(captureArgsBuilder, frameScale);
+        }
+        if (excludedLayers != null && excludedLayers.length > 0 && handles.argsSetExcludeLayers != null) {
+            handles.argsSetExcludeLayers.invoke(captureArgsBuilder, (Object) excludedLayers);
         }
         Object captureArgs = handles.argsBuild.invoke(captureArgsBuilder);
         CountDownLatch callbackReceived = new CountDownLatch(1);
@@ -2159,12 +2185,26 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
         return runtimeSurface;
     }
 
+    private static final AtomicInteger ACTIVE_SYNTHETIC_MAIN_INPUTS = new AtomicInteger();
+    private static volatile long lastSyntheticMainInputMs;
+
+    /** True while Droidance is injecting main-screen input or inside its short post-event settle window. */
+    public static boolean isSyntheticMainInputActive() {
+        return ACTIVE_SYNTHETIC_MAIN_INPUTS.get() > 0 ||
+                (SystemClock.elapsedRealtime() - lastSyntheticMainInputMs) <= 120L;
+    }
+
     private void beginRuntimeInputDispatch() {
+        ACTIVE_SYNTHETIC_MAIN_INPUTS.incrementAndGet();
         SidecarRuntimeSurface surface = runtimeSurface;
         if (surface != null) surface.beginInputDispatch();
     }
 
     private void endRuntimeInputDispatch() {
+        lastSyntheticMainInputMs = SystemClock.elapsedRealtime();
+        if (ACTIVE_SYNTHETIC_MAIN_INPUTS.decrementAndGet() < 0) {
+            ACTIVE_SYNTHETIC_MAIN_INPUTS.set(0);
+        }
         SidecarRuntimeSurface surface = runtimeSurface;
         if (surface != null) surface.endInputDispatch();
     }

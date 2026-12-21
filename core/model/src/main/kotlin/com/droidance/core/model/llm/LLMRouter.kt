@@ -52,6 +52,34 @@ class LLMRouter(
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
+    override fun warmupConnection(plan: ModelStreamPlan) {
+        val config = plan.providerConfig ?: return
+        val transport = config.resolvedTransportOrNull() ?: return
+        val resolved = runCatching { ProviderEndpoint.resolve(config.baseUrl, transport) }.getOrNull() ?: return
+        val url = runCatching {
+            val uri = java.net.URI(resolved)
+            val scheme = uri.scheme?.lowercase() ?: return
+            if (scheme != "https") return
+            val host = uri.host ?: return
+            val port = if (uri.port > 0) ":${uri.port}" else ""
+            "$scheme://$host$port/"
+        }.getOrNull() ?: return
+        // Zero-token, unauthenticated HEAD primes DNS, TCP, TLS session cache, and the OkHttp pool.
+        val request = Request.Builder().url(url).head().build()
+        val call = streamingHttpClient.newBuilder()
+            .followRedirects(false)
+            .callTimeout(3, TimeUnit.SECONDS)
+            .readTimeout(3, TimeUnit.SECONDS)
+            .build()
+            .newCall(request)
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) = Unit
+            override fun onResponse(call: Call, response: Response) {
+                runCatching { response.close() }
+            }
+        })
+    }
+
     private val activeCalls = Collections.synchronizedSet(mutableSetOf<Call>())
     private val imageDetailDiscoveryLocks = ConcurrentHashMap<String, Mutex>()
     private val cancellationGeneration = AtomicLong(0L)

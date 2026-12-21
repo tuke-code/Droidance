@@ -660,9 +660,15 @@ public final class SidecarRuntimeSurface {
         private android.os.IBinder owner;
         private android.os.IBinder.DeathRecipient death;
         private SurfaceControl parent;
+        private volatile Rect currentBounds;
         private SidecarRuntimeSurface light;
 
         public ControlIsland(Context context) { this.context = context; }
+
+        public Rect currentBounds() {
+            Rect bounds = currentBounds;
+            return bounds == null ? null : new Rect(bounds);
+        }
 
         @SuppressWarnings("deprecation")
         public synchronized void update(android.os.Bundle args) throws Exception {
@@ -690,7 +696,9 @@ public final class SidecarRuntimeSurface {
                     token.linkToDeath(death, 0);
                     owner = token;
                     parent = builder.build();
+                    OverlayLayerExclusion.register(parent);
                 }
+                currentBounds = new Rect(bounds);
                 try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
                     bindToDisplayLayerStack(t, parent, resolveDisplayLayerStack(display));
                     SidecarPlatformCompat.setCrop(t, parent, new Rect(0, 0, bounds.width(), bounds.height()));
@@ -722,6 +730,8 @@ public final class SidecarRuntimeSurface {
                 light = null;
             }
             if (parent == null) return;
+            currentBounds = null;
+            OverlayLayerExclusion.unregister(parent);
             try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
                 t.setVisibility(parent, false).reparent(parent, null).apply();
             } finally {
@@ -753,6 +763,7 @@ public final class SidecarRuntimeSurface {
                     .setHidden(true)
                     .build();
             this.control = control;
+            OverlayLayerExclusion.register(control);
             this.inputControl = withInputChild
                     ? new SurfaceControl.Builder()
                             .setName(name + " Input")
@@ -802,6 +813,7 @@ public final class SidecarRuntimeSurface {
         }
 
         void release() {
+            OverlayLayerExclusion.unregister(control);
             try (SurfaceControl.Transaction transaction = new SurfaceControl.Transaction()) {
                 transaction.setVisibility(control, false);
                 if (inputControl != null) transaction.setVisibility(inputControl, false);

@@ -50,6 +50,8 @@ interface ModelClient {
     fun explicitReasoningEfforts(): Set<com.droidance.core.model.llm.models.ReasoningEffort>
     /** True only when the active provider model explicitly supports a built-in computer tool. */
     fun supportsNativeComputerTool(): Boolean = false
+    /** Best-effort zero-token DNS/TCP/TLS connection pre-warm for latency-sensitive live sessions. */
+    fun warmupConnection(plan: ModelStreamPlan) {}
     fun beginTurn()
     fun endTurn()
 }
