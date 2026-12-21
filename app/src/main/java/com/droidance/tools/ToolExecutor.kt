@@ -877,6 +877,8 @@ class ToolExecutor @Inject constructor(
 
     private suspend fun recordExecutedActionResult(result: DeviceInputResult?) {
         val success = result?.success ?: return
+        if (success) coroutineContext[com.droidance.core.agent.LiveInput]?.firstDeliveryMs
+            ?.compareAndSet(0L, SystemClock.elapsedRealtime())
         coroutineContext[TapFeedbackCapture]?.record(result, coroutineContext[TapRequest])
         coroutineContext[ToolInvocation]?.callId?.let { callId ->
             synchronized(actionDeliveryByToolCall) {
@@ -1807,7 +1809,7 @@ class ToolExecutor @Inject constructor(
         val execution = executionContextStore.requireCurrent()
         val preparedFrame = DeviceScreenFrame(
             pngBytes = frameBytes,
-            source = "app_takeover_preflight",
+            source = if (execution.displayId == 0) "live_preflight" else "app_takeover_preflight",
             displayId = execution.displayId.takeUnless { it == 0 }
         )
         return observeScreenTool.execute(preparedFrame)

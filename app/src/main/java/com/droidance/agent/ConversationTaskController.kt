@@ -163,14 +163,16 @@ class ConversationTaskController @Inject constructor(
         onCompleted: (AgentRuntime.RuntimeTurnOutcome) -> Unit,
         onFailure: (Exception) -> Unit,
         onFinished: () -> Unit,
-        liveReports: Boolean = false
+        liveInput: LiveInput? = null
     ): Job {
         synchronized(submissionLock) { requireConversationWritable(conversationId) }
         val turnId = "turn:${request.requestId}"
         val started = kotlinx.coroutines.CompletableDeferred<Unit>()
         val submission = Submission(conversationId, turnId, started, request)
         // Register before execution can finish or receive a stop request.
-        val job = scope.launch(start = CoroutineStart.LAZY) {
+        val liveContext = (liveInput ?: kotlin.coroutines.EmptyCoroutineContext) +
+            (liveInput?.hint ?: kotlin.coroutines.EmptyCoroutineContext)
+        val job = scope.launch(liveContext, start = CoroutineStart.LAZY) {
             try {
                 val wrappedStream: suspend (AssistantStreamChunk) -> Unit = { chunk ->
                     if (!chunk.liveReport) _activeTasks.update { tasks ->
@@ -182,7 +184,7 @@ class ConversationTaskController @Inject constructor(
                     }
                     onStream(chunk)
                 }
-                val output = if (liveReports) com.droidance.core.agent.LiveVoiceStream(wrappedStream) else wrappedStream
+                val output = if (liveInput != null) com.droidance.core.agent.LiveVoiceStream(wrappedStream) else wrappedStream
                 suspend fun executeSlot(): AgentRuntime.RuntimeTurnOutcome {
                     // Reserve each queue slot while an explicit steering action is being
                     // persisted. A failed steer leaves this same slot and its order intact.

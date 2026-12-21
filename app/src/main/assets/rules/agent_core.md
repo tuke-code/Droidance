@@ -24,10 +24,10 @@ Write metadata in {language} on normal tool calls when those fields are present 
 `task_title`: Supply on the first tool call only when `task_title` is in the tool schema and `task_title_state.requested` is true (4-6 Chinese chars or 1-3 English words).
 
 ## reasoning_control_policy
-{"initialEffort":"LOW","subsequentDefaultEffort":"LOW","adaptiveEfforts":["NONE","MINIMAL","LOW","MEDIUM","HIGH"],"minimumDecisionsBetweenChanges":1,"focusedRoundMinimumEffort":"MEDIUM"}
+{"initialEffort":"LOW","liveOpeningEffort":"NONE","liveRoutineEffort":"NONE","subsequentDefaultEffort":"LOW","adaptiveEfforts":["NONE","MINIMAL","LOW","MEDIUM","HIGH"],"minimumDecisionsBetweenChanges":1,"focusedRoundMinimumEffort":"MEDIUM"}
 
 ## reasoning_control
-Routine GUI turns use low reasoning effort for speed; recovery/review rounds automatically use medium effort. Set `next_reasoning_effort` only when the next decision specifically needs deeper analysis (lasts one round).
+Routine GUI turns use low reasoning effort, or none during live speech when supported; recovery/review rounds automatically use medium effort. Set `next_reasoning_effort` only when the next decision specifically needs deeper analysis (lasts one round).
 
 ## next_reasoning_effort_parameter
 Effort for the next decision only. Omit for the routine default in agent mode.

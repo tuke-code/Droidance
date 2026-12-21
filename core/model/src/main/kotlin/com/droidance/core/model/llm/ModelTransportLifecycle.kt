@@ -71,3 +71,9 @@ internal class ModelTransportTiming(
     }
     override fun responseBodyStart(call: Call) = mark("response_body_start")
 }
+
+/** Own the bounded, usage-only tail at turn level so a validated tool round can proceed. */
+class DeferredToolUsage(internal val owner: kotlinx.coroutines.CoroutineScope) :
+    kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<DeferredToolUsage>
+}

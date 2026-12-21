@@ -18,6 +18,7 @@ import com.droidance.core.agent.device.ExecutionContext
 import com.droidance.core.agent.device.ExecutionContextStore
 import com.droidance.core.agent.event.ToolExecutionResult
 import com.droidance.config.RuleConfigManager
+import com.droidance.runtime.LiveCapture
 import com.droidance.tools.observe.ObserveScreenTool
 import com.droidance.core.device.tools.observe.ObservationFrameConfig
 import com.droidance.core.device.tools.observe.VisionFrameScaler
@@ -623,7 +624,7 @@ internal class ToolObservationSession(
     }
 
     private fun frameConfig(): VisionFrameScaler.Config =
-        ObservationFrameConfig
+        LiveCapture.scaler(executionContextStore.current()) ?: ObservationFrameConfig
             .fromPolicy(ruleConfigManager.harnessPolicy().visionFrame)
             .scalerConfig()
 

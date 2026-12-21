@@ -43,7 +43,8 @@ class UserSteerSignal private constructor(private val pending: StateFlow<Boolean
     // Share a single cause so batch receipts survive a race between dispatch and the watcher.
     private val cancellation = UserSteerCancellation()
 
-    fun ensureCurrent() {
+    suspend fun ensureCurrent() {
+        currentCoroutineContext()[LiveInput]?.awaitQuiet()
         if (pending.value) throw cancellation
     }
 

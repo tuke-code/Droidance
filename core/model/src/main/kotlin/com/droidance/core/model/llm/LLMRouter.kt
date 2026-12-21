@@ -8,6 +8,7 @@ import com.droidance.core.model.llm.session.ModelTransport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -877,7 +878,28 @@ class LLMRouter(
         }
         exchange.response(response.code, response.modelRequestId(), response.header("retry-after"))
         var exchangeFailure: Throwable? = null
+        val tail = coroutineContext[DeferredToolUsage]
+        var usageDeferred = false
         val usageState = ChatCompletionsUsageState()
+        fun finishExchange() {
+            try {
+                exchange.finish(exchangeFailure)
+                val usage = usageState.observation
+                tokenUsageRepository.recordRequest(ModelRequestUsage(
+                    provider = providerName,
+                    model = model,
+                    inputTokens = usageState.inputTokens?.toLong(),
+                    outputTokens = usageState.outputTokens?.toLong(),
+                    cachedInputTokens = usage.hitTokens.toLong().takeIf {
+                        usage.status == PromptCacheReportStatus.HIT || usage.status == PromptCacheReportStatus.MISS
+                    },
+                    scope = scope
+                ))
+            } finally {
+                runCatching { response.close() }
+                activeCalls.remove(call)
+            }
+        }
         try {
             if (!response.isSuccessful) {
                 val errorBody = response.body?.string() ?: "unknown error"
@@ -894,6 +916,31 @@ class LLMRouter(
             val toolCallIndices = StreamingToolCallIndices()
             streamLoop@ while (true) {
                 coroutineContext.ensureActive()
+                // A complete choice fixes the entire call list. Process buffered chunks
+                // synchronously (including protocol failures), but do not block the next
+                // device operation on an optional usage packet still on the network.
+                if (tail != null && receivedTool && finishReason == "tool_calls" &&
+                    usageState.needsFinalUsageChunk && !reader.ready()) {
+                    scope?.addMetric("tool_usage_deferred", 1L)
+                    usageDeferred = true
+                    tail.owner.launch(Dispatchers.IO) {
+                        val binding = call.bindCancellation(coroutineContext)
+                        try {
+                            readToolUsage(reader, exchange, redactor, usageState)
+                        } catch (failure: Exception) {
+                            // Once the choice has ended, accounting cannot retry or
+                            // append to the committed calls, even on a broken socket.
+                            exchangeFailure = failure
+                        } finally {
+                            binding.complete()
+                        }
+                    }.invokeOnCompletion {
+                        // The action may already be running. A failed usage sink must
+                        // neither cancel it nor surface as an uncaught completion error.
+                        runCatching { finishExchange() }
+                    }
+                    return@flow
+                }
                 val currentLine = try {
                     reader.readLine()
                 } catch (e: SocketTimeoutException) {
@@ -1016,22 +1063,35 @@ class LLMRouter(
             throw error
         } finally {
             cancellationBinding.complete()
-            exchange.finish(exchangeFailure)
-            val usage = usageState.observation
-            tokenUsageRepository.recordRequest(ModelRequestUsage(
-                provider = providerName,
-                model = model,
-                inputTokens = usageState.inputTokens?.toLong(),
-                outputTokens = usageState.outputTokens?.toLong(),
-                cachedInputTokens = usage.hitTokens.toLong().takeIf {
-                    usage.status == PromptCacheReportStatus.HIT || usage.status == PromptCacheReportStatus.MISS
-                },
-                scope = coroutineContext[ModelDiagnosticScope]
-            ))
-            runCatching { response.close() }
-            activeCalls.remove(call)
+            if (!usageDeferred) finishExchange()
         }
     }.flowOn(Dispatchers.IO)
+
+    private fun readToolUsage(
+        reader: BufferedReader,
+        exchange: TransportExchangeTrace,
+        redactor: TransportDiagnosticRedactor,
+        usageState: ChatCompletionsUsageState
+    ) {
+        // The source still has its absolute final-usage deadline. No model events
+        // may be emitted from this tail.
+        while (true) {
+            val line = reader.readLine() ?: return
+            exchange.line(redactor.text(line))
+            if (!line.startsWith("data:")) continue
+            val data = line.removePrefix("data:").trim()
+            if (data == "[DONE]") return
+            if (data.isEmpty()) continue
+            val json = Json.parseToJsonElement(data).jsonObject
+            if (!json.chatField<JsonArray>("choices").isNullOrEmpty() || json["error"] is JsonObject)
+                throw ChatCompletionsStreamFormatException()
+            val usage = json["usage"] as? JsonObject ?: continue
+            usageState.observe(usage, false)
+            val observed = usageState.observation
+            diagnostics.recordTokenUsage(observed.promptTokens, observed.completionTokens)
+            return
+        }
+    }
 
     private fun streamOpenAIResponses(
         endpointUrl: String,

@@ -158,7 +158,7 @@ object RuntimeProcessHost {
         private val events = RuntimeEventServer(entry.events())
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         private val transport = RuntimeTransportPolicy.read(entry.rules())
-        private inner class Task {
+        private inner class Task(val liveInput: LiveInput?) {
             @Volatile var finishedAt = 0L
             var baseOffset = 0
             var characters = 0
@@ -184,6 +184,29 @@ object RuntimeProcessHost {
             @Volatile var error: String? = null
         }
         private val tasks = ConcurrentHashMap<String, Task>()
+        private var preparation: LivePreparation? = null
+
+        @Synchronized
+        private fun discardPreparation(id: String? = preparation?.id) {
+            val pending = preparation?.takeIf { it.id == id } ?: return
+            preparation = null
+            pending.close()
+        }
+
+        @Synchronized
+        private fun prepareLive(values: Bundle): Bundle {
+            val id = requireNotNull(values.getString("id"))
+            val control = requireNotNull(values.getBinder("control"))
+            requireIdle()
+            check(!tasks.containsKey(id) && tasks.values.none { it.finishedAt == 0L } &&
+                entry.tasks().activeTasks.value.values.all { it.isEmpty() })
+            discardPreparation()
+            val pending = LivePreparation(id, control, entry, scope)
+            pending.start { synchronized(this) { if (preparation === pending) discardPreparation(id) } }
+            preparation = pending
+            return Bundle.EMPTY
+        }
+
         private val live = LiveDisplay(application, entry, scope)
         private val controlIsland = SidecarRuntimeSurface.ControlIsland(application)
         @Volatile private var presentation: IBinder? = null
@@ -215,7 +238,28 @@ object RuntimeProcessHost {
                     controlIsland.update(values)
                     Bundle.EMPTY
                 }
-                "liveStart" -> { requireIdle(); check(tasks.values.none { it.finishedAt == 0L }); live.begin(values) }
+                "prepareLive" -> prepareLive(values)
+                "dropLive" -> { discardPreparation(requireNotNull(values.getString("id"))); Bundle.EMPTY }
+                "locateLive" -> synchronized(this) {
+                    preparation?.takeIf { it.id == values.getString("id") }?.locate(
+                        requireNotNull(values.getString("text")), Json.decodeFromString(requireNotNull(values.getString("plan"))))
+                    Bundle.EMPTY
+                }
+                "holdLive" -> synchronized(this) {
+                    val id = requireNotNull(values.getString("id"))
+                    val hold = values.getBoolean("hold")
+                    preparation?.takeIf { it.id == id }?.held = hold
+                    tasks[id]?.liveInput?.let {
+                        if (hold) it.hold() else it.release()
+                    }
+                    Bundle.EMPTY
+                }
+                "liveStart" -> synchronized(this) {
+                    requireIdle()
+                    check(tasks.values.none { it.finishedAt == 0L })
+                    discardPreparation()
+                    live.begin(values)
+                }
                 "liveFrame", "liveSample", "liveAct", "liveEnd" -> live.command(operation, values)
                 "prepareDisplay" -> {
                     val ready = entry.readiness().ensureReadyResult(values.getBoolean("probe"))
@@ -443,25 +487,42 @@ object RuntimeProcessHost {
             }
             val request = if (operation == "conversation") Json.decodeFromString<TurnRequest>(values.getString("request")!!) else null
             val main = request?.executionSpace == com.droidance.core.agent.device.ExecutionSpace.MAIN_SCREEN
+            val liveReports = main && values.getBoolean("liveReports")
+            val pending = preparation?.takeIf { liveReports && it.id == id && it.binder == control }
+            if (pending == null) discardPreparation()
             if (main) {
                 require(request?.requestId == id && request.source == MessageSource.DIRECT)
                 check(tasks.values.none { it.finishedAt == 0L } && entry.tasks().activeTasks.value.values.all { it.isEmpty() })
-                entry.sidecarBridge().authorizeMain(id, IMainScreenControl.Stub.asInterface(requireNotNull(control))) {
-                    entry.handRenderer().pointerBitmapPng()
+                if (pending == null) {
+                    entry.sidecarBridge().authorizeMain(id, IMainScreenControl.Stub.asInterface(requireNotNull(control))) {
+                        entry.handRenderer().pointerBitmapPng()
+                    }
+                    if (liveReports) runCatching { LiveCapture.start(id, entry, scope) }
                 }
             }
-            val task = Task()
+            val input = if (liveReports) LiveInput(pending?.let {
+                preparation = null
+                runCatching { it.adopt(requireNotNull(request)) }.getOrNull()
+            }) else null
+            if (pending?.held == true) input?.hold()
+            val task = Task(input)
+            fun releaseMain() {
+                if (main) {
+                    input?.hint?.consume(null)
+                    LiveCapture.stop(id)
+                    entry.sidecarBridge().releaseMain(id)
+                }
+            }
             if (tasks.putIfAbsent(id, task) != null) return Bundle().apply { putString("id", id) }
             if (operation == "conversation") {
                 try {
-                    val liveReports = main && values.getBoolean("liveReports")
                     val job = entry.tasks().submit(values.getString("conversationId")!!, checkNotNull(request),
-                        liveReports = liveReports,
+                        liveInput = input,
                         onStream = { if (!it.liveReport || liveReports) task.append(it) },
                         onCompleted = { task.started = true; task.result = Json.encodeToString(it) },
                         onFailure = { task.error = if (it is CancellationException) "Task canceled" else "Resident task failed: ${it.javaClass.simpleName}" },
                         onFinished = {
-                            if (main) entry.sidecarBridge().releaseMain(id)
+                            releaseMain()
                             if (task.result == null && task.error == null) task.error = "Task canceled"
                             task.finishedAt = android.os.SystemClock.elapsedRealtime()
                         })
@@ -473,7 +534,7 @@ object RuntimeProcessHost {
                         } catch (_: android.os.RemoteException) { job.cancel() }
                     }
                 } catch (failure: Throwable) {
-                    if (main) entry.sidecarBridge().releaseMain(id)
+                    releaseMain()
                     tasks.remove(id, task)
                     throw failure
                 }
@@ -526,6 +587,7 @@ object RuntimeProcessHost {
             require(offset >= 0)
             return task.progress(offset).apply {
                 putBoolean("started", task.started)
+                task.liveInput?.let { putLong("firstDeliveryMs", it.firstDeliveryMs.get()) }
                 putString("error", task.error)
             }
         }

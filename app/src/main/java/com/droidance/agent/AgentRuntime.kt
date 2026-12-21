@@ -775,6 +775,7 @@ class AgentRuntime @Inject constructor(
      * polling observation or automatic tool retry is allowed while awaiting that response.
      */
     private suspend fun waitIfPaused() {
+        coroutineContext[LiveInput]?.awaitQuiet()
         // Input persistence is a short execution barrier, independent of human takeover.
         userInputMutex.withLock { }
         ensureTaskActive()
@@ -848,6 +849,32 @@ class AgentRuntime @Inject constructor(
         block()
     }
 
+    /** One disposable observation on the foreground lane. No tools or conversation history. */
+    internal suspend fun previewLocation(
+        plan: com.droidance.core.model.llm.ModelStreamPlan, text: String, jpeg: String
+    ): String? = idleWorkScheduler.runForeground {
+        if (activeDurableTurn != null || plan.reasoningPreference?.let { it != ReasoningEffort.NONE } == true)
+            return@runForeground null
+        llmRouter.createSession(plan).use { session ->
+            if (!session.canSendVisionMessages() ||
+                (plan.reasoningPreference == null && ReasoningEffort.NONE !in llmRouter.explicitReasoningEfforts()))
+                return@use null
+            val prompt = ruleConfigManager.readMarkdownSection("live_lookahead.md", "locate")
+            val goal = listOf(ChatMessage(Role.USER, text, imageBase64 = jpeg))
+            val answer = StringBuilder()
+            withTimeoutOrNull(1500) {
+                session.streamChat(goal, systemPrompt = prompt, hasImage = true, isolatedContext = true,
+                    maxOutputTokens = 24, reasoningEffort = ReasoningEffort.NONE).collect { event ->
+                    if (event is LLMStreamEvent.Content) {
+                        check(answer.length + event.text.length <= 80)
+                        answer.append(event.text)
+                    }
+                }
+                answer.toString()
+            }
+        }
+    }
+
     /** The task host restores facts under the same lock that protects execution. */
     override suspend fun processConversationInput(
         conversationId: String,
@@ -863,10 +890,14 @@ class AgentRuntime @Inject constructor(
         val restoredHistory = conversationHistoryReader.read(conversationId)
         conversationHistory.clear()
         conversationHistory.addAll(restoredHistory)
-        val voiceContext = if (onStreamContent is com.droidance.core.agent.LiveVoiceStream)
-            ruleConfigManager.readMarkdownSection("utility_prompts.md", "live_conversation") else ""
-        processInputInternal(request, onStreamContent, roundContext = { voiceContext },
-            onTurnStarted = { onTurnStarted() })
+        val live = onStreamContent is LiveVoiceStream && request.executionSpace == ExecutionSpace.MAIN_SCREEN
+        val voiceContext = if (live) ruleConfigManager.readMarkdownSection("utility_prompts.md", "live_conversation") else ""
+        val capture = com.droidance.runtime.LiveCapture
+        withContext(if (live) capture.context(request.requestId) else kotlin.coroutines.EmptyCoroutineContext) {
+            processInputInternal(request, onStreamContent, roundContext = { voiceContext },
+                initialScreenFrame = if (live) capture.first(request.requestId) else null,
+                onTurnStarted = { onTurnStarted() })
+        }
     }
 
     @kotlinx.serialization.Serializable

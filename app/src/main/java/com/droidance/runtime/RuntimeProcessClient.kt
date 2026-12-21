@@ -165,7 +165,8 @@ class RuntimeProcessClient @Inject constructor(
 
     suspend fun conversation(conversationId: String, request: TurnRequest,
         stream: suspend (AssistantStreamChunk) -> Unit, started: () -> Unit,
-        liveControl: IMainScreenControl? = null): AgentRuntime.RuntimeTurnOutcome {
+        liveControl: IMainScreenControl? = null,
+        delivery: (Long) -> Unit = {}): AgentRuntime.RuntimeTurnOutcome {
         if (liveControl != null) require(request.executionSpace == ExecutionSpace.MAIN_SCREEN &&
             request.source == MessageSource.DIRECT && !request.speakReply)
         val island = if (liveControl == null && request.executionSpace == ExecutionSpace.MAIN_SCREEN) withContext(Dispatchers.Main.immediate) {
@@ -183,7 +184,7 @@ class RuntimeProcessClient @Inject constructor(
                 putString("request", Json.encodeToString(request))
                 putBoolean("liveReports", liveControl != null)
                 putString("id", request.requestId)
-            }, stream, started, liveControl ?: island?.control, announceMain = island != null)
+            }, stream, started, liveControl ?: island?.control, announceMain = island != null, delivery = delivery)
             val outcome = Json.decodeFromString<AgentRuntime.RuntimeTurnOutcome>(result)
             withContext(Dispatchers.Main.immediate) {
                 if ((island?.speech ?: request.speakReply) && !outcome.modelRequestFailed &&
@@ -221,7 +222,7 @@ class RuntimeProcessClient @Inject constructor(
 
     private suspend fun runTask(operation: String, arguments: Bundle,
         stream: suspend (AssistantStreamChunk) -> Unit, started: () -> Unit, control: IMainScreenControl? = null,
-        announceMain: Boolean = false): String = withContext(Dispatchers.IO) {
+        announceMain: Boolean = false, delivery: (Long) -> Unit = {}): String = withContext(Dispatchers.IO) {
         val id = arguments.getString("id")!!
         command("configuration", RuntimeConfigurationSync.snapshot(context))
         if (control == null) command(operation, arguments)
@@ -238,6 +239,7 @@ class RuntimeProcessClient @Inject constructor(
         while (true) {
             ensureActive()
             val progress = command("poll", Bundle().apply { putString("id", id); putInt("offset", offset) })
+            if (live) progress.getLong("firstDeliveryMs").takeIf { it > 0 }?.let(delivery)
             if (progress.getBoolean("started") && !notified) { notified = true; started() }
             progress.getParcelableArrayList<Bundle>("chunks").orEmpty().forEach { chunk ->
                 stream(AssistantStreamChunk(chunk.getString("text").orEmpty(), chunk.getString("round"),

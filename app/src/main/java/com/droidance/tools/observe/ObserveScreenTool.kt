@@ -13,6 +13,7 @@ import android.util.LruCache
 import com.droidance.agent.LocalActionVerifier
 import com.droidance.core.device.agent.device.DeviceBackend
 import com.droidance.config.RuleConfigManager
+import com.droidance.runtime.LiveCapture
 import com.droidance.debug.DebugLogManager
 import com.droidance.core.agent.debug.recordRuntimeFailure
 import com.droidance.core.device.debug.DiagnosticsCollector
@@ -192,7 +193,8 @@ class ObserveScreenTool @Inject constructor(
     }
 
     private fun frameConfig(): VisionFrameScaler.Config =
-        ObservationFrameConfig.fromPolicy(ruleConfigManager.harnessPolicy().visionFrame).scalerConfig()
+        LiveCapture.scaler(executionContextStore.current())
+            ?: ObservationFrameConfig.fromPolicy(ruleConfigManager.harnessPolicy().visionFrame).scalerConfig()
 
     private fun logFrameScale(frame: VisionFrameScaler.ScaledFrame) {
         debugLogManager.appendEvent(
@@ -232,7 +234,8 @@ class ObserveScreenTool @Inject constructor(
         val displayId = executionContext.displayId
         // 按当前执行空间截图。虚拟空间必须保持与主屏隔离，不能在后台帧失败时偷看主屏。
         val captureDisplayId = displayId.takeUnless { it == 0 }
-        val frame = providedFrame ?: if (executionContext.isVirtualSpace) {
+        val prepared = providedFrame?.let { LiveCapture.resolve(it, executionContext) }
+        val frame = prepared ?: if (executionContext.isVirtualSpace) {
             com.droidance.core.agent.tools.captureWithFrameRecovery(
                 attempts = frameRecoveryRepeats(),
                 capture = { captureObservedFrame() },
@@ -285,7 +288,8 @@ class ObserveScreenTool @Inject constructor(
             return ToolProtocolResult.failed("SCREEN_CAPTURE_FAILED", true)
         }
         val ownPackages = setOf(appContext.packageName, "com.droidance", "com.droidance.debug")
-        val fgPkg = localActionVerifier.currentForegroundPackageForContext(executionContext)
+        val fgPkg = prepared?.takeIf { !executionContext.isVirtualSpace }?.foregroundComponent?.substringBefore('/')
+            ?: localActionVerifier.currentForegroundPackageForContext(executionContext)
         if (fgPkg in ownPackages) {
             debugLogManager.appendEvent("observe_screen foreground is Droidance ($fgPkg)")
             publishPendingScreenshot(null, MODE_NONE)

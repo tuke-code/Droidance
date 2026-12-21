@@ -74,8 +74,12 @@ internal class LiveAudio {
         }
     }
 
+    suspend fun record(rate: Int, speech: (Boolean) -> Unit, emit: (String) -> Unit) =
+        recordPcm(rate, speech) { emit(Base64.encodeToString(it, Base64.NO_WRAP)) }
+
+    /** The frame is reused after the callback returns. Offline ASR consumes it synchronously. */
     @SuppressLint("MissingPermission")
-    suspend fun record(rate: Int, speech: (Boolean) -> Unit, emit: (String) -> Unit) {
+    suspend fun recordPcm(rate: Int, speech: (Boolean) -> Unit, emit: (ByteArray) -> Unit) {
         val chunk = ByteArray(rate / 50 * 2)
         val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         check(minimum > 0)
@@ -92,7 +96,7 @@ internal class LiveAudio {
                 check(mic.read(chunk, 0, chunk.size, AudioRecord.READ_BLOCKING) == chunk.size)
                 currentCoroutineContext().ensureActive()
                 detector.accept(chunk)?.let(speech)
-                emit(Base64.encodeToString(chunk, Base64.NO_WRAP))
+                emit(chunk)
             }
         } finally {
             echo?.release()

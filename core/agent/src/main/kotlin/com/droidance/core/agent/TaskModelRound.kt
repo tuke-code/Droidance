@@ -24,6 +24,7 @@ import com.droidance.core.agent.event.ToolExecutionStatus
 import com.droidance.core.agent.event.DetailAttachmentAddedEventPayload
 import com.droidance.core.agent.event.MemoryContextLoadedEventPayload
 import com.droidance.core.agent.event.MemoryContextScope
+import com.droidance.core.model.llm.DeferredToolUsage
 import com.droidance.core.model.llm.ProviderErrorCategory
 import com.droidance.core.model.llm.providerHttpException
 import com.droidance.core.model.llm.models.ChatMessage
@@ -97,17 +98,18 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         }
     } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
     catch (error: Exception) { debugLogManager.appendEvent("Memory refresh unavailable: ${error.javaClass.simpleName}") }
+    val live = onStreamContent is LiveVoiceStream
+    val optionalLiveFrame = live && !initialScreenRequired && rounds == 1 &&
+        initialScreenFrame?.isNotEmpty() == true && llmRouter.canSendVisionMessages()
     val preparationStartedNs = System.nanoTime()
     val toolCallsMap = mutableMapOf<Int, ToolCallBuilder>()
     var fullContent = ""
     var fullReasoning = ""
     suspend fun prepareModelObservation(): ModelRoundOutcome? {
         if (localKnowledge) return null
-        if (initialScreenRequired && rounds == 1 && toolExecutor.pendingScreenshotBase64 == null) {
-            // Persistent/background runs have already prepared a renderable target frame.
-            // Bind the frozen virtual-space attempt, then publish the exact preflight frame into
-            // that execution context. Only fall back to a second capture when processing
-            // the prepared frame fails.
+        if ((initialScreenRequired || optionalLiveFrame) && rounds == 1 && toolExecutor.pendingScreenshotBase64 == null) {
+            // Use the first frame only in its own frozen execution context. Passive live
+            // observation must not turn a conversational reply into a device task.
             ensureDurableExecutionBinding(repairPurpose)
             val preparedObservation = initialScreenFrame
                 ?.takeIf(ByteArray::isNotEmpty)
@@ -118,7 +120,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                         throw cancellation
                     } catch (error: Exception) {
                         debugLogManager.appendEvent(
-                            "prepared takeover frame rejected: ${error.message.orEmpty().take(160)}"
+                            "prepared initial frame rejected: ${error.message.orEmpty().take(160)}"
                         )
                         null
                     }
@@ -130,9 +132,10 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 evidenceRecorder.recordObservedState(taskGoal, "observe_screen", checkNotNull(preparedObservation).outputText)
                 completionGroundingGate.recordFreshGroundedObservation()
                 debugLogManager.appendEvent(
-                    "⚡ reused app_takeover preflight frame for the first model round"
+                    if (optionalLiveFrame) "Live preflight frame ready"
+                    else "⚡ reused app_takeover preflight frame for the first model round"
                 )
-            } else {
+            } else if (initialScreenRequired) {
                 freshObservationRequired = true
                 forceFreshObservationCapture = false
                 debugLogManager.appendEvent(
@@ -558,12 +561,16 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val basePrimary = Json.decodeFromString<Set<String>>(
         ruleConfigManager.readMarkdownSection("tool_context.md", "visual_tools"))
     val visualWindow = canAttachScreenshot && !focusedReview && !observationReplanContext.active &&
-        !requestedHelp && !unknownToolHit && lastCall != null && lastCall.name in basePrimary
+        !requestedHelp && !unknownToolHit &&
+        ((live && lastCall == null) || (lastCall != null && lastCall.name in basePrimary))
     val toolsForRound = if (visualWindow) {
         val hasEffectKey = turnEventsForContext.any {
             it.eventKind == AgentEventKind.TOOL_CALL && it.payloadJson.contains("effect_key")
         }
         val primary = basePrimary.toMutableSet()
+        // A live opening has not seen the full tool list. Keep help available without
+        // a separate discovery call, and expose deferred names beside the frame.
+        if (live) primary.add("workspace")
         if (hasEffectKey) primary.add("effect_checkpoint")
         if (activeWorkspaceContext?.hasMore == true || activeWorkspaceContext?.taskNotes?.hasMore == true) {
             primary.add("workspace")
@@ -571,7 +578,11 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         val subset = tools.filter { it.name in primary }.takeIf { s ->
             s.any { it.name == DeviceToolNames.SCREEN_ACT } && s.any { it.name == "done" }
         }
-        if (subset != null) {
+        if (subset != null && live) {
+            // Keep metadata (including user deadlines and effect keys) and the same
+            // declarations on subsequent frames so the opening prefix is reusable.
+            subset
+        } else if (subset != null) {
             com.droidance.core.agent.tools.VisualToolSchema.compact(
                 tools = subset,
                 takeoverManaged = takeoverManaged,
@@ -679,12 +690,15 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val requestImageMode = if (canAttachScreenshot) pendingScreenshotMode
         else com.droidance.core.agent.tools.ObservationModes.NONE
     val deferredToolFacts = buildString {
-        if (toolsForRound.size < tools.size && (!slimVisualTail || sameViewVisits >= 2 || memory.lastDeviceActionStalled)) {
+        if (toolsForRound.size < tools.size && (live || !slimVisualTail || sameViewVisits >= 2 || memory.lastDeviceActionStalled)) {
             append("[workspace_help_tools=")
             append(tools.filterNot { it.name in presentedToolNames }.joinToString(",") { it.name })
             append("]\n")
         }
     }
+    val liveHint = if (live && rounds == 1 && canAttachScreenshot && latestInput == null) {
+        coroutineContext[LiveLookahead]?.consume(pendingScreenshot).orEmpty()
+    } else ""
     val freshScreenStateForRound = textObservationForRound
     var contextCapacityText = ""
     val taskRequirements = com.droidance.core.agent.event.TaskRequirementPlan.modelContext(
@@ -705,7 +719,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             screenState = freshScreenStateForRound,
             hasAttachedImage = canAttachScreenshot,
             requiredImageCount = requestedHistoricalRefs.distinct().size,
-            additionalContext = liveRoundContext + messages.filter { it.role == Role.SYSTEM }.joinToString("\n") { it.content } +
+            additionalContext = liveRoundContext + liveHint + messages.filter { it.role == Role.SYSTEM }.joinToString("\n") { it.content } +
                 requestMemoryText + reviewSourceIndex + taskRequirements + effectiveTitleContext,
             systemPrompt = systemPrompt,
             tools = toolsForRound
@@ -941,8 +955,11 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         directives = modelHistoryForRound.filter { it.role == Role.SYSTEM },
         memory = projectedMemoryMessages.singleOrNull()
     )
+    val voicePrefix = liveRoundContext.takeIf { live && it.isNotBlank() }?.let {
+        ChatMessage(Role.SYSTEM, it, cacheablePrefix = !isolatedHistory)
+    }
     var messagesForLLM = modelContextAssembler.buildMessagesForModel(
-        messages = cacheableHistory.map { it.copy(cacheablePrefix = !isolatedHistory) } + modelHistoryForRound.filter { it.historicalImage } +
+        messages = listOfNotNull(voicePrefix) + cacheableHistory.map { it.copy(cacheablePrefix = !isolatedHistory) } + modelHistoryForRound.filter { it.historicalImage } +
             listOfNotNull(taskRequirements.takeIf(String::isNotBlank)?.let {
                 ChatMessage(Role.USER, buildJsonObject { put("model_derived_task_requirements", JsonPrimitive(it)) }.toString())
             }) + listOfNotNull(
@@ -965,7 +982,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         // findings without requiring a file write. Candidate review uses originals.
         taskResearchNote = null,
         rawObservationId = decisionFrameObservation?.id,
-        taskExecutionFacts = listOf(taskExecutionFacts.takeUnless { focusedReview }.orEmpty(), liveRoundContext, deferredToolFacts)
+        taskExecutionFacts = listOf(taskExecutionFacts.takeUnless { focusedReview }.orEmpty(), liveRoundContext.takeUnless { live }.orEmpty(), liveHint, deferredToolFacts)
             .filter(String::isNotBlank).joinToString("\n"),
         taskWorkspaceContext = listOf(taskWorkspaceContext, workspaceContent).filter(String::isNotBlank).joinToString("\n"),
         screenUnchanged = false,
@@ -1012,7 +1029,11 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         "local_prefix_reused" to "false", "local_prefix_reused_messages" to "0",
         "local_prefix_reset_reason" to "isolated_source_projection", "duplicate_directives_removed" to "0"
     ) else requestHistory.preparationFacts()
-    val observationInputMetadata = prefixFacts + mapOf(
+    val liveFacts = if (live && rounds == 1) mapOf(
+        "live_initial_frame_attached" to canAttachScreenshot.toString(),
+        "live_hint_used" to liveHint.isNotBlank().toString()
+    ) else emptyMap()
+    val observationInputMetadata = prefixFacts + liveFacts + mapOf(
         "completion_review_candidate_id" to completionReviewGate.candidateId().orEmpty(),
         "completion_review_result_ids" to completionReviewGate.reviewedResultIds().joinToString(","),
         "completion_review_context" to if (focusedReview) "original_sources" else "execution_history",
@@ -1165,9 +1186,11 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 memory.lastDeviceActionStalled ||
                 memory.detectedActionCycle != null
         }
+        val lateCheck = pendingObservation?.takeIf { canAttachScreenshot }?.let(toolExecutor::inferenceCheck)
         val voice = (onStreamContent as? LiveVoiceStream)?.takeIf {
             !executionStarted && totalToolCalls == 0 && !focusedReview && !focusedRecovery &&
-                !finalizationRepair && !restrictMutations && pendingObservation == null
+                !finalizationRepair && !restrictMutations && lateCheck == null &&
+                (pendingObservation == null || optionalLiveFrame)
         }?.let { LivePhrases(checkNotNull(roundSession.pending).scope.roundId, it) }
         suspend fun collectResponse() =
             operatorStreamCollector.collect(
@@ -1196,9 +1219,11 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 },
                 progress = streamProgress
             )
-        val lateCheck = pendingObservation?.takeIf { canAttachScreenshot }?.let(toolExecutor::inferenceCheck)
+        val usageTail = if (live) DeferredToolUsage(kotlinx.coroutines.CoroutineScope(coroutineContext)) else null
         val streamCapture = UserSteerSignal.run(host.userSteerPending) {
-            checkedDecision(lateCheck, ::collectResponse)
+            checkedDecision(lateCheck) {
+                if (usageTail == null) collectResponse() else withContext(usageTail) { collectResponse() }
+            }
         }
         if (lateCheck != null) requestMetrics = requestMetrics + ("late_frame_check" to
             if (streamCapture == null) "discarded" else "confirmed")

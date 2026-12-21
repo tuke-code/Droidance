@@ -30,23 +30,28 @@ internal class ComboSession(
     private val stale: String,
     private val synthesisFailed: String,
     private val failed: String,
-    private val controls: LiveControls = LiveControls()
+    private val controls: LiveControls = LiveControls(),
+    private val timing: ComboTiming = ComboTiming()
 ) {
     suspend fun run(ready: suspend () -> Unit) = coroutineScope {
         val audio = LiveAudio()
         val playback = audio.takeIf {
             settings.allowInterrupt && !settings.mp3 && settings.playback != null
         }
+        val stream = playback?.let {
+            ComboPlayback(settings, it, controls, this, { caption(synthesisFailed) }, timing::firstAudio)
+        }
         lateinit var turns: ComboTurns
         turns = ComboTurns(
             plan = plan,
             run = { request, started ->
                 check(visible())
+                stream?.warmup()
                 bind(request.requestId)
                 try {
                     val result = client.conversation(thread, request, { chunk ->
                         if (chunk.liveReport) turns.report(request.requestId, chunk.text, chunk.roundId)
-                    }, started, control)
+                    }, started, control, timing::delivered)
                     when {
                         result.modelRequestFailed || result.status == "error" -> { caption(failed); null }
                         result.status == "cancelled" -> null
@@ -55,7 +60,7 @@ internal class ComboSession(
                 } catch (error: Exception) {
                     client.send("cancelTurn", Bundle().apply { putString("turnId", "turn:" + request.requestId) })
                     throw error
-                } finally { bind(null) }
+                } finally { timing.finished(); bind(null) }
             },
             steer = { id, text ->
                 check(visible())
@@ -66,7 +71,39 @@ internal class ComboSession(
                 }).getBoolean("result")
             },
             rejected = { caption(stale) },
-            interrupt = audio::interrupt,
+            interrupt = { stream?.interrupt() ?: audio.interrupt() },
+            prepare = { id ->
+                check(visible())
+                bind(id)
+                runCatching {
+                    client.transfer("prepareLive", Bundle().apply {
+                        putString("id", id)
+                        putBinder("control", control.asBinder())
+                    })
+                }
+            },
+            locate = { id, text ->
+                if (visible() && controls.microphone.value && plan != null) runCatching {
+                    client.command("locateLive", Bundle().apply {
+                        putString("id", id)
+                        putString("text", text)
+                        putString("plan", Json.encodeToString(plan))
+                    })
+                }
+            },
+            abandon = { id ->
+                bind(null)
+                client.send("dropLive", Bundle().apply { putString("id", id) })
+            },
+            hold = { id, held ->
+                client.transfer("holdLive", Bundle().apply { putString("id", id); putBoolean("hold", held) })
+            },
+            streamText = stream?.let { sink -> { text ->
+                check(visible())
+                caption(text)
+                sink.append(text)
+            } },
+            finishSpeech = { stream?.finish() },
             allowInterrupt = settings.allowInterrupt,
             speak = { reply ->
                 check(visible())
@@ -94,28 +131,33 @@ internal class ComboSession(
         launch { turns.process() }
         if (playback != null) {
             launch { playback.play(speed = settings.playbackSpeed) }
-            launch { controls.speaker.collect { if (!it) playback.interrupt() } }
+            launch { controls.speaker.collect { if (!it) stream?.interrupt() } }
         }
         // A mic toggle can cancel the recorder while the activity is moving to the background.
         // Keep this one-time transition in the session scope.
         val connected = async(start = CoroutineStart.LAZY) { ready() }
         controls.microphone.collectLatest { enabled ->
-            if (!enabled) connected.await()
+            if (!enabled) {
+                turns.muted()
+                connected.await()
+            }
             if (enabled) listenSpeech(context, settings,
-                partial = { text -> if (text.isNotBlank()) { turns.cut(); caption(text) } },
+                partial = { text -> if (text.isNotBlank()) { turns.partial(text); caption(text) } },
                 finalText = { text ->
                     if (controls.microphone.value) {
                         caption(text)
+                        timing.submitted()
                         turns.final(text)
                     }
                 },
                 ready = { connected.await() },
-                onSpeech = turns::cut, visible = visible)
+                onSpeech = turns::onset, visible = visible, live = true, onQuiet = timing::quiet)
         }
     }
 }
 
-/** Partial transcripts only interrupt playback. Never resubmit a rejected correction as a new task. */
+/** Only a final transcript can start or steer a turn. A draft can warm the same authorized
+ * screen lease and request a disposable, read-only visual estimate. */
 internal class ComboTurns(
     private val plan: ModelStreamPlan?,
     private val run: suspend (TurnRequest, () -> Unit) -> String?,
@@ -123,12 +165,22 @@ internal class ComboTurns(
     private val rejected: () -> Unit,
     private val interrupt: () -> Unit,
     private val speak: suspend (String) -> Unit,
-    private val allowInterrupt: Boolean = true
+    private val allowInterrupt: Boolean = true,
+    private val prepare: (String) -> Unit = {},
+    private val locate: (String, String) -> Unit = { _, _ -> },
+    private val abandon: (String) -> Unit = {},
+    private val hold: (String, Boolean) -> Unit = { _, _ -> },
+    private val streamText: ((String) -> Unit)? = null,
+    private val finishSpeech: () -> Unit = {}
 ) {
     private sealed interface Event {
         data class Report(val id: String, val text: String, val round: String?) : Event
         data object Cut : Event
+        data class Speech(val text: String?) : Event
+        data class Stable(val id: String, val text: String) : Event
+        data object Muted : Event
         data class Final(val text: String) : Event
+        data class Registered(val id: String) : Event
         data class Finished(val reply: String?) : Event
     }
     private val events = Channel<Event>(Channel.UNLIMITED)
@@ -136,6 +188,9 @@ internal class ComboTurns(
     fun report(id: String, text: String, round: String? = null) {
         events.trySend(Event.Report(id, text, round))
     }
+    fun onset() { events.trySend(Event.Speech(null)) }
+    fun partial(text: String) { if (text.isNotBlank()) events.trySend(Event.Speech(text.trim())) }
+    fun muted() { events.trySend(Event.Muted) }
     fun cut() { if (allowInterrupt) check(events.trySend(Event.Cut).isSuccess) }
     fun final(text: String) {
         if (text.isNotBlank()) check(events.trySend(Event.Final(text.trim())).isSuccess)
@@ -150,6 +205,10 @@ internal class ComboTurns(
             // A completed network upload can still have PCM queued on the device.
             // Keep the last job as an interrupt handle even when the final tail is empty.
             if (text.isBlank()) return
+            if (streamText != null) {
+                streamText.invoke(text)
+                return
+            }
             playback.removeAll { it.isCompleted }
             val previous = playback.lastOrNull()
             playback.add(launch {
@@ -161,10 +220,17 @@ internal class ComboTurns(
         var active: String? = null
         var started = CompletableDeferred<Boolean>()
         var interrupted = false
+        var prepared: String? = null
+        var held: String? = null
+        var fragment: String? = null
+        var stable: Job? = null
+        var sentDraft = false
         for (event in events) {
-            if (event is Event.Cut || event is Event.Final) {
+            if (event is Event.Cut || event is Event.Final ||
+                (event is Event.Speech && allowInterrupt && !interrupted)) {
                 if (lastRound != null) interruptedRound = lastRound
                 lastReport = ""
+                if (streamText != null) interrupt()
                 if (playback.isNotEmpty()) {
                     if (allowInterrupt) {
                         playback.asReversed().forEach { it.cancel() }
@@ -173,6 +239,44 @@ internal class ComboTurns(
                         playback.joinAll()
                     }
                     playback.clear()
+                }
+            }
+            if (event is Event.Speech) {
+                if (active == null && prepared == null && held == null) {
+                    prepared = java.util.UUID.randomUUID().toString().also(prepare)
+                } else if (active != null && held == null && allowInterrupt) {
+                    held = active
+                    hold(active, true)
+                }
+                val id = prepared
+                val words = event.text
+                if (!sentDraft && id != null && words != null && fragment != words) {
+                    stable?.cancel()
+                    fragment = words
+                    stable = launch {
+                        delay(160)
+                        events.send(Event.Stable(id, words))
+                    }
+                }
+                if (!allowInterrupt || interrupted) continue
+            }
+            if (event is Event.Stable) {
+                if (event.id == prepared && event.text == fragment && !sentDraft) {
+                    sentDraft = true
+                    locate(event.id, event.text)
+                }
+                continue
+            }
+            if (event is Event.Muted || event is Event.Final) {
+                stable?.cancel()
+                fragment = null
+                sentDraft = false
+                if (event is Event.Muted) {
+                    prepared?.let(abandon)
+                    prepared = null
+                    held?.let { hold(it, false) }
+                    held = null
+                    continue
                 }
             }
             when (event) {
@@ -189,25 +293,34 @@ internal class ComboTurns(
                     lastReport = text
                     lastRound = event.round
                 }
-                Event.Cut -> interrupted = true
+                Event.Cut, is Event.Speech -> interrupted = true
+                Event.Muted, is Event.Stable -> Unit
+                is Event.Registered -> if (held == event.id) hold(event.id, true)
                 is Event.Final -> {
-                    val target = active
+                    val target = held ?: active
                     if (target != null) {
-                        interrupted = !started.await() || !steer(target, event.text)
+                        interrupted = target != active || !started.await() || !steer(target, event.text)
+                        held?.let { hold(it, false) }
+                        held = null
                         if (interrupted) rejected()
                         continue
                     }
                     interrupted = false
                     lastRound = null
                     interruptedRound = null
-                    val request = TurnRequest.create(MessageSource.DIRECT, event.text, modelPlan = plan,
+                    val fresh = TurnRequest.create(MessageSource.DIRECT, event.text, modelPlan = plan,
                         executionSpace = ExecutionSpace.MAIN_SCREEN)
+                    val request = prepared?.let { fresh.copy(requestId = it) } ?: fresh
+                    prepared = null
                     active = request.requestId
                     val gate = CompletableDeferred<Boolean>()
                     started = gate
                     launch {
-                        val reply = try { run(request) { gate.complete(true) } }
-                            finally { gate.complete(false) }
+                        val reply = try {
+                            run(request) {
+                                if (gate.complete(true)) events.trySend(Event.Registered(request.requestId))
+                            }
+                        } finally { gate.complete(false) }
                         events.send(Event.Finished(reply))
                     }
                 }
@@ -216,6 +329,7 @@ internal class ComboTurns(
                     if (!interrupted && !event.reply.isNullOrBlank()) {
                         enqueue(event.reply.trim().removePrefix(lastReport).trim())
                     }
+                    finishSpeech()
                 }
             }
         }

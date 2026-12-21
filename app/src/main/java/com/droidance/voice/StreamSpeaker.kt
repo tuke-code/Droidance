@@ -19,8 +19,13 @@ internal class StreamSpeaker(
     private val endpoint: SpeechEndpoint,
     private val audio: LiveAudio
 ) {
-    suspend fun speak(text: Flow<String>) {
-        val sink = audio.sink()
+    suspend fun speak(text: Flow<String>, onPacket: () -> Unit = {}) {
+        val enqueue = audio.sink()
+        val sink: suspend (String) -> Unit = { pcm ->
+            currentCoroutineContext().ensureActive()
+            onPacket()
+            enqueue(pcm)
+        }
         when (endpoint.tts) {
             TtsProvider.COMPATIBLE -> phrases(text).collect { stream(request(endpoint, it), sink) }
             TtsProvider.QWEN, TtsProvider.DOUBAO -> SynthesisSocket.stream(endpoint, text, sink)

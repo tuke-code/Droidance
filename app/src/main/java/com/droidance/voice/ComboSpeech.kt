@@ -22,11 +22,17 @@ internal suspend fun listenSpeech(
     finalText: (String) -> Unit,
     ready: suspend () -> Unit = {},
     onSpeech: () -> Unit = {},
-    visible: () -> Boolean = { true }
+    visible: () -> Boolean = { true },
+    live: Boolean = false,
+    onQuiet: () -> Unit = {}
 ): Unit = withContext(Dispatchers.IO) {
     val audio = LiveAudio()
     if (settings.inputSource == LOCAL_ASR) {
-        recognizeLocally(context, audio, ready, onSpeech) { check(visible()); finalText(it) }
+        val draft = if (live) { text: String -> if (visible()) partial(text) } else null
+        recognizeLocally(context, audio, ready, onSpeech, onQuiet, draft) {
+            check(visible())
+            finalText(it)
+        }
         return@withContext
     }
     val endpoint = checkNotNull(settings.recognition)
@@ -36,7 +42,7 @@ internal suspend fun listenSpeech(
         speech.run {
             ready()
             launch {
-                audio.record(CloudSpeech.RATE, { if (it) onSpeech() }) {
+                audio.record(CloudSpeech.RATE, { if (it) onSpeech() else onQuiet() }) {
                     check(visible())
                     speech.send(it)
                 }
@@ -44,7 +50,7 @@ internal suspend fun listenSpeech(
         }
     } else {
         val clips = Channel<ShortArray>(2)
-        val buffer = ComboUtterance()
+        val buffer = ComboUtterance(tailFrames = if (live) 16 else 24)
         ready()
         launch {
             for (clip in clips) {
@@ -57,7 +63,7 @@ internal suspend fun listenSpeech(
             }
         }
         audio.record(CloudSpeech.RATE, { speaking ->
-            if (speaking) onSpeech()
+            if (speaking) onSpeech() else onQuiet()
             buffer.speech(speaking)
         }) {
             check(visible())
@@ -68,19 +74,24 @@ internal suspend fun listenSpeech(
     }
 }
 
-/** Keep 300 ms before onset. Wait 320 ms locally or 480 ms for uploads
- * after the detector falls quiet. Never dispatch a truncated instruction. */
-internal class ComboUtterance(private val tailFrames: Int = 24, private val preview: ((ShortArray?) -> Unit)? = null) {
+/** Keep 300 ms before onset. Rolling drafts are never candidates for final submission. */
+internal class ComboUtterance(
+    private val tailFrames: Int = 24,
+    private val draft: ((ShortArray) -> Unit)? = null,
+    private val preview: ((ShortArray?) -> Unit)? = null
+) {
     private val samples = ShortArray(CloudSpeech.RATE * 30)
     private val preRoll = CloudSpeech.RATE * 3 / 10
     private var size = 0
     private var recording = false
     private var tail = 0
     private var overflow = false
+    private var spokenFrames = 0
 
     fun speech(active: Boolean) {
         if (active) {
             if (tail > 0) preview?.invoke(null)
+            if (!recording) spokenFrames = 0
             recording = true
         }
         tail = if (active) 0 else tailFrames
@@ -97,10 +108,19 @@ internal class ComboUtterance(private val tailFrames: Int = 24, private val prev
             samples.copyInto(samples, 0, size - preRoll, size)
             size = preRoll
         }
-        if (!recording || tail == 0) return null
+        if (!recording) return null
+        if (tail == 0) {
+            // SenseVoice decodes a whole clip. Bound speculative copies and CPU to the
+            // first six seconds, starting at 440 ms and then every 400 ms of speech.
+            spokenFrames++
+            if (!overflow && spokenFrames in 22..300 && (spokenFrames - 22) % 20 == 0) {
+                draft?.invoke(samples.copyOf(size))
+            }
+            return null
+        }
         tail--
-        // Start decoding after 160 ms of silence, never dispatch until the endpoint.
-        if (tail == tailFrames - 8 && !overflow) preview?.invoke(samples.copyOf(size))
+        // Overlap decoding with the last 160 ms of quiet. Never submit a preview.
+        if (tail == 8 && !overflow) preview?.invoke(samples.copyOf(size))
         if (tail > 0) return null
         if (overflow) preview?.invoke(null)
         recording = false

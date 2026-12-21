@@ -1682,7 +1682,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
     ): T? {
         val resolvedMode = displayModes[displayId] ?: mode
         if (resolvedMode != mode) return null
-        val service = serviceOrNull(mode)
+        val service = executionService(displayId, mode, expectedBackendSessionId)
             ?: return null
         if (!matchesExpectedSession(displayId, mode, service, expectedBackendSessionId)) return null
         return callWithTimeout(frameInspector.sidecarCallTimeoutMs(), suspectService = service) {

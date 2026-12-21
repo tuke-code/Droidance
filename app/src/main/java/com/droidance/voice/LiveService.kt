@@ -45,6 +45,7 @@ class LiveService : Service() {
     private val controls = LiveControls()
     private var connectedOnce = false
     private val stats = LiveStats()
+    private val timing = ComboTiming()
     private var showStats = false
     private var caption = ""
     private fun updateCaption(value: String) {
@@ -125,7 +126,7 @@ class LiveService : Service() {
                             val plan = settings.comboPlan(current, configs)
                             ComboSession(this@LiveService, settings, client, thread, plan, control, { authorizedRequest = it },
                                 ::visible, ::updateCaption, getString(R.string.voice_stale),
-                                getString(R.string.voice_synthesis_failed), getString(R.string.live_agent_failed), controls).run(connected)
+                                getString(R.string.voice_synthesis_failed), getString(R.string.live_agent_failed), controls, timing).run(connected)
                         } else {
                             authorizedRequest = id
                             val args = Bundle().apply {
@@ -200,16 +201,17 @@ class LiveService : Service() {
         panel.end.setOnClickListener { end() }
         render()
         panel.showCaption(getString(R.string.live_connecting))
-        if (!combo) label.setOnLongClickListener {
+        label.setOnLongClickListener {
             showStats = !showStats
             if (!showStats) panel.showCaption(caption)
             true
         }
-        if (!combo) scope.launch {
+        scope.launch {
             while (isActive) {
                 if (showStats) {
                     val frames = stats.frames
-                    panel.showCaption(getString(R.string.live_metrics, frames?.samples ?: 0, stats.images.get(),
+                    panel.showCaption(if (combo) getString(R.string.combo_metrics, *timing.values())
+                        else getString(R.string.live_metrics, frames?.samples ?: 0, stats.images.get(),
                         stats.actions.get(), stats.actionMs))
                 }
                 delay(500)
