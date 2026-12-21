@@ -1,15 +1,7 @@
 <resources>
     <string name="composer_live">Live</string>
-    <string name="live_disclosure">%1$s（%2$s）将持续接收麦克风声音和主屏的画面，最长 15 分钟。回复会出声播放。请隐藏敏感信息。普通操作自动执行，模型判定高风险或不确定时会请你确认，风险判断可能有误。</string>
     <string name="live_failed">Live 已结束，请检查网络、语音设置和设备连接</string>
     <string name="live_connecting">正在连接…</string>
     <string name="live_active">Live · %1$s</string>
     <string name="live_stop">结束 Live</string>
-    <string name="live_accept">允许</string>
-    <string name="live_reject">跳过</string>
-    <string name="live_tap">点击</string>
-    <string name="live_back">返回</string>
-    <string name="live_swipe">滑动</string>
-    <string name="live_text">输入“%1$s”</string>
-    <string name="live_review">%1$s · %2$s</string>
 </resources>

@@ -6,64 +6,26 @@ import android.content.Context
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import java.io.File
-import java.net.URL
-import java.security.MessageDigest
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 internal object LocalModel {
-    private const val HOST = "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/"
+    private const val REVISION = "2365baeacb507f821a0c8120fcee3d484dba7a07"
     private const val MODEL = "model.int8.onnx"
     private const val TOKENS = "tokens.txt"
-    private val lock = Mutex()
+    private val pack = VoicePack(
+        "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/$REVISION/",
+        VoicePack.Asset(TOKENS, 315894, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
+        VoicePack.Asset(MODEL, 239233841, "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51")
+    )
     private fun directory(context: Context) = File(context.noBackupFilesDir, "sensevoice-20240717")
 
-    fun installed(context: Context): Boolean = directory(context).run {
-        resolve(MODEL).length() == 239233841L && resolve(TOKENS).length() == 315894L
-    }
+    fun installed(context: Context) = pack.installed(directory(context))
 
-    suspend fun download(context: Context) = withContext(Dispatchers.IO) {
-        lock.withLock {
-            val root = directory(context)
-            root.mkdirs()
-            fetch(root.resolve(TOKENS), 315894, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc")
-            fetch(root.resolve(MODEL), 239233841, "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51")
-        }
-    }
-
-    private suspend fun fetch(file: File, size: Int, hash: String) {
-        if (file.length() == size.toLong()) return
-        val temp = File.createTempFile("sense", ".part", file.parentFile)
-        try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            val connection = URL(HOST + file.name).openConnection().apply {
-                connectTimeout = 20000
-                readTimeout = 30000
-            }
-            connection.getInputStream().use { input ->
-                temp.outputStream().use { out ->
-                    val buffer = ByteArray(65536)
-                    var remaining = size
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        remaining -= count
-                        check(remaining >= 0)
-                        digest.update(buffer, 0, count)
-                        out.write(buffer, 0, count)
-                    }
-                    check(remaining == 0)
-                }
-            }
-            check(digest.digest().joinToString("") { "%02x".format(it) } == hash)
-            check(temp.renameTo(file))
-        } finally {
-            temp.delete()
-        }
-    }
+    suspend fun download(context: Context, progress: (Float) -> Unit = {}) =
+        pack.download(directory(context), progress)
 
     fun open(context: Context): OfflineRecognizer {
         check(installed(context))

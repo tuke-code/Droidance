@@ -9,7 +9,6 @@ import com.droidance.core.device.agent.device.SidecarSessionBinding
 import com.droidance.core.device.agent.device.VirtualSpaceSidecarBridge
 import com.droidance.core.device.tools.DeviceScreenFrame
 import com.droidance.core.device.tools.observe.VisionFrameScaler
-import com.droidance.voice.LiveFrames
 import kotlinx.coroutines.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -17,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.math.abs
 
 @Serializable
 internal data class LiveCapturePolicy(
@@ -40,6 +40,12 @@ internal data class LiveCapturePolicy(
 
 /** One optional, read-only preflight under the existing main-screen lease. No frame crosses IPC. */
 internal object LiveCapture {
+    /** A change in the 64 × 64 luminance sample invalidates the preflight preview. */
+    internal fun changed(before: ByteArray, after: ByteArray): Boolean {
+        require(before.size == 4096 && after.size == 4096)
+        return before.indices.any { i -> abs((before[i].toInt() and 255) - (after[i].toInt() and 255)) >= 8 }
+    }
+
     private class Session(
         val id: String, val bridge: VirtualSpaceSidecarBridge, val policy: LiveCapturePolicy
     ) : AbstractCoroutineContextElement(Key) {
@@ -63,7 +69,7 @@ internal object LiveCapture {
                 val now = SystemClock.elapsedRealtime()
                 val sample = bridge.sampleFrame(lease)?.pixels ?: return
                 currentCoroutineContext().ensureActive()
-                if (previous != null && LiveFrames.tileDelta(previous, sample) != 0L) {
+                if (previous != null && changed(previous, sample)) {
                     motionAt = now
                     preview = null
                     dirty = true

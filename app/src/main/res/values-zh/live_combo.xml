@@ -1,9 +1,4 @@
 <resources>
-    <string name="combo_title">跟随当前</string>
-    <string name="combo_fixed">指定模型</string>
-    <string name="live_native">全双工</string>
     <string name="combo_disclosure">所选服务处理语音和回复。智能体可在说话时接收转写片段和主屏图像，定稿后才执行指令。最长 15 分钟，请隐藏敏感信息。</string>
     <string name="combo_metrics">转写 %1$s · 操作 %2$s\n语音 %3$s · 整轮 %4$s 毫秒</string>
-    <string name="live_metrics_hint">长按悬浮岛文字查看本次会话统计。</string>
-    <string name="live_metrics">采样 %1$d · 上传 %2$d · 操作 %3$d\n%4$d 毫秒</string>
 </resources>

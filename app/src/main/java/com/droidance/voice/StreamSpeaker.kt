@@ -4,6 +4,7 @@
 package com.droidance.voice
 
 import java.util.concurrent.TimeUnit
+import android.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.buildJsonObject
@@ -24,7 +25,7 @@ internal class StreamSpeaker(
         val sink: suspend (String) -> Unit = { pcm ->
             currentCoroutineContext().ensureActive()
             onPacket()
-            enqueue(pcm)
+            enqueue(Base64.decode(pcm, Base64.DEFAULT))
         }
         when (endpoint.tts) {
             TtsProvider.COMPATIBLE -> phrases(text).collect { stream(request(endpoint, it), sink) }
@@ -55,7 +56,7 @@ internal class StreamSpeaker(
         }
 
         // One-shot engines accept complete phrases. Bound the wait on unpunctuated text.
-        internal fun phrases(text: Flow<String>) = flow {
+        internal fun phrases(text: Flow<String>, maxChars: Int = 96) = flow {
             val pending = StringBuilder()
             suspend fun flush() {
                 if (pending.isNotBlank()) emit(pending.toString().trim())
@@ -66,8 +67,8 @@ internal class StreamSpeaker(
                     pending.append(ch)
                     if (ch in "。！？!?；;\n" ||
                         (pending.length >= 12 && ch in "，,、") ||
-                        (pending.length >= 48 && ch.isWhitespace()) ||
-                        (pending.length >= 96 && !ch.isHighSurrogate())) flush()
+                        (pending.length >= maxChars / 2 && ch.isWhitespace()) ||
+                        (pending.length >= maxChars && !ch.isHighSurrogate())) flush()
                 }
             }
             flush()

@@ -99,4 +99,7 @@ sherpa-onnx 2.0.4 (Apache License 2.0)
 - Optional separate download: SenseVoice-Small by Alibaba Group / FunAudioLLM
   https://huggingface.co/FunAudioLLM/SenseVoiceSmall
   Int8 conversion by csukuangfj: https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
-- ONNX Runtime and FunASR model license texts: assets/licenses/sherpa/
+- Optional separate download: Kokoro-82M-v1.1-zh by hexgrad (Apache License 2.0)
+  https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh
+  Int8 conversion by csukuangfj: https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_1
+- ONNX Runtime, FunASR and Kokoro license texts: assets/licenses/sherpa/

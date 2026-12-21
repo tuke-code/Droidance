@@ -5,38 +5,31 @@ package com.droidance.voice
 import java.net.URI
 import kotlinx.serialization.Serializable
 
-enum class VoiceKind { INPUT, OUTPUT, DUPLEX;
+enum class VoiceKind { INPUT, OUTPUT;
 
     val protocols get() = when (this) {
         INPUT -> listOf(VoiceProvider.DOUBAO, VoiceProvider.QWEN, VoiceProvider.SONIOX, VoiceProvider.OPENAI, VoiceProvider.CUSTOM)
         OUTPUT -> listOf(VoiceProvider.DOUBAO, VoiceProvider.QWEN, VoiceProvider.OPENAI, VoiceProvider.CUSTOM)
-        DUPLEX -> listOf(VoiceProvider.DOUBAO, VoiceProvider.OPENAI, VoiceProvider.GEMINI)
     }
 
     fun template(protocol: VoiceProvider): SpeechOptions {
         require(protocol in protocols)
-        if (this == DUPLEX) return protocol.endpoint.let {
-            SpeechOptions(it.model, it.voice, it.url, protocol = protocol,
-                transcription = if (protocol == VoiceProvider.OPENAI) "gpt-transcribe" else "")
-        }
         val endpoint = when (protocol) {
             VoiceProvider.DOUBAO -> if (this == INPUT) AsrProvider.DOUBAO.preset else TtsProvider.DOUBAO.preset()
             VoiceProvider.QWEN -> if (this == INPUT) AsrProvider.QWEN.preset else TtsProvider.QWEN.preset()
             VoiceProvider.SONIOX -> AsrProvider.SONIOX.preset
             VoiceProvider.OPENAI -> if (this == INPUT)
-                SpeechEndpoint("https://api.openai.com/v1/audio/transcriptions", "", "gpt-transcribe")
+                SpeechEndpoint("https://api.openai.com/v1/audio/transcriptions", "", "")
                 else TtsProvider.COMPATIBLE.preset()
             VoiceProvider.CUSTOM -> return SpeechOptions(protocol = protocol)
-            else -> error("Unsupported speech protocol")
         }
         return SpeechOptions(endpoint.model, endpoint.voice, endpoint.url, protocol = protocol)
     }
 
-    fun scheme(provider: VoiceProvider) = if (this != DUPLEX &&
-        provider in setOf(VoiceProvider.OPENAI, VoiceProvider.CUSTOM)) "https" else "wss"
+    fun scheme(provider: VoiceProvider) = if (provider == VoiceProvider.OPENAI || provider == VoiceProvider.CUSTOM) "https" else "wss"
 }
 
-internal const val LOCAL_ASR = "LOCAL"
+internal const val LOCAL_VOICE = "LOCAL"
 
 @Serializable
 data class SpeechOptions(
@@ -48,8 +41,7 @@ data class SpeechOptions(
     val protocol: VoiceProvider? = null,
     val keyId: String = "",
     val speed: Float? = null,
-    val workspace: String = "",
-    val transcription: String = ""
+    val workspace: String = ""
 ) {
     override fun toString() = "SpeechOptions(redacted)"
 
@@ -71,7 +63,7 @@ data class SpeechOptions(
             uri.fragment != null || uri.port !in -1..65535 || uri.port == 0) return null
         if (service != VoiceProvider.CUSTOM && key.isBlank()) return null
         if (!key.all { it.code in 33..126 } || !keyId.all { it.code in 33..126 }) return null
-        if (service == VoiceProvider.DOUBAO && kind != VoiceKind.DUPLEX && !model.all { it.code in 33..126 }) return null
+        if (service == VoiceProvider.DOUBAO && !model.all { it.code in 33..126 }) return null
         if ((speed ?: 1f) !in 0.5f..2f) return null
         val tts = when (service) {
             VoiceProvider.DOUBAO -> TtsProvider.DOUBAO

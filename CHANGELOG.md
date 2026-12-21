@@ -10,8 +10,8 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Added
 
-- Live can follow the current chat model, use a dedicated AI model, or connect to a full-duplex voice model. Both combinations keep the current conversation and support spoken interruptions.
-- Manage recognition and playback separately. Add named voice models with editable protocols, endpoints, credentials, voice IDs and playback speeds. Android system speech services have been removed.
+- Live uses the current chat model. Download SenseVoice for offline recognition and Kokoro 1.1 for offline Chinese speech separately. Choose a female, male or cartoon voice.
+- Add custom APIs for recognition and playback independently. Each playback API remembers its own voice and speed. Preview a preset or enter a custom voice ID.
 
 ### Changed
 
@@ -31,7 +31,6 @@ Record a notable change in `Unreleased` within the same pull request that implem
 - Use exact tap coordinates, guard against near-identical taps on an unchanged screen and send shared tool descriptions once per request.
 
 - Send new screens once and retrieve older screenshots and marked taps on demand. Check text after paste and detect repeated actions on unchanged screens earlier.
-- Live can point to controls with temporary highlights and arrows.
 
 - Show Live and main-screen controls through the connected shell without requesting permission to display over other apps.
 - Type and dictate in one field. Open Live from an empty field for main-screen control. Regular tasks use the virtual display. Use the plus button to select a chat model. Configure read-aloud in settings.

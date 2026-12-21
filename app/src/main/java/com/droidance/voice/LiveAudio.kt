@@ -10,15 +10,15 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import java.util.concurrent.atomic.AtomicLong
 
-/** One stream per open socket. Cancelling a session releases both audio devices. */
+/** One stream per playback session. Cancelling a session releases both audio devices. */
 internal class LiveAudio {
     private val generation = AtomicLong()
-    private val packets = Channel<Pair<Long, String>>(64)
+    private val packets = Channel<Pair<Long, ByteArray>>(64)
     private val playbackLock = Any()
     private var player: AudioTrack? = null
 
     // Bind packets to the turn that started synthesis, including late network callbacks.
-    fun sink(): suspend (String) -> Unit {
+    fun sink(): suspend (ByteArray) -> Unit {
         val epoch = generation.get()
         return { data ->
             currentCoroutineContext().ensureActive()
@@ -28,16 +28,12 @@ internal class LiveAudio {
 
     fun finish() { packets.close() }
 
-    fun enqueue(base64: String) {
-        check(packets.trySend(generation.get() to base64).isSuccess)
-    }
-
     fun interrupt() = synchronized(playbackLock) {
         generation.incrementAndGet()
         player?.apply { pause(); flush(); play() }
     }
 
-    suspend fun play(usage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION, speed: Float = 1f) {
+    suspend fun play(usage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION, speed: Float = 1f, pitch: Float = 1f) {
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(usage)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
@@ -46,13 +42,12 @@ internal class LiveAudio {
             .setBufferSizeInBytes(maxOf(9600, AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT))).build()
         try {
-            if (speed != 1f) track.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1f)
+            if (speed != 1f || pitch != 1f) track.playbackParams = PlaybackParams().setSpeed(speed).setPitch(pitch)
             track.play()
             synchronized(playbackLock) { player = track }
             var written = 0L
-            for ((epoch, data) in packets) {
+            for ((epoch, bytes) in packets) {
                 if (generation.get() != epoch) continue
-                val bytes = Base64.decode(data, Base64.DEFAULT)
                 require(bytes.size % 2 == 0)
                 var offset = 0
                 while (offset < bytes.size && generation.get() == epoch) {

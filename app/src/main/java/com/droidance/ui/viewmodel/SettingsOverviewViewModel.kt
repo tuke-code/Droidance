@@ -3,7 +3,6 @@
 
 package com.droidance.ui.viewmodel
 
-import android.content.Context
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import androidx.lifecycle.ViewModel
@@ -17,18 +16,13 @@ import com.droidance.config.LanguageManager
 import com.droidance.settings.GeneralSettingsRepository
 import com.droidance.settings.ProviderConfigManager
 import com.droidance.settings.SystemSettingsNavigator
-import com.droidance.voice.VoiceSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
-import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class SettingsOverview(
     val model: String = "",
-    val voiceMode: com.droidance.voice.LiveMode? = null,
     val executionSpace: com.droidance.core.agent.device.ExecutionSpace = com.droidance.core.agent.device.ExecutionSpace.VIRTUAL_SPACE,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val runtimeMode: RuntimeMode? = null,
@@ -40,7 +34,6 @@ data class SettingsOverview(
 /** Settings-home summaries observe the existing device channel without starting a connection. */
 @HiltViewModel
 class SettingsOverviewViewModel @Inject constructor(
-    @ApplicationContext private val appContext: Context,
     private val providers: ProviderConfigManager,
     private val capabilities: com.droidance.agent.RuntimeCapabilityRegistry,
     private val languages: LanguageManager,
@@ -67,7 +60,6 @@ class SettingsOverviewViewModel @Inject constructor(
     fun refresh() {
         _overview.value = SettingsOverview(
             model = providers.getDefaultConfig()?.defaultModel.orEmpty(),
-            voiceMode = _overview.value.voiceMode,
             executionSpace = capabilities.requestedSpace(),
             language = languages.getPreference(),
             runtimeMode = generalSettings.runtimeMode(),
@@ -77,11 +69,5 @@ class SettingsOverviewViewModel @Inject constructor(
                 air.isConnected || (air.isPreviouslyPaired && !air.isPairingRequired && bridge.isResidentBinderAlive())
                 else bridge.isResidentBinderAlive()
         )
-        viewModelScope.launch {
-            val liveModel = withContext(Dispatchers.IO) {
-                VoiceSettings.load(appContext).takeIf { it.ready(appContext) }?.liveMode
-            }
-            _overview.value = _overview.value.copy(voiceMode = liveModel)
-        }
     }
 }

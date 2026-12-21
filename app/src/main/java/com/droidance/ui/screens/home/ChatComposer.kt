@@ -347,7 +347,7 @@ internal fun ChatInputBar(
     LaunchedEffect(lifecycle) {
         lifecycle.currentStateFlow.collect { state ->
             if (state == Lifecycle.State.RESUMED) {
-                readReplies = withContext(Dispatchers.IO) { VoiceSettings.load(context).let { it.readReplies && it.playback != null } }
+                readReplies = withContext(Dispatchers.IO) { VoiceSettings.load(context).let { it.readReplies && it.outputReady(context) } }
             }
         }
     }

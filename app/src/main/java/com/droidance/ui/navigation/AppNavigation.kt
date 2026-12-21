@@ -65,7 +65,7 @@ object SubRoutes {
     const val SKILL_DETAIL = "skills/detail?key={key}"
     const val SETTINGS = "settings"
     const val PROVIDER_LIST = "settings/providers"
-    const val SETTINGS_VOICE_MODEL = "settings/voice-model"
+    const val SETTINGS_LIVE = "settings/live"
     const val PROVIDER_EDIT = "settings/providers/edit"
     const val PROVIDER_EDIT_ID = "settings/providers/edit/{id}"
     const val MEMORY = "settings/memory"
@@ -349,7 +349,7 @@ fun AppNavigation(
                 SettingsScreen(
                     onNavigateBack = { navController.popBackStack() },
                     onNavigateToProviders    = { navController.navigate(SubRoutes.PROVIDER_LIST) },
-                    onNavigateToVoiceModel   = { navController.navigate(SubRoutes.SETTINGS_VOICE_MODEL) },
+                    onNavigateToLiveSettings   = { navController.navigate(SubRoutes.SETTINGS_LIVE) },
                     onNavigateToMemory     = { navController.navigate(SubRoutes.MEMORY) },
                     onNavigateToDeviceExecution = { navController.navigate(SubRoutes.SETTINGS_DEVICE_CAPABILITIES) },
                     onNavigateToPermissions = { navController.navigate(SubRoutes.SETTINGS_PERMISSIONS) },
@@ -360,9 +360,9 @@ fun AppNavigation(
                 )
             }
 
-            // ====== 语音模型设置 ======
-            composable(SubRoutes.SETTINGS_VOICE_MODEL) {
-                SettingsVoiceModelScreen(onBack = { navController.popBackStack() })
+            // ====== Live 模式设置 ======
+            composable(SubRoutes.SETTINGS_LIVE) {
+                SettingsLiveScreen(onBack = { navController.popBackStack() })
             }
 
             // ====== 设置子页面 ======
@@ -473,7 +473,7 @@ fun AppNavigation(
                     onOpenSkill = { skill -> navController.navigate("skills/detail?key=${Uri.encode(skill.selectionKey)}") },
                     onManageSkills = { navController.navigate(SubRoutes.SKILLS) },
                     onConfigureAgent = { navController.navigate(SubRoutes.PROVIDER_LIST) },
-                    onOpenVoiceSettings = { navController.navigate(SubRoutes.SETTINGS_VOICE_MODEL) },
+                    onOpenVoiceSettings = { navController.navigate(SubRoutes.SETTINGS_LIVE) },
                     initialSkillId = backStackEntry.arguments?.getString("skillId"),
                     initialSkillDraft = backStackEntry.arguments?.getBoolean("skillDraft") ?: false
                 )
@@ -496,7 +496,7 @@ fun AppNavigation(
                     onOpenSkill = { skill -> navController.navigate("skills/detail?key=${Uri.encode(skill.selectionKey)}") },
                     onManageSkills = { navController.navigate(SubRoutes.SKILLS) },
                     onConfigureAgent = { navController.navigate(SubRoutes.PROVIDER_LIST) },
-                    onOpenVoiceSettings = { navController.navigate(SubRoutes.SETTINGS_VOICE_MODEL) }
+                    onOpenVoiceSettings = { navController.navigate(SubRoutes.SETTINGS_LIVE) }
                 )
             }
 

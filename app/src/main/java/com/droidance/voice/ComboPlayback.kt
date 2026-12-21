@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package com.droidance.voice
 
+import android.content.Context
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -18,10 +19,10 @@ internal class ComboPlayback(
     private val onFirstAudio: () -> Unit
 ) {
     constructor(
-        settings: VoiceSettings, playback: LiveAudio, controls: LiveControls, scope: CoroutineScope,
+        context: Context, settings: VoiceSettings, playback: LiveAudio, controls: LiveControls, scope: CoroutineScope,
         onFailure: () -> Unit, onFirstAudio: () -> Unit
     ) : this(controls, scope, playback::interrupt, { parts, packet ->
-        StreamSpeaker(checkNotNull(settings.playback), playback).speak(parts, packet)
+        speakPcm(context, settings, playback, parts, packet)
     }, onFailure, onFirstAudio)
 
     private class Reply {

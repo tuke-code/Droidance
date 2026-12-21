@@ -13,7 +13,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.droidance.R
 import com.droidance.voice.LiveService
-import com.droidance.voice.LiveMode
 import com.droidance.ui.viewmodel.ComposerModelOption
 import com.droidance.voice.VoiceSettings
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +62,7 @@ internal fun LiveEntry(
             onOpenSettings()
             return@LaunchedEffect
         }
-        if (saved.liveMode == LiveMode.COMBO && !modelAvailable) {
+        if (!modelAvailable) {
             close()
             onConfigureAgent()
             return@LaunchedEffect

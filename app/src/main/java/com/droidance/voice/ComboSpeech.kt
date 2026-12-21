@@ -7,6 +7,7 @@ import android.media.AudioAttributes
 import android.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -27,7 +28,7 @@ internal suspend fun listenSpeech(
     onQuiet: () -> Unit = {}
 ): Unit = withContext(Dispatchers.IO) {
     val audio = LiveAudio()
-    if (settings.inputSource == LOCAL_ASR) {
+    if (settings.inputSource == LOCAL_VOICE) {
         val draft = if (live) { text: String -> if (visible()) partial(text) } else null
         recognizeLocally(context, audio, ready, onSpeech, onQuiet, draft) {
             check(visible())
@@ -131,32 +132,59 @@ internal class ComboUtterance(
     }
 }
 
-internal suspend fun speakReply(
+/** Stream the same 24 kHz mono format for Live, chat replies and voice previews. */
+internal suspend fun speakPcm(
+    context: Context,
     settings: VoiceSettings,
-    text: String,
-    playback: LiveAudio? = null,
-    media: Boolean = false
-): Unit = withContext(Dispatchers.IO) {
-    val output = checkNotNull(settings.playback)
-    if (settings.mp3) {
-        // The compatible speech endpoint defaults to MP3. Many servers do not offer raw PCM.
-        CloudSpeech.speak(output, text, settings.playbackSpeed)
-    } else {
-        val audio = playback ?: LiveAudio()
-        if (playback == null) launch {
-            audio.play(if (media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION,
-                settings.playbackSpeed)
-        }
-        try {
-            StreamSpeaker(output, audio).speak(flowOf(text))
-        } finally {
-            if (playback == null) audio.finish()
+    audio: LiveAudio,
+    parts: Flow<String>,
+    onPacket: () -> Unit = {}
+) {
+    if (!settings.localPlayback) {
+        StreamSpeaker(checkNotNull(settings.playback), audio).speak(parts, onPacket)
+        return
+    }
+    val sink = audio.sink()
+    StreamSpeaker.phrases(parts, maxChars = 32).collect { phrase ->
+        KokoroModel.synthesize(context, phrase, settings.offlineVoice.speaker) { samples ->
+            var start = 0
+            while (start < samples.size) {
+                currentCoroutineContext().ensureActive()
+                val end = minOf(start + 960, samples.size)
+                val pcm = ByteBuffer.allocate((end - start) * 2).order(ByteOrder.LITTLE_ENDIAN)
+                for (i in start until end) pcm.putShort((samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort())
+                onPacket()
+                sink(pcm.array())
+                start = end
+            }
         }
     }
 }
 
-/** Close the microphone before replay. No conversation runtime or device actions. */
-internal suspend fun testVoice(context: Context, settings: VoiceSettings, onText: (String) -> Unit) =
+internal suspend fun speakReply(
+    context: Context,
+    settings: VoiceSettings,
+    text: String,
+    media: Boolean = false
+): Unit = withContext(Dispatchers.IO) {
+    if (settings.mp3) {
+        CloudSpeech.speak(checkNotNull(settings.playback), text, settings.playbackSpeed)
+    } else {
+        val audio = LiveAudio()
+        launch {
+            audio.play(if (media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION,
+                settings.playbackSpeed, settings.pitch)
+        }
+        try {
+            speakPcm(context, settings, audio, flowOf(text))
+        } finally {
+            audio.finish()
+        }
+    }
+}
+
+/** Capture one utterance. Never send its text to a chat or a playback provider. */
+internal suspend fun testRecognition(context: Context, settings: VoiceSettings): String =
     coroutineScope {
         val ready = CompletableDeferred<Unit>()
         val result = CompletableDeferred<String>()
@@ -164,13 +192,10 @@ internal suspend fun testVoice(context: Context, settings: VoiceSettings, onText
             listenSpeech(context, settings, {}, { if (it.isNotBlank()) result.complete(it) },
                 ready = { ready.complete(Unit) })
         }
-        val text = try {
+        try {
             withTimeoutOrNull(30_000) { ready.await() } ?: throw IOException("Microphone not ready")
             withTimeoutOrNull(15_000) { result.await() } ?: throw IOException("No transcript")
         } finally {
             capture.cancelAndJoin()
         }
-        withContext(Dispatchers.Main) { onText(text) }
-        withTimeoutOrNull(30_000) { speakReply(settings, text, media = true) }
-            ?: throw IOException("Playback timed out")
     }
