@@ -56,4 +56,7 @@
     <string name="voice_serena">Serena</string>
     <string name="voice_ethan">Ethan</string>
     <string name="voice_info">About Live mode</string>
+    <string name="voice_system">Android system</string>
+    <string name="voice_system_missing">System service unavailable</string>
+    <string name="voice_melo">MeloTTS Chinese</string>
 </resources>

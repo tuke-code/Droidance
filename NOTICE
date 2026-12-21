@@ -102,4 +102,7 @@ sherpa-onnx 2.0.4 (Apache License 2.0)
 - Optional separate download: Kokoro-82M-v1.1-zh by hexgrad (Apache License 2.0)
   https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh
   Int8 conversion by csukuangfj: https://huggingface.co/csukuangfj/kokoro-int8-multi-lang-v1_1
-- ONNX Runtime, FunASR and Kokoro license texts: assets/licenses/sherpa/
+- Optional separate download: MeloTTS by MyShell.ai (MIT)
+  https://github.com/myshell-ai/MeloTTS
+  Int8 conversion by csukuangfj: https://huggingface.co/csukuangfj/vits-melo-tts-zh_en
+- ONNX Runtime, FunASR, MeloTTS and Kokoro license texts: assets/licenses/sherpa/

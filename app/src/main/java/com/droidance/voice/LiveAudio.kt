@@ -33,13 +33,13 @@ internal class LiveAudio {
         player?.apply { pause(); flush(); play() }
     }
 
-    suspend fun play(usage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION, speed: Float = 1f, pitch: Float = 1f) {
+    suspend fun play(usage: Int = AudioAttributes.USAGE_VOICE_COMMUNICATION, speed: Float = 1f, pitch: Float = 1f, sampleRate: Int = 24000) {
         val track = AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder().setUsage(usage)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setAudioFormat(AudioFormat.Builder().setSampleRate(24000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-            .setBufferSizeInBytes(maxOf(9600, AudioTrack.getMinBufferSize(24000, AudioFormat.CHANNEL_OUT_MONO,
+            .setBufferSizeInBytes(maxOf(sampleRate * 2 / 5, AudioTrack.getMinBufferSize(sampleRate, AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT))).build()
         try {
             if (speed != 1f || pitch != 1f) track.playbackParams = PlaybackParams().setSpeed(speed).setPitch(pitch)

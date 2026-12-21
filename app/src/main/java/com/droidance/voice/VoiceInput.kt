@@ -32,7 +32,7 @@ class VoiceInput(private val context: Context) : AutoCloseable {
             val words = try {
                 val settings = withContext(Dispatchers.IO) { VoiceSettings.read(context) }
                 val stream = settings.recognition
-                if (settings.inputSource == LOCAL_VOICE) {
+                if (settings.inputSource == LOCAL_VOICE || settings.inputSource == SYSTEM_VOICE) {
                     coroutineScope {
                         val result = CompletableDeferred<String>()
                         var latest = ""

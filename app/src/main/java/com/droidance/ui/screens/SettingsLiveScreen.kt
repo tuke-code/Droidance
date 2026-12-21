@@ -46,6 +46,12 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+private enum class Pack(val kind: VoiceKind, val id: String, val title: Int, val mb: Int) {
+    SenseVoice(VoiceKind.INPUT, LOCAL_VOICE, R.string.voice_local, 240),
+    Melo(VoiceKind.OUTPUT, MELO_VOICE, R.string.voice_melo, 61),
+    Kokoro(VoiceKind.OUTPUT, LOCAL_VOICE, R.string.voice_kokoro, 176)
+}
+
 @Composable
 fun SettingsLiveScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -56,8 +62,16 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
     var menu by remember { mutableStateOf<VoiceKind?>(null) }
     var editor by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableIntStateOf(0) }
-    var packs by remember { mutableStateOf(emptySet<VoiceKind>()) }
-    var downloading by remember { mutableStateOf<VoiceKind?>(null) }
+    var systemServices by remember { mutableStateOf(emptySet<VoiceKind>()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        scope.launch {
+            systemServices = withContext(Dispatchers.IO) {
+                VoiceKind.entries.filterTo(mutableSetOf()) { systemSpeechAvailable(app, it) }
+            }
+        }
+    }
+    var packs by remember { mutableStateOf(emptySet<Pack>()) }
+    var downloading by remember { mutableStateOf<Pack?>(null) }
     var percent by remember { mutableIntStateOf(0) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
 
@@ -75,8 +89,9 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
         withContext(Dispatchers.IO) {
             runCatching {
                 VoiceSettings.read(app) to buildSet {
-                    if (LocalModel.installed(app)) add(VoiceKind.INPUT)
-                    if (KokoroModel.installed(app)) add(VoiceKind.OUTPUT)
+                    if (LocalModel.installed(app)) add(Pack.SenseVoice)
+                    if (OfflinePlayback.Kokoro.installed(app)) add(Pack.Kokoro)
+                    if (OfflinePlayback.Melo.installed(app)) add(Pack.Melo)
                 }
             }
         }.onSuccess { (saved, installed) -> settings = saved; packs = installed }
@@ -110,21 +125,22 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
         save(checkNotNull(settings).select(kind, id))
         menu = null
     }
-    fun download(kind: VoiceKind) {
-        if (downloading == kind) { downloadJob?.cancel(); return }
+    fun download(pack: Pack) {
+        if (downloading == pack) { downloadJob?.cancel(); return }
         if (downloading != null) return
         error = 0
         percent = 0
-        downloading = kind
+        downloading = pack
         downloadJob = scope.launch {
             try {
                 val progress: (Float) -> Unit = { percent = (it * 100).roundToInt().coerceIn(0, 100) }
-                when (kind) {
-                    VoiceKind.INPUT -> LocalModel.download(app, progress)
-                    VoiceKind.OUTPUT -> KokoroModel.download(app, progress)
+                when (pack) {
+                    Pack.SenseVoice -> LocalModel.download(app, progress)
+                    Pack.Kokoro -> OfflinePlayback.Kokoro.download(app, progress)
+                    Pack.Melo -> OfflinePlayback.Melo.download(app, progress)
                 }
-                packs = packs + kind
-                if (menu == kind && editor == null) select(kind, LOCAL_VOICE)
+                packs = packs + pack
+                if (menu == pack.kind && editor == null) select(pack.kind, pack.id)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -162,9 +178,9 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.error)
             when {
                 current == null -> if (error == 0) LinearProgressIndicator(Modifier.fillMaxWidth())
-                kind == null -> LiveOverview(current, packs, ::save) { menu = it }
-                id == null -> VoiceServices(current, kind, kind in packs, downloading, percent,
-                    onLocal = { if (kind in packs) select(kind, LOCAL_VOICE) else download(kind) },
+                kind == null -> LiveOverview(current, packs, systemServices, ::save) { menu = it }
+                id == null -> VoiceServices(current, kind, packs, kind in systemServices, downloading, percent,
+                    onDownload = ::download, onVoice = { save(current.copy(offlineVoice = it)) },
                     onSelect = { select(kind, it) }, onEdit = { editor = it })
                 else -> key(id) {
                     SpeechApiEditor(current, kind, id) {
@@ -179,45 +195,36 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun LiveOverview(settings: VoiceSettings, packs: Set<VoiceKind>, save: (VoiceSettings) -> Unit,
+private fun LiveOverview(settings: VoiceSettings, packs: Set<Pack>,
+                         systemServices: Set<VoiceKind>, save: (VoiceSettings) -> Unit,
                          open: (VoiceKind) -> Unit) {
     SettingsCardGroup {
         VoiceKind.entries.forEach { kind ->
             val input = kind == VoiceKind.INPUT
             if (!input) SettingsInsetDivider(startIndent = 50.dp)
-            val name = if (settings.selected(kind) == LOCAL_VOICE)
-                stringResource(if (kind in packs) R.string.voice_offline else R.string.voice_not_downloaded)
-            else settings.apiLabel(kind, settings.selected(kind))
+            val name = when (val id = settings.selected(kind)) {
+                SYSTEM_VOICE -> stringResource(if (kind in systemServices) R.string.voice_system else R.string.voice_system_missing)
+                LOCAL_VOICE, MELO_VOICE -> stringResource(packs.firstOrNull { it.kind == kind && it.id == id }?.title
+                    ?: R.string.voice_not_downloaded)
+                else -> settings.apiLabel(kind, id)
+            }
             SettingsNavItem(title = stringResource(if (input) R.string.voice_asr else R.string.voice_tts),
                 value = name, icon = ImageVector.vectorResource(if (input) R.drawable.ic_live_mic else R.drawable.ic_live_sound),
                 onClick = { open(kind) })
         }
     }
-    val ready = if (settings.localPlayback) VoiceKind.OUTPUT in packs else settings.playback != null
-    val output = settings.profile(VoiceKind.OUTPUT)
-    if (settings.localPlayback || output != null) SettingsCardGroup {
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.voice_timbre), Modifier.weight(1f))
-                key(settings) {
-                    PreviewButton(settings.takeIf { ready }, onMissing = { open(VoiceKind.OUTPUT) })
-                }
+    val ready = when {
+        settings.systemPlayback -> VoiceKind.OUTPUT in systemServices
+        settings.localPlayback -> packs.any { it.kind == VoiceKind.OUTPUT && it.id == settings.outputSource }
+        else -> settings.playback != null
+    }
+    if (settings.localPlayback || settings.systemPlayback || settings.profile(VoiceKind.OUTPUT) != null) SettingsCardGroup {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.weight(1f)) { SpeedControl(settings.playbackSpeed) { save(settings.withSpeed(it)) } }
+            key(settings) {
+                PreviewButton(settings.takeIf { ready }, onMissing = { open(VoiceKind.OUTPUT) })
             }
-            if (settings.localPlayback) {
-                Row(Modifier.fillMaxWidth().selectableGroup().padding(bottom = 12.dp)) {
-                    OfflineVoice.entries.forEach { voice ->
-                        VoiceOrb(voice, settings.offlineVoice == voice, Modifier.weight(1f)) {
-                            save(settings.copy(offlineVoice = voice))
-                        }
-                    }
-                }
-            } else if (output != null) {
-                ApiVoicePicker(output) { voice ->
-                    save(settings.edit(VoiceKind.OUTPUT, settings.outputSource, output.copy(voice = voice)))
-                }
-            }
-            SettingsInsetDivider(0.dp, 0.dp)
-            SpeedControl(settings.playbackSpeed) { save(settings.withSpeed(it)) }
         }
     }
     MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(primary = AccentBlue, onPrimary = Color.White)) {
@@ -291,26 +298,46 @@ private fun VoiceOrb(voice: OfflineVoice, selected: Boolean, modifier: Modifier,
 }
 
 @Composable
-private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: Boolean,
-                          downloading: VoiceKind?, percent: Int, onLocal: () -> Unit,
+private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, packs: Set<Pack>, systemAvailable: Boolean,
+                          downloading: Pack?, percent: Int, onDownload: (Pack) -> Unit,
+                          onVoice: (OfflineVoice) -> Unit,
                           onSelect: (String) -> Unit, onEdit: (String) -> Unit) {
     val input = kind == VoiceKind.INPUT
     SettingsCardGroup {
-        Row(Modifier.fillMaxWidth().clickable(enabled = installed || downloading == null || downloading == kind,
-            onClick = onLocal).heightIn(min = 60.dp).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.voice_offline))
-                Text(stringResource(if (input) R.string.voice_local else R.string.voice_kokoro),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().clickable(enabled = systemAvailable) { onSelect(SYSTEM_VOICE) }
+            .heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.voice_system), Modifier.weight(1f))
+            if (!systemAvailable) Text(stringResource(R.string.voice_system_missing),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else if (settings.selected(kind) == SYSTEM_VOICE) Icon(DroidanceIcons.Check, null, tint = AccentBlue)
+        }
+        for (pack in Pack.entries.filter { it.kind == kind }) {
+            val selected = settings.selected(kind) == pack.id
+            val installed = pack in packs
+            SettingsInsetDivider()
+            Row(Modifier.fillMaxWidth().clickable(enabled = installed || downloading == null || downloading == pack) {
+                if (installed) onSelect(pack.id) else onDownload(pack)
+            }.heightIn(min = 60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(pack.title))
+                    Text(stringResource(R.string.voice_offline), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                when {
+                    downloading == pack -> Text(stringResource(R.string.voice_downloading, percent), color = AccentBlue)
+                    !installed -> Text(stringResource(R.string.voice_download, pack.mb), color = AccentBlue)
+                    selected -> Icon(DroidanceIcons.Check, null, tint = AccentBlue)
+                }
             }
-            when {
-                downloading == kind -> Text(stringResource(R.string.voice_downloading, percent), color = AccentBlue)
-                !installed -> Text(stringResource(R.string.voice_download, if (input) 240 else 176), color = AccentBlue)
-                settings.selected(kind) == LOCAL_VOICE -> Icon(DroidanceIcons.Check, null, tint = AccentBlue)
+            if (downloading == pack) LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+            if (pack == Pack.Kokoro && installed && selected) {
+                Row(Modifier.fillMaxWidth().selectableGroup().padding(bottom = 12.dp)) {
+                    OfflineVoice.entries.forEach { voice ->
+                        VoiceOrb(voice, settings.offlineVoice == voice, Modifier.weight(1f)) { onVoice(voice) }
+                    }
+                }
             }
         }
-        if (downloading == kind) LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
         val ids = settings.profiles(kind).keys + settings.selected(kind)
         for (id in ids) {
             if (settings.profile(kind, id) == null) continue
@@ -334,7 +361,11 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: B
             Text(stringResource(R.string.voice_add_api), color = AccentBlue)
         }
     }
-    val ready = if (settings.selected(kind) == LOCAL_VOICE) installed else settings.resolve(kind) != null
+    val ready = when (settings.selected(kind)) {
+        SYSTEM_VOICE -> systemAvailable
+        LOCAL_VOICE, MELO_VOICE -> packs.any { it.kind == kind && it.id == settings.selected(kind) }
+        else -> settings.resolve(kind) != null
+    }
     if (ready && input) key(settings) { RecognitionTrial(settings) }
 }
 

@@ -4,4 +4,7 @@
     <string name="live_connecting">正在连接…</string>
     <string name="live_active">Live · %1$s</string>
     <string name="live_stop">结束 Live</string>
+    <string name="live_model_required">Live 需要一个已启用的对话模型。单独测试识别和播报可在 Live 模式设置中进行。</string>
+    <string name="live_model_switch">原对话模型已不可用。切换到默认模型 %1$s · %2$s 并启动 Live？</string>
+    <string name="live_use_default">使用默认模型并启动</string>
 </resources>

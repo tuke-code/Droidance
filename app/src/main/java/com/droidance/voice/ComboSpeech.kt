@@ -27,6 +27,10 @@ internal suspend fun listenSpeech(
     live: Boolean = false,
     onQuiet: () -> Unit = {}
 ): Unit = withContext(Dispatchers.IO) {
+    if (settings.inputSource == SYSTEM_VOICE) {
+        recognizeSystem(context, visible, onQuiet, ready, onSpeech, partial, finalText)
+        return@withContext
+    }
     val audio = LiveAudio()
     if (settings.inputSource == LOCAL_VOICE) {
         val draft = if (live) { text: String -> if (visible()) partial(text) } else null
@@ -132,7 +136,7 @@ internal class ComboUtterance(
     }
 }
 
-/** Stream the same 24 kHz mono format for Live, chat replies and voice previews. */
+/** Stream native-rate mono PCM for Live, chat replies and voice previews. */
 internal suspend fun speakPcm(
     context: Context,
     settings: VoiceSettings,
@@ -140,13 +144,14 @@ internal suspend fun speakPcm(
     parts: Flow<String>,
     onPacket: () -> Unit = {}
 ) {
-    if (!settings.localPlayback) {
+    val engine = settings.offlinePlayback
+    if (engine == null) {
         StreamSpeaker(checkNotNull(settings.playback), audio).speak(parts, onPacket)
         return
     }
     val sink = audio.sink()
     StreamSpeaker.phrases(parts, maxChars = 32).collect { phrase ->
-        KokoroModel.synthesize(context, phrase, settings.offlineVoice.speaker) { samples ->
+        engine.synthesize(context, phrase, if (settings.outputSource == MELO_VOICE) 0 else settings.offlineVoice.speaker) { samples ->
             var start = 0
             while (start < samples.size) {
                 currentCoroutineContext().ensureActive()
@@ -167,13 +172,15 @@ internal suspend fun speakReply(
     text: String,
     media: Boolean = false
 ): Unit = withContext(Dispatchers.IO) {
-    if (settings.mp3) {
+    if (settings.systemPlayback) {
+        speakSystem(context, text, settings.playbackSpeed)
+    } else if (settings.mp3) {
         CloudSpeech.speak(checkNotNull(settings.playback), text, settings.playbackSpeed)
     } else {
         val audio = LiveAudio()
         launch {
             audio.play(if (media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION,
-                settings.playbackSpeed, settings.pitch)
+                settings.playbackSpeed, settings.pitch, settings.sampleRate)
         }
         try {
             speakPcm(context, settings, audio, flowOf(text))

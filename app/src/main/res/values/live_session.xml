@@ -4,4 +4,7 @@
     <string name="live_connecting">Connecting…</string>
     <string name="live_active">Live · %1$s</string>
     <string name="live_stop">End Live</string>
+    <string name="live_model_required">Live needs an enabled chat model. You can test recognition and playback separately in Live settings.</string>
+    <string name="live_model_switch">The selected chat model is unavailable. Switch the chat to the default model %1$s · %2$s and start Live?</string>
+    <string name="live_use_default">Use default and start</string>
 </resources>

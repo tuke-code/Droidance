@@ -36,7 +36,7 @@ internal class ComboSession(
     suspend fun run(ready: suspend () -> Unit) = coroutineScope {
         val audio = LiveAudio()
         val playback = audio.takeIf {
-            settings.allowInterrupt && !settings.mp3
+            settings.allowInterrupt && !settings.mp3 && !settings.systemPlayback
         }
         val stream = playback?.let {
             ComboPlayback(context, settings, it, controls, this, { caption(synthesisFailed) }, timing::firstAudio)
@@ -130,7 +130,7 @@ internal class ComboSession(
         )
         launch { turns.process() }
         if (playback != null) {
-            launch { playback.play(speed = settings.playbackSpeed, pitch = settings.pitch) }
+            launch { playback.play(speed = settings.playbackSpeed, pitch = settings.pitch, sampleRate = settings.sampleRate) }
             launch { controls.speaker.collect { if (!it) stream?.interrupt() } }
         }
         // A mic toggle can cancel the recorder while the activity is moving to the background.

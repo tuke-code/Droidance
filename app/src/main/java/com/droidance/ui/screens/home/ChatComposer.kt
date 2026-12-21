@@ -358,8 +358,7 @@ internal fun ChatInputBar(
         enabled = isEnabled && !isProcessing && !liveRunning,
         conversationId = conversationId,
         model = preferences.model,
-        modelAvailable = modelOptions.any { preferences.model == null ||
-            it.providerId == preferences.model.providerId && it.modelId == preferences.model.modelId },
+        onUseDefault = { onModelSelected(null) },
         onConfigureAgent = onConfigureAgent,
         onOpenSettings = onOpenVoiceSettings,
         close = { startingLive = false }

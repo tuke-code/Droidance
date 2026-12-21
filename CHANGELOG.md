@@ -10,8 +10,8 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Added
 
-- Live uses the current chat model. Download SenseVoice for offline recognition and Kokoro 1.1 for offline Chinese speech separately. Choose a female, male or cartoon voice.
-- Add custom APIs for recognition and playback independently. Each playback API remembers its own voice and speed. Preview a preset or enter a custom voice ID.
+- Live uses the current chat model. Choose Android speech services, offline packs or custom APIs separately for recognition and playback. Download SenseVoice, MeloTTS Chinese and Kokoro 1.1 Chinese on demand.
+- Preview speech and adjust speed in Live settings. Choose a voice under Kokoro or each playback API. Live checks current model availability on launch and offers to switch to the default if a previous selection is unavailable.
 
 ### Changed
 
