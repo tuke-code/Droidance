@@ -48,7 +48,8 @@ internal suspend fun recognizeSenseVoice(
     onSpeech: () -> Unit,
     finalText: (String) -> Unit,
     partial: ((String) -> Unit)? = null,
-    onQuiet: () -> Unit = {}
+    onQuiet: () -> Unit = {},
+    onEmpty: () -> Unit = {}
 ) = withContext(Dispatchers.IO) {
     val recognizer = LocalModel.open(context)
     try {
@@ -71,7 +72,7 @@ internal suspend fun recognizeSenseVoice(
                 decoder.withLock { transcribe(samples) }
             }
             launch {
-                for (segment in segments) segment.await().takeIf(String::isNotEmpty)?.let(finalText)
+                for (segment in segments) segment.await().takeIf(String::isNotEmpty)?.let(finalText) ?: onEmpty()
             }
             var draft: Job? = null
             fun offerDraft(samples: ShortArray) {
@@ -96,7 +97,7 @@ internal suspend fun recognizeSenseVoice(
             }
             var candidate: Deferred<String>? = null
             val buffer = ComboUtterance(
-                tailFrames = if (partial != null) 10 else 12,
+                tailFrames = if (partial != null) 8 else 12,
                 draft = if (partial != null) ::offerDraft else null
             ) { preview ->
                 candidate?.cancel()

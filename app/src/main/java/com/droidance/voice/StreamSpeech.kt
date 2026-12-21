@@ -9,7 +9,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import okhttp3.*
 import okio.ByteString
-import okio.ByteString.Companion.decodeBase64
+import okio.ByteString.Companion.toByteString
 import okio.ByteString.Companion.encodeUtf8
 
 /** A single speech session. Do not replay audio or partial commands after connection loss. */
@@ -18,14 +18,15 @@ internal class StreamSpeech(
     endpoint: SpeechEndpoint,
     private val onPartial: (String) -> Unit,
     private val onFinal: (String) -> Unit,
-    private val onStable: (String) -> Unit = {}
+    private val onStable: (String) -> Unit = {},
+    private val onEmpty: () -> Unit = {}
 ) {
-    private val protocol = RecognitionProtocol(provider, endpoint, onPartial, onFinal, onStable)
+    private val protocol = RecognitionProtocol(provider, endpoint, onPartial, onFinal, onStable, onEmpty)
     @Volatile private var socket: WebSocket? = null
 
-    fun send(base64: String) {
+    fun send(pcm: ByteArray) {
         val target = checkNotNull(socket)
-        val bytes = requireNotNull(base64.decodeBase64())
+        val bytes = pcm.toByteString()
         require(bytes.size > 0 && bytes.size % 2 == 0)
         check(target.queueSize() < 32_000 && protocol.send(target, bytes))
     }

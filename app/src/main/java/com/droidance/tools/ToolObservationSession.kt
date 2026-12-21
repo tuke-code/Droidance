@@ -798,7 +798,15 @@ internal class ToolObservationSession(
         actionEndedAtElapsedMs: Long? = lastActionEndedAtElapsedMs,
         priorFrame: ObservationEnvelope? = null,
         onNativeFrame: (DeviceScreenFrame) -> Unit = {}): LocalActionEvidence.ObservationLite {
-        val policy = capturePolicy(section)
+        val base = capturePolicy(section)
+        val live = coroutineContext[com.droidance.core.agent.LiveInput] != null &&
+            priorFrame?.imageBase64 != null && priorFrame.displayId == 0 && waitBeforeFrameMs == 0L
+        val policy = if (live && !verifyNextViewLocally) {
+            val limits = Json.parseToJsonElement(ruleConfigManager.readMarkdownSection(
+                "live_capture.md", "feedback")).jsonObject
+            base.copy(firstSampleMs = limits.getValue("firstSampleMs").jsonPrimitive.long,
+                allowQuietProbeOverlap = limits.getValue("allowQuietProbeOverlap").jsonPrimitive.boolean)
+        } else base
         val sampler = com.droidance.core.device.tools.VisualFrameSampler(
             capture = { deviceBackend.sampleScreen() }, elapsedMillis = { SystemClock.elapsedRealtime() })
         // Wake on this action's preview even when the previous capture was slow. A preview

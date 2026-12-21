@@ -15,6 +15,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Live skips repeated speech results and blocks repeated taps or text entry on an unchanged screen. Screen checks overlap with image preparation. Live also checks for Android on-device recognition and uses an installed offline model when the system service is missing.
 - Live prepares the screen while you speak, starts routine actions with less reasoning on supported models and streams compatible voice replies. Speaking again can pause queued inputs. Long-press the caption to check response times.
 - Live reuses an existing key for the same service and opens the relevant settings if setup is incomplete.
 - Use the selected keyboard directly in an idle or manually controlled virtual space. On Android 14 and later the viewer accepts Chinese, emoji, deletion and Enter without a separate text dialog.

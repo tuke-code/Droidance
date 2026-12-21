@@ -5,12 +5,14 @@ package com.droidance.voice
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.os.Build
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import com.droidance.R
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
@@ -18,8 +20,27 @@ import kotlinx.coroutines.sync.withLock
 
 internal const val SYSTEM_VOICE = "SYSTEM"
 
+private fun defaultRecognition(context: Context) =
+    runCatching { SpeechRecognizer.isRecognitionAvailable(context) }.getOrDefault(false)
+
+private fun deviceRecognition(context: Context) = Build.VERSION.SDK_INT >= 31 &&
+    runCatching { SpeechRecognizer.isOnDeviceRecognitionAvailable(context) }.getOrDefault(false)
+
+internal class SystemRecognitionFailure(val code: Int) : Exception("SpeechRecognizer error $code") {
+    val messageId get() = when (code) {
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> R.string.voice_permission_missing
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ->
+            R.string.voice_recognition_language
+        SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
+            R.string.voice_recognition_network
+        SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_AUDIO ->
+            R.string.voice_recognition_busy
+        else -> R.string.voice_recognition_failed
+    }
+}
+
 internal fun systemSpeechAvailable(context: Context, kind: VoiceKind): Boolean = when (kind) {
-    VoiceKind.INPUT -> SpeechRecognizer.isRecognitionAvailable(context)
+    VoiceKind.INPUT -> defaultRecognition(context) || deviceRecognition(context)
     VoiceKind.OUTPUT -> context.packageManager.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)
         .any { it.serviceInfo.enabled && it.serviceInfo.exported }
 }
@@ -31,9 +52,12 @@ internal suspend fun recognizeSystem(
     ready: suspend () -> Unit,
     onSpeech: () -> Unit,
     partial: (String) -> Unit,
-    finalText: (String) -> Unit
+    finalText: (String) -> Unit,
+    onEmpty: () -> Unit = {}
 ) {
-    check(SpeechRecognizer.isRecognitionAvailable(context))
+    val deviceAvailable = deviceRecognition(context)
+    var deviceOnly = !defaultRecognition(context)
+    check(!deviceOnly || deviceAvailable)
     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
@@ -44,8 +68,18 @@ internal suspend fun recognizeSystem(
     while (currentCoroutineContext().isActive) {
         val listener = SystemListener()
         val recognizer = withContext(NonCancellable + Dispatchers.Main.immediate) {
-            SpeechRecognizer.createSpeechRecognizer(context)
+            if (!deviceOnly) {
+                try {
+                    return@withContext SpeechRecognizer.createSpeechRecognizer(context)
+                } catch (failure: RuntimeException) {
+                    if (!deviceAvailable || failure is SecurityException || failure is CancellationException) throw failure
+                    deviceOnly = true
+                }
+            }
+            check(Build.VERSION.SDK_INT >= 31)
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
         }
+        var started = false
         try {
             withContext(Dispatchers.Main.immediate) {
                 recognizer.setRecognitionListener(listener)
@@ -60,19 +94,31 @@ internal suspend fun recognizeSystem(
                 when (event) {
                     is SpeechEvent.Error -> {
                         when (event.code) {
-                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> busy = 0
-                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> check(++busy <= 3)
-                            else -> error("SpeechRecognizer error ${event.code}")
+                            SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
+                                busy = 0
+                                onEmpty()
+                            }
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                                if (++busy > 3) throw SystemRecognitionFailure(event.code)
+                            SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+                            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
+                                // Only switch before speech. Never replay a partial utterance or
+                                // fall back from device recognition to a network service.
+                                if (started || deviceOnly || !deviceAvailable) throw SystemRecognitionFailure(event.code)
+                                deviceOnly = true
+                            }
+                            else -> throw SystemRecognitionFailure(event.code)
                         }
                         break
                     }
                     SpeechEvent.Ready -> Unit
                     SpeechEvent.Quiet -> onQuiet()
-                    SpeechEvent.Onset -> onSpeech()
+                    SpeechEvent.Onset -> { started = true; onSpeech() }
                     is SpeechEvent.Transcript -> {
                         if (event.text.isNotBlank()) {
+                            started = true
                             if (event.done) finalText(event.text) else partial(event.text)
-                        }
+                        } else if (event.done) onEmpty()
                         if (event.done) {
                             busy = 0
                             break

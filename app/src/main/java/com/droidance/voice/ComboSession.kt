@@ -109,6 +109,7 @@ internal class ComboSession(
                 sink.append(text)
             } },
             finishSpeech = { stream?.finish() },
+            submitted = { text -> caption(text); timing.submitted() },
             allowInterrupt = settings.allowInterrupt,
             speak = { reply ->
                 check(visible())
@@ -150,14 +151,11 @@ internal class ComboSession(
             if (enabled) listenSpeech(context, settings,
                 partial = { text -> if (text.isNotBlank()) { turns.partial(text); caption(text) } },
                 finalText = { text ->
-                    if (controls.microphone.value) {
-                        caption(text)
-                        timing.submitted()
-                        turns.final(text)
-                    }
+                    if (controls.microphone.value) turns.final(text)
                 },
                 ready = { connected.await() },
-                onSpeech = turns::onset, visible = visible, live = true, onQuiet = timing::quiet)
+                onSpeech = turns::onset, visible = visible, live = true, onQuiet = timing::quiet,
+                onEmpty = turns::emptyResult)
         }
     }
 }
@@ -177,14 +175,16 @@ internal class ComboTurns(
     private val abandon: (String) -> Unit = {},
     private val hold: (String, Boolean) -> Unit = { _, _ -> },
     private val streamText: ((String) -> Unit)? = null,
-    private val finishSpeech: () -> Unit = {}
+    private val finishSpeech: () -> Unit = {},
+    private val submitted: (String) -> Unit = {},
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }
 ) {
     private sealed interface Event {
         data class Report(val id: String, val text: String, val round: String?) : Event
         data object Cut : Event
         data class Speech(val text: String?) : Event
         data class Stable(val id: String, val text: String) : Event
-        data object Muted : Event
+        data object ResetInput : Event
         data class Final(val text: String) : Event
         data class Registered(val id: String) : Event
         data class Finished(val reply: String?) : Event
@@ -196,7 +196,8 @@ internal class ComboTurns(
     }
     fun onset() { events.trySend(Event.Speech(null)) }
     fun partial(text: String) { if (text.isNotBlank()) events.trySend(Event.Speech(text.trim())) }
-    fun muted() { events.trySend(Event.Muted) }
+    fun muted() { events.trySend(Event.ResetInput) }
+    fun emptyResult() { events.trySend(Event.ResetInput) }
     fun cut() { if (allowInterrupt) check(events.trySend(Event.Cut).isSuccess) }
     fun final(text: String) {
         if (text.isNotBlank()) check(events.trySend(Event.Final(text.trim())).isSuccess)
@@ -231,7 +232,35 @@ internal class ComboTurns(
         var fragment: String? = null
         var stable: Job? = null
         var sentDraft = false
+        fun resetInput() {
+            stable?.cancel()
+            fragment = null
+            sentDraft = false
+            prepared?.let(abandon)
+            prepared = null
+            if (held != null) {
+                held?.let { hold(it, false) }
+                interrupted = false
+                interruptedRound = null
+                held = null
+            }
+        }
+        // Some engines deliver the terminal callback twice. A new acoustic onset
+        // always wins, including an intentional repetition of the same words.
+        var lastFinal: String? = null
+        var acceptedAt = 0L
         for (event in events) {
+            if (event is Event.Speech && event.text == null) lastFinal = null
+            if (event is Event.Final) {
+                val at = nowMs()
+                if (event.text == lastFinal && at - acceptedAt in 0..1500) {
+                    resetInput()
+                    continue
+                }
+                lastFinal = event.text
+                acceptedAt = at
+                submitted(event.text)
+            }
             // An acoustic onset can pause device work, but noise alone must never discard a reply.
             if (event is Event.Cut || event is Event.Final ||
                 (event is Event.Speech && event.text != null && allowInterrupt && !interrupted)) {
@@ -274,17 +303,14 @@ internal class ComboTurns(
                 }
                 continue
             }
-            if (event is Event.Muted || event is Event.Final) {
+            if (event is Event.ResetInput) {
+                resetInput()
+                continue
+            }
+            if (event is Event.Final) {
                 stable?.cancel()
                 fragment = null
                 sentDraft = false
-                if (event is Event.Muted) {
-                    prepared?.let(abandon)
-                    prepared = null
-                    held?.let { hold(it, false) }
-                    held = null
-                    continue
-                }
             }
             when (event) {
                 is Event.Report -> {
@@ -301,7 +327,7 @@ internal class ComboTurns(
                     lastRound = event.round
                 }
                 Event.Cut, is Event.Speech -> interrupted = true
-                Event.Muted, is Event.Stable -> Unit
+                Event.ResetInput, is Event.Stable -> Unit
                 is Event.Registered -> if (held == event.id) hold(event.id, true)
                 is Event.Final -> {
                     val target = held ?: active

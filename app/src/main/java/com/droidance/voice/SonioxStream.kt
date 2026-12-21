@@ -10,7 +10,8 @@ import okhttp3.Request
 internal class SonioxStream(
     private val onPartial: (String) -> Unit,
     private val onFinal: (String) -> Unit,
-    private val onStable: (String) -> Unit
+    private val onStable: (String) -> Unit,
+    private val onEmpty: () -> Unit = {}
 ) {
     private val settled = StringBuilder()
     private var caption = ""
@@ -34,7 +35,7 @@ internal class SonioxStream(
                     interim.clear()
                     prefix = ""
                     caption = ""
-                    if (spoken.isNotEmpty()) onFinal(spoken)
+                    if (spoken.isNotEmpty()) onFinal(spoken) else onEmpty()
                 }
                 else -> if (final) settled.append(word) else interim.append(word)
             }

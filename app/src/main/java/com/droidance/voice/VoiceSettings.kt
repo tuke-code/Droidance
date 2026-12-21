@@ -157,8 +157,14 @@ data class VoiceSettings(
     }
     internal val recognition get() = resolve(VoiceKind.INPUT)
     internal val playback get() = resolve(VoiceKind.OUTPUT)
-    internal fun inputReady(context: Context) = when (inputSource) {
-        SYSTEM_VOICE -> systemSpeechAvailable(context, VoiceKind.INPUT)
+    // Resolve per session. Keep the saved system preference so it recovers when
+    // the service is enabled, and never choose a network profile as a fallback.
+    internal fun effectiveInput(context: Context): String =
+        if (inputSource == SYSTEM_VOICE && !systemSpeechAvailable(context, VoiceKind.INPUT)) LOCAL_VOICE
+        else inputSource
+
+    internal fun inputReady(context: Context) = when (effectiveInput(context)) {
+        SYSTEM_VOICE -> true
         LOCAL_VOICE -> LocalModel.installed(context)
         else -> recognition != null
     }

@@ -116,6 +116,8 @@ class LiveService : Service() {
                 }
             } catch (e: CancellationException) {
                 throw e
+            } catch (failure: SystemRecognitionFailure) {
+                Toast.makeText(this@LiveService, failure.messageId, Toast.LENGTH_LONG).show()
             } catch (_: Exception) {
                 Toast.makeText(this@LiveService, R.string.live_failed, Toast.LENGTH_LONG).show()
             } finally { end() }

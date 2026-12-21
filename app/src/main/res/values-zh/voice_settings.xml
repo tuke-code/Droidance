@@ -54,4 +54,11 @@
     <string name="voice_info">关于 Live 模式</string>
     <string name="voice_system">安卓系统</string>
     <string name="voice_system_missing">系统服务不可用</string>
+    <string name="voice_open_recognition_settings">语音输入设置</string>
+    <string name="voice_recognition_missing">未检测到安卓语音识别服务。请在系统设置中启用，或选择下方的本地离线识别。</string>
+    <string name="voice_recognition_language">当前语言不可用，请检查系统语言和已安装的语音包。</string>
+    <string name="voice_recognition_network">系统识别服务连接失败，请检查网络或选择本地离线识别。</string>
+    <string name="voice_recognition_busy">麦克风或语音服务正忙，请关闭其他语音应用后重试。</string>
+    <string name="voice_recognition_failed">系统识别失败，请检查系统的语音输入服务。</string>
+    <string name="voice_recognition_fallback">安卓语音识别不可用，正在使用已安装的本地离线模型。系统服务恢复后自动切回。</string>
 </resources>

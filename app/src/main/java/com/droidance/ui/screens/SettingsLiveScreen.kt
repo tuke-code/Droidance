@@ -4,7 +4,10 @@ package com.droidance.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -49,11 +52,13 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
     var menu by remember { mutableStateOf<VoiceKind?>(null) }
     var editor by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableIntStateOf(0) }
-    var systemServices by remember { mutableStateOf(emptySet<VoiceKind>()) }
+    var systemServices by remember { mutableStateOf<Set<VoiceKind>?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         scope.launch {
             systemServices = withContext(Dispatchers.IO) {
-                VoiceKind.entries.filterTo(mutableSetOf()) { systemSpeechAvailable(app, it) }
+                VoiceKind.entries.filterTo(mutableSetOf()) {
+                    runCatching { systemSpeechAvailable(app, it) }.getOrDefault(false)
+                }
             }
         }
     }
@@ -154,15 +159,16 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
         val kind = menu
         val id = editor
         val current = settings
+        val services = systemServices
         val scroll = key(kind, id) { rememberScrollState() }
         Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(scroll)
             .padding(top = 10.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (error != 0) Text(stringResource(error), Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.error)
             when {
-                current == null -> if (error == 0) LinearProgressIndicator(Modifier.fillMaxWidth())
-                kind == null -> LiveOverview(current, installed, systemServices, ::save) { menu = it }
-                id == null -> VoiceServices(current, kind, installed, kind in systemServices, downloading, percent,
+                current == null || services == null -> if (error == 0) LinearProgressIndicator(Modifier.fillMaxWidth())
+                kind == null -> LiveOverview(current, installed, services, ::save) { menu = it }
+                id == null -> VoiceServices(current, kind, installed, kind in services, downloading, percent,
                     onDownload = ::download,
                     onSelect = { select(kind, it) }, onEdit = { editor = it })
                 else -> key(id) {
@@ -186,7 +192,11 @@ private fun LiveOverview(settings: VoiceSettings, installed: Boolean,
             val input = kind == VoiceKind.INPUT
             if (!input) SettingsInsetDivider(startIndent = 50.dp)
             val name = when (val id = settings.selected(kind)) {
-                SYSTEM_VOICE -> stringResource(if (kind in systemServices) R.string.voice_system else R.string.voice_system_missing)
+                SYSTEM_VOICE -> stringResource(when {
+                    kind in systemServices -> R.string.voice_system
+                    input && installed -> R.string.voice_local
+                    else -> R.string.voice_system_missing
+                })
                 LOCAL_VOICE -> stringResource(if (installed) R.string.voice_local else R.string.voice_not_downloaded)
                 else -> settings.apiLabel(kind, id)
             }
@@ -244,20 +254,36 @@ internal fun SpeedControl(speed: Float, save: (Float) -> Unit) {
     }
 }
 
+private fun openRecognitionSettings(context: Context) {
+    for (action in listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS,
+        Settings.ACTION_SETTINGS)) {
+        if (runCatching { context.startActivity(Intent(action)) }.isSuccess) return
+    }
+    android.widget.Toast.makeText(context, R.string.voice_system_missing, android.widget.Toast.LENGTH_SHORT).show()
+}
+
 @Composable
 private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: Boolean, systemAvailable: Boolean,
                           downloading: Boolean, percent: Int, onDownload: () -> Unit,
                           onSelect: (String) -> Unit, onEdit: (String) -> Unit) {
     val input = kind == VoiceKind.INPUT
+    val fallback = input && !systemAvailable && installed && settings.inputSource == SYSTEM_VOICE
+    val context = LocalContext.current
     SettingsCardGroup {
-        Row(Modifier.fillMaxWidth().clickable(enabled = systemAvailable) { onSelect(SYSTEM_VOICE) }
+        Row(Modifier.fillMaxWidth().clickable(enabled = systemAvailable || input) {
+            if (systemAvailable) onSelect(SYSTEM_VOICE) else openRecognitionSettings(context)
+        }
             .heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.voice_system), Modifier.weight(1f))
-            if (!systemAvailable) Text(stringResource(R.string.voice_system_missing),
+            if (input && !systemAvailable) Text(stringResource(R.string.voice_open_recognition_settings), color = AccentBlue)
+            else if (!systemAvailable) Text(stringResource(R.string.voice_system_missing),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else if (settings.selected(kind) == SYSTEM_VOICE) Icon(DroidanceIcons.Check, null, tint = AccentBlue)
         }
         if (input) {
+            if (!systemAvailable) Text(stringResource(if (fallback) R.string.voice_recognition_fallback else R.string.voice_recognition_missing),
+                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             SettingsInsetDivider()
             Row(Modifier.fillMaxWidth().clickable {
                 if (installed) onSelect(LOCAL_VOICE) else onDownload()
@@ -299,11 +325,13 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: B
         }
     }
     val ready = when (settings.selected(kind)) {
-        SYSTEM_VOICE -> systemAvailable
+        SYSTEM_VOICE -> systemAvailable || fallback
         LOCAL_VOICE -> installed
         else -> settings.resolve(kind) != null
     }
-    if (ready && input) key(settings) { RecognitionTrial(settings) }
+    if (ready && input) key(settings, fallback) {
+        RecognitionTrial(if (fallback) settings.select(kind, LOCAL_VOICE) else settings)
+    }
 }
 
 @Composable
@@ -349,6 +377,8 @@ private fun RecognitionTrial(settings: VoiceSettings) {
                 result = testRecognition(context, settings)
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (failure: SystemRecognitionFailure) {
+                result = context.getString(failure.messageId)
             } catch (_: Exception) {
                 result = context.getString(R.string.voice_failed)
             } finally { job = null }
@@ -365,5 +395,10 @@ private fun RecognitionTrial(settings: VoiceSettings) {
         }
         Text(stringResource(if (job == null) R.string.voice_try else R.string.voice_listen))
         if (result.isNotEmpty()) Text(result)
+        if (settings.inputSource == SYSTEM_VOICE) {
+            TextButton(onClick = { openRecognitionSettings(context) }) {
+                Text(stringResource(R.string.voice_open_recognition_settings))
+            }
+        }
     }
 }

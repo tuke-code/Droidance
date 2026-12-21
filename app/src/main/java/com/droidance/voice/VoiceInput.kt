@@ -61,6 +61,8 @@ class VoiceInput(private val context: Context) : AutoCloseable {
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
+            } catch (failure: SystemRecognitionFailure) {
+                return@launch onError(failure.messageId)
             } catch (_: Exception) {
                 return@launch onError(R.string.voice_failed)
             }
@@ -76,7 +78,7 @@ class VoiceInput(private val context: Context) : AutoCloseable {
         val session = launch {
             speech.run {
                 val mic = launch(Dispatchers.IO) {
-                    LiveAudio().record(16000, { speaking ->
+                    LiveAudio().recordPcm(16000, { speaking ->
                         launch(Dispatchers.Main) { level(if (speaking) 1f else 0f) }
                     }, speech::send)
                 }
@@ -84,7 +86,7 @@ class VoiceInput(private val context: Context) : AutoCloseable {
                     stop.await()
                     mic.cancelAndJoin()
                     // Flush buffered speech without submitting an interim transcript.
-                    val silence = android.util.Base64.encodeToString(ByteArray(3200), android.util.Base64.NO_WRAP)
+                    val silence = ByteArray(3200)
                     repeat(12) { speech.send(silence); delay(100) }
                     delay(1500)
                     final.complete("")

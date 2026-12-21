@@ -30,7 +30,8 @@ class PostActionFrameCapture(
         val stableSamples: Int, val pixelDelta: Int, val changedFraction: Double,
         val localizedMotionMaxFraction: Double = 0.0, val localizedMotionSamples: Int = 3,
         val settleExtensionMs: Long = 0, val lateChangeProbeMs: Long = 0, val newViewChangedFraction: Double = 1.0,
-        val quietViewChangedFraction: Double = 0.0, val minStableMs: Long = 0) {
+        val quietViewChangedFraction: Double = 0.0, val minStableMs: Long = 0,
+        val firstSampleMs: Long? = null, val allowQuietProbeOverlap: Boolean = false) {
         init {
             require(initialWaitMs in 0..1000 && timeoutMs in 1..5000 && intervalMs in 1..500)
             require(stableSamples in 2..6 && pixelDelta in 0..255 && changedFraction in 0.0..1.0)
@@ -38,7 +39,7 @@ class PostActionFrameCapture(
             require(settleExtensionMs in 0..5000)
             require(lateChangeProbeMs in 0..2000 && newViewChangedFraction in 0.0..1.0)
             require(quietViewChangedFraction in 0.0..newViewChangedFraction)
-            require(minStableMs in 0..2000)
+            require(minStableMs in 0..2000 && (firstSampleMs == null || firstSampleMs in 0..1000))
         }
     }
 
@@ -59,7 +60,11 @@ class PostActionFrameCapture(
         // The mandatory evidence capture and fresh verification keep their backend bounds.
         val minimumWait = maxOf(waitBeforeFrameMs, policy.initialWaitMs)
         val deadline = actionEnded + minimumWait + policy.timeoutMs
-        val initialDelay = remainingWaitMs(minimumWait, actionEnded, started)
+        // An earlier sample can start the same measured stillness window. Keep the original
+        // recovery deadline, the explicit wait and the final independent pixel verification.
+        val sampleAfter = if (policy.minStableMs > 0 && waitBeforeFrameMs == 0L)
+            minOf(minimumWait, policy.firstSampleMs ?: minimumWait) else minimumWait
+        val initialDelay = remainingWaitMs(sampleAfter, actionEnded, started)
         // A preview event can start sampling earlier. It is never counted as a stable sample.
         val earliest = maxOf(waitBeforeFrameMs, policy.initialWaitMs - previewLeadMs.coerceIn(0, policy.initialWaitMs))
         val floorDelay = remainingWaitMs(earliest, actionEnded, started)
@@ -67,11 +72,11 @@ class PostActionFrameCapture(
         if (actionEndedAtElapsedMs != null && floorDelay < initialDelay) {
             if (floorDelay > 0) waitMillis(floorDelay)
             coroutineContext.ensureActive()
-            val remaining = remainingWaitMs(minimumWait, actionEnded, elapsedMillis())
+            val remaining = remainingWaitMs(sampleAfter, actionEnded, elapsedMillis())
             previewWake = remaining > 0 && awaitPreview(remaining)
             coroutineContext.ensureActive()
             if (!previewWake) {
-                val fallback = remainingWaitMs(minimumWait, actionEnded, elapsedMillis())
+                val fallback = remainingWaitMs(sampleAfter, actionEnded, elapsedMillis())
                 if (fallback > 0) waitMillis(fallback)
             }
         } else waitMillis(initialDelay)
@@ -148,10 +153,10 @@ class PostActionFrameCapture(
         val decisionChange = if (policy.lateChangeProbeMs > 0 && (stable || localized)) changedFromDecision() else null
         val probeLateChange = decisionChange != null && (decisionChange >= policy.newViewChangedFraction ||
             decisionChange < policy.quietViewChangedFraction)
-        // Only a verified, stable new view can overlap the optional late-content
-        // check with inference. A quiet non-response still needs synchronous recovery.
+        // A caller with a decision-time validation gate can also check a quiet
+        // non-response during inference. No decision may escape before that check.
         val deferred = probeLateChange && effective.stable && stable && waitBeforeFrameMs == 0L &&
-            checkNotNull(decisionChange) >= policy.newViewChangedFraction &&
+            (checkNotNull(decisionChange) >= policy.newViewChangedFraction || policy.allowQuietProbeOverlap) &&
             deferNewViewProbe(frame, verifiedAt + policy.lateChangeProbeMs)
         if (probeLateChange && !deferred) {
             // The decision comparison also observes the screen after verification.

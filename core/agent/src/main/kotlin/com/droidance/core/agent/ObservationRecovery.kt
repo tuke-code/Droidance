@@ -5,6 +5,10 @@ package com.droidance.core.agent
 
 import com.droidance.core.agent.*
 
+import com.droidance.core.agent.event.ActionDeliveryEvidence
+import com.droidance.core.agent.event.GoalProgressEvidence
+import com.droidance.core.agent.event.StateTransitionEvidence
+import com.droidance.core.agent.event.ToolExecutionResult
 import com.droidance.core.agent.tools.ScreenTargetPixels
 import com.droidance.core.agent.tools.DeviceToolNames
 import com.droidance.core.agent.tools.UnifiedDeviceToolProtocol
@@ -59,7 +63,18 @@ data class ObservationRecoveryPolicy(
 }
 
 /** Blocks exhausted methods, never terminates the task. Similar pixels are not semantic success. */
-class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
+class ObservationRecovery(
+    private val policy: ObservationRecoveryPolicy,
+    private val liveOperations: Set<String> = emptySet()
+) {
+    /** Short-lived evidence only, scoped to one uninterrupted display and turn. */
+    private data class LiveReceipt(
+        val observation: String,
+        val signature: ScreenChangeSignature,
+        val prefix: List<JsonObject>
+    )
+
+    private var liveReceipt: LiveReceipt? = null
     private data class Attempt(
         val fingerprint: Long,
         val firstObservationId: String,
@@ -160,6 +175,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     }
 
     fun reset() {
+        liveReceipt = null
         pixels = ScreenTargetPixels(null)
         coordinateResolver = null
         sessionIdentity = null
@@ -184,6 +200,7 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         // Different image geometry cannot settle an action on the previous geometry.
         // Preserve settled attempts so inspecting a crop cannot erase them.
         if (this.scope != scope) {
+            liveReceipt = null
             current?.stationarySteps?.clear()
             current?.pending = emptyList()
             current?.drags?.clear()
@@ -197,6 +214,19 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         if (changeSignature == null || history.signature?.changedFraction(changeSignature, policy.effectChannelDelta)
                 ?.let { it <= policy.revisitSameFraction } != true) {
             history.stationarySteps.clear()
+        }
+        // Compare to the original pre-input samples, so gradual changes cannot accumulate
+        // into a new view while keeping a stale delivery active.
+        liveReceipt?.let { receipt ->
+            if (frameHash == null || changeSignature == null || history.frameSize != frameSize ||
+                receipt.signature.changedFraction(changeSignature, policy.effectChannelDelta)
+                    ?.let { it <= policy.revisitSameFraction } != true ||
+                receipt.prefix.any { action ->
+                    val x = (action["x"] as? JsonPrimitive)?.intOrNull
+                    val y = (action["y"] as? JsonPrimitive)?.intOrNull
+                    x != null && y != null && !receipt.signature.unchangedAround(changeSignature,
+                        x, y, policy.coordinateTolerance, policy.effectChannelDelta)
+                }) liveReceipt = null
         }
         history.frameHash = frameHash
         history.frameSize = frameSize
@@ -632,7 +662,38 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         }
     }
 
+    private fun recordLiveDelivery(history: ScopeHistory, actions: List<JsonObject>, result: ToolExecutionResult) {
+        if (liveOperations.isEmpty()) return
+        liveReceipt = null
+        val evidence = result.actionEvidence
+        if (evidence?.goalProgress == GoalProgressEvidence.GOAL_PROGRESS ||
+            evidence?.transition == StateTransitionEvidence.STATE_CHANGED) return
+        // A failed batch can have a completed prefix. An attempted index alone proves nothing.
+        val completed = result.metrics["batch_completed_actions"]?.toInt()
+            ?: if (actions.size == 1 && evidence?.delivery == ActionDeliveryEvidence.ACTION_DELIVERED) 1 else return
+        if (completed !in 1..actions.size ||
+            result.metrics["batch_requested_actions"]?.let { it != actions.size.toLong() } == true) return
+        val prefix = actions.take(completed)
+        if (prefix.any { (it["op"] as? JsonPrimitive)?.content !in liveOperations }) return
+        liveReceipt = LiveReceipt(history.observationId ?: return, history.signature ?: return, prefix)
+    }
+
+    private fun replay(tool: String, arguments: String): LiveReceipt? {
+        val receipt = liveReceipt ?: return null
+        if (receipt.observation == current?.observationId) return null
+        val proposed = failureActions(tool, arguments)
+        if (proposed.isEmpty()) return null
+        // Compare the leading steps only. A different first action can change focus or
+        // expose a different target at the same coordinates later in the group.
+        return receipt.takeIf {
+            receipt.prefix.zip(proposed).all { (left, right) ->
+                sameFailedMethod(left, right) && left["method"] == right["method"]
+            }
+        }
+    }
+
     fun blocked(tool: String, arguments: String): Boolean {
+        if (replay(tool, arguments) != null) return true
         if (blockedFailure(tool, arguments) != null || stalledDrag(tool, arguments) != null) return true
         val history = current ?: return false
         if (history.tapCycle.active && history.tapCycle.blocks(failureActions(tool, arguments))) return true
@@ -663,6 +724,14 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
     }
 
     fun recoveryFacts(tool: String, arguments: String): JsonObject {
+        replay(tool, arguments)?.let { receipt ->
+            return buildJsonObject {
+                put("live_delivered_prefix", receipt.prefix.size)
+                put("first_observation_ref", receipt.observation)
+                put("latest_observation_ref", current?.observationId)
+                put("goal_progress", "UNKNOWN")
+            }
+        }
         current?.tapCycle?.takeIf { it.active && it.blocks(failureActions(tool, arguments)) }?.let {
             return tapCycleFacts(it)
         }
@@ -738,9 +807,10 @@ class ObservationRecovery(private val policy: ObservationRecoveryPolicy) {
         if (UnifiedDeviceToolProtocol.isObservationOnlyAction(tool, arguments)) return
         val history = current ?: return
         if (tool == DeviceToolNames.SCREEN_ACT || tool == DeviceToolNames.ANDROID_ACT) {
+            val actions = failureActions(tool, arguments)
+            recordLiveDelivery(history, actions, result)
             val delivered = result.actionEvidence?.delivery == com.droidance.core.agent.event.ActionDeliveryEvidence.ACTION_DELIVERED
             if (delivered || result.tapCoordinates.isNotEmpty()) {
-                val actions = failureActions(tool, arguments)
                 val count = result.metrics["batch_attempted_actions"]?.toInt() ?: actions.size
                 val inputs = actions.filterNot {
                     (it["op"] as? JsonPrimitive)?.content in setOf("wait", "screenshot")

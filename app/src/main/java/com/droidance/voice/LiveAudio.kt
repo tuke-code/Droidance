@@ -5,7 +5,6 @@ package com.droidance.voice
 import android.annotation.SuppressLint
 import android.media.*
 import android.media.audiofx.AcousticEchoCanceler
-import android.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import java.util.concurrent.atomic.AtomicLong
@@ -69,10 +68,7 @@ internal class LiveAudio {
         }
     }
 
-    suspend fun record(rate: Int, speech: (Boolean) -> Unit, emit: (String) -> Unit) =
-        recordPcm(rate, speech) { emit(Base64.encodeToString(it, Base64.NO_WRAP)) }
-
-    /** The frame is reused after the callback returns. Offline ASR consumes it synchronously. */
+    /** The frame is reused after the callback returns. Consumers must copy any retained samples. */
     @SuppressLint("MissingPermission")
     suspend fun recordPcm(rate: Int, speech: (Boolean) -> Unit, emit: (ByteArray) -> Unit) {
         val chunk = ByteArray(rate / 50 * 2)

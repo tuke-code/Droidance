@@ -558,9 +558,27 @@ class ToolExecutor @Inject constructor(
                                     frame.displayId == deviceBackend.activeDisplayId &&
                                     System.currentTimeMillis() - frame.capturedAtMs in 0..observationSession.postActionReusableFrameTtlMs()
                                 } == true
-                            } ?: observationSession.captureBoundedObservation(groupCapturePolicy, frameWaitMs,
-                                onCapture = { captureSamples++ }, actionEndedAtElapsedMs = batchProgress.lastActionEndedAtElapsedMs,
-                                priorFrame = decisionBefore.takeIf { result.executionStatus == ToolExecutionStatus.SUCCEEDED })
+                            } ?: run {
+                                val prior = decisionBefore.takeIf { result.executionStatus == ToolExecutionStatus.SUCCEEDED }
+                                suspend fun capture(candidate: (DeviceScreenFrame) -> Unit) =
+                                    observationSession.captureBoundedObservation(groupCapturePolicy, frameWaitMs,
+                                        onCapture = { captureSamples++ }, actionEndedAtElapsedMs = batchProgress.lastActionEndedAtElapsedMs,
+                                        priorFrame = prior, onNativeFrame = candidate)
+                                if (coroutineContext[com.droidance.core.agent.LiveInput] != null &&
+                                    prior?.imageBase64 != null && autoCaptureAfterTool && capabilityRegistry.current().visionProviderAvailable
+                                ) {
+                                    // Start one JPEG during verification. Publication below uses the
+                                    // selected frame's own cache, including any required tap overlay.
+                                    prepareCollectionFrame(
+                                        capture = ::capture,
+                                        selected = { reusablePostActionFrame },
+                                        prepare = { frame -> observationSession.prepareVisionFrame(frame) },
+                                        onPrepared = { matched ->
+                                            observationTiming.add("live_feedback_prepared", if (matched) 1L else 0L)
+                                        }
+                                    ).first
+                                } else capture {}
+                            }
                         }.also { captureDuration = SystemClock.elapsedRealtime() - captureStarted }
                     }
                     result = result.copy(metrics = result.metrics + mapOf(

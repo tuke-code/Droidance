@@ -242,7 +242,9 @@ internal class TaskTurnSession(
     val recoveryPolicy = Json.decodeFromString<ObservationRecoveryPolicy>(
         ruleConfigManager.readMarkdownSection("observation_recovery.md", "policy")
     ).also { it.validate() }
-    val observationRecovery = ObservationRecovery(recoveryPolicy)
+    val observationRecovery = ObservationRecovery(recoveryPolicy, if (onStreamContent is LiveVoiceStream)
+        Json.decodeFromString<Set<String>>(ruleConfigManager.readMarkdownSection("live_recovery.md", "guarded_operations"))
+    else emptySet())
     val userWallMinutes = ruleConfigManager.taskWallMinutes()
     val maxDeviceTaskWallMs = if (userWallMinutes > 0) {
         userWallMinutes * 60_000L

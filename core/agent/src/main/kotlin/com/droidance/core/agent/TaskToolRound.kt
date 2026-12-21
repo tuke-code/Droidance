@@ -748,10 +748,10 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                             retryable = false,
                             details = buildJsonObject {
                                 put("tool", JsonPrimitive(tc.name))
-                                put("repetition_facts", observationRecovery.recoveryFacts(tc.name, tc.arguments))
-                                put("recovery_condition", JsonPrimitive(ruleConfigManager.readMarkdownSection(
-                                    "observation_recovery.md", "feedback"
-                                )))
+                                val facts = observationRecovery.recoveryFacts(tc.name, tc.arguments)
+                                put("repetition_facts", facts)
+                                val document = if ("live_delivered_prefix" in facts) "live_recovery.md" else "observation_recovery.md"
+                                put("recovery_condition", JsonPrimitive(ruleConfigManager.readMarkdownSection(document, "feedback")))
                             }
                         )
                     } else if (planRejectionCode == null && exactRepeatEligible &&

@@ -11,8 +11,9 @@ internal suspend fun recognizeLocally(
     onSpeech: () -> Unit,
     onQuiet: () -> Unit,
     partial: ((String) -> Unit)?,
+    onEmpty: () -> Unit,
     finalText: (String) -> Unit
 ) {
     check(LocalModel.installed(context))
-    recognizeSenseVoice(context, audio::recordPcm, ready, onSpeech, finalText, partial, onQuiet)
+    recognizeSenseVoice(context, audio::recordPcm, ready, onSpeech, finalText, partial, onQuiet, onEmpty)
 }

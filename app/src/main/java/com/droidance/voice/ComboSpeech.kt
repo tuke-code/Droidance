@@ -3,7 +3,6 @@
 package com.droidance.voice
 
 import android.content.Context
-import android.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flowOf
@@ -23,16 +22,18 @@ internal suspend fun listenSpeech(
     onSpeech: () -> Unit = {},
     visible: () -> Boolean = { true },
     live: Boolean = false,
-    onQuiet: () -> Unit = {}
+    onQuiet: () -> Unit = {},
+    onEmpty: () -> Unit = {}
 ): Unit = withContext(Dispatchers.IO) {
-    if (settings.inputSource == SYSTEM_VOICE) {
-        recognizeSystem(context, visible, onQuiet, ready, onSpeech, partial, finalText)
+    val source = settings.effectiveInput(context)
+    if (source == SYSTEM_VOICE) {
+        recognizeSystem(context, visible, onQuiet, ready, onSpeech, partial, finalText, onEmpty)
         return@withContext
     }
     val audio = LiveAudio()
-    if (settings.inputSource == LOCAL_VOICE) {
+    if (source == LOCAL_VOICE) {
         val draft = if (live) { text: String -> if (visible()) partial(text) } else null
-        recognizeLocally(context, audio, ready, onSpeech, onQuiet, draft) {
+        recognizeLocally(context, audio, ready, onSpeech, onQuiet, draft, onEmpty) {
             check(visible())
             finalText(it)
         }
@@ -41,11 +42,11 @@ internal suspend fun listenSpeech(
     val endpoint = checkNotNull(settings.recognition)
     val provider = settings.streamProvider
     if (provider != null) {
-        val speech = StreamSpeech(provider, endpoint, partial, finalText)
+        val speech = StreamSpeech(provider, endpoint, partial, finalText, onEmpty = onEmpty)
         speech.run {
             ready()
             launch {
-                audio.record(CloudSpeech.RATE, { if (it) onSpeech() else onQuiet() }) {
+                audio.recordPcm(CloudSpeech.RATE, { if (it) onSpeech() else onQuiet() }) {
                     check(visible())
                     speech.send(it)
                 }
@@ -53,7 +54,7 @@ internal suspend fun listenSpeech(
         }
     } else {
         val clips = Channel<ShortArray>(2)
-        val buffer = ComboUtterance(tailFrames = if (live) 16 else 24)
+        val buffer = ComboUtterance(tailFrames = if (live) 12 else 24)
         ready()
         launch {
             for (clip in clips) {
@@ -62,15 +63,15 @@ internal suspend fun listenSpeech(
                 val result = CloudSpeech.send(request, 128 * 1024L)
                 val transcript = Json.parseToJsonElement(result.decodeToString()).jsonObject.getValue("text").jsonPrimitive
                 check(transcript.isString && visible())
-                if (transcript.content.isNotBlank()) finalText(transcript.content.trim())
+                if (transcript.content.isNotBlank()) finalText(transcript.content.trim()) else onEmpty()
             }
         }
-        audio.record(CloudSpeech.RATE, { speaking ->
+        audio.recordPcm(CloudSpeech.RATE, { speaking ->
             if (speaking) onSpeech() else onQuiet()
             buffer.speech(speaking)
         }) {
             check(visible())
-            buffer.append(Base64.decode(it, Base64.NO_WRAP))?.let { clip ->
+            buffer.append(it)?.let { clip ->
                 check(clips.trySend(clip).isSuccess)
             }
         }
@@ -122,8 +123,8 @@ internal class ComboUtterance(
             return null
         }
         tail--
-        // Overlap decoding with the last 160 ms of quiet. Never submit a preview.
-        if (tail == 8 && !overflow) preview?.invoke(samples.copyOf(size))
+        // Overlap decoding with up to 160 ms of quiet. Never submit a preview.
+        if (tail == minOf(8, tailFrames - 1) && !overflow) preview?.invoke(samples.copyOf(size))
         if (tail > 0) return null
         if (overflow) preview?.invoke(null)
         recording = false

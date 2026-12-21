@@ -16,9 +16,10 @@ internal class RecognitionProtocol(
     private val endpoint: SpeechEndpoint,
     private val onPartial: (String) -> Unit,
     private val onFinal: (String) -> Unit,
-    private val onStable: (String) -> Unit
+    private val onStable: (String) -> Unit,
+    private val onEmpty: () -> Unit = {}
 ) {
-    private val soniox = SonioxStream(onPartial, onFinal, onStable)
+    private val soniox = SonioxStream(onPartial, onFinal, onStable, onEmpty)
     private val completed = mutableSetOf<String>()
     private val buffered = Buffer()
     private var lastEnd = -1L
@@ -144,7 +145,7 @@ internal class RecognitionProtocol(
         preview = ""
         prefix = ""
         check(words.length <= 16384)
-        if (words.isNotBlank()) onFinal(words.trim())
+        if (words.isNotBlank()) onFinal(words.trim()) else onEmpty()
     }
 
     private fun qwenEvent(frame: JsonObject) {
