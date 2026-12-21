@@ -794,7 +794,8 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         val parts = nativeArgs.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         if (binding.displayId == 0 && !clearTarget(binding, parts.getOrNull(1)?.toIntOrNull()
                 ?: return invalid("Missing X"), parts.getOrNull(2)?.toIntOrNull() ?: return invalid("Missing Y")))
-            return invalid("Main controls moved. Observe the screen again.")
+            return CommandResult(false, "Main target unavailable before injection. Observe the screen again.",
+                values = mapOf("diagnosticCode" to "PRE_ACTION_TARGET_OCCLUDED"))
         return when (parts.firstOrNull()) {
             "tap" -> if (parts.size >= 3) {
                 callBound("tap", binding) {

@@ -253,9 +253,12 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
         val clean = PublicAssistantText.sanitize(text).trim()
         if (clean.isNotBlank()) onStreamContent(AssistantStreamChunk(clean, durableRound.scope.roundId, liveReport = true))
     }
-    if (firstDeviceRound && durablePreparedExecution.roundPlan.selectedCalls.isNotEmpty()) {
-        durablePublicBlocks.firstOrNull()?.let { publishLiveReport(it) }
+    val liveUpdate = durablePublicBlocks.firstOrNull()?.takeIf {
+        interventionReply == null && durablePreparedExecution.roundPlan.selectedCalls.isNotEmpty() &&
+            (firstDeviceRound || (onStreamContent is LiveVoiceStream && deviceToolSelected &&
+                toolCalls.none { call -> call.name == com.droidance.core.agent.tools.ReportResultTool.NAME }))
     }
+    liveUpdate?.let { publishLiveReport(it) }
 
     fun hasGroundedExecution(): Boolean {
         return executionToolCalls > 0 || evidenceLedger.hasEvidence()
@@ -586,6 +589,26 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                 attachments = attachments
             )
             settledSelectedCalls += call.callId
+            if (succeeded && toolCall.name in setOf("notes", "workspace")) {
+                val args = Json.parseToJsonElement(toolCall.arguments) as? JsonObject
+                if ((toolCall.name == "notes" && (args?.get("text") as? JsonPrimitive)?.content?.isNotBlank() == true) ||
+                    (toolCall.name == "workspace" && args?.get("op") == JsonPrimitive("records"))) {
+                    observationRecovery.recordCheckpoint()
+                }
+            }
+            if (succeeded && onStreamContent is LiveVoiceStream &&
+                toolCall.name == com.droidance.core.agent.tools.NotesTool.NAME) {
+                val stage = com.droidance.core.agent.tools.NotesTool.parsePlan((output.data as? JsonObject)?.get("plan"))
+                    ?.firstOrNull { it.status == "in_progress" }?.step
+                if (stage != null && stage != announcedStage) {
+                    announcedStage = stage
+                    if (liveUpdate == null && interventionReply == null) {
+                        val label = PublicAssistantText.sanitize(stage).trim()
+                        if (label.isNotEmpty()) onStreamContent(AssistantStreamChunk(label, scope.roundId,
+                            liveReport = true, liveStage = true))
+                    }
+                }
+            }
             if (succeeded && toolCall.name == com.droidance.core.agent.tools.ReportResultTool.NAME) {
                 com.droidance.core.agent.tools.ReportResultTool.text(toolCall.arguments)?.let { publishLiveReport(it) }
             }
@@ -741,16 +764,18 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                     selectedCall?.contract?.binding == ToolBinding.DEVICE_BOUND &&
                         selectedCall.contract.effect == ToolEffect.STATE_CHANGING &&
                         repeatObservationKey != null
+                val reversal = if (planRejectionCode == null) observationRecovery.interceptScroll(tc.name, tc.arguments) else null
                 val exactActionRepeatBlockResult =
-                    if (planRejectionCode == null && observationRecovery.blocked(tc.name, tc.arguments)) {
+                    if (planRejectionCode == null && (reversal != null || observationRecovery.blocked(tc.name, tc.arguments))) {
                         ToolProtocolResult.notExecuted(
                             code = "OBSERVATION_RECOVERY_REQUIRED",
                             retryable = false,
                             details = buildJsonObject {
                                 put("tool", JsonPrimitive(tc.name))
-                                val facts = observationRecovery.recoveryFacts(tc.name, tc.arguments)
+                                val facts = reversal ?: observationRecovery.recoveryFacts(tc.name, tc.arguments)
                                 put("repetition_facts", facts)
                                 val (document, section) = when {
+                                    reversal != null -> "live_recovery.md" to "scroll_recovery"
                                     "repeated_route_taps" in facts -> "live_recovery.md" to "route"
                                     "live_delivered_prefix" in facts -> "live_recovery.md" to "feedback"
                                     else -> "observation_recovery.md" to "feedback"

@@ -363,6 +363,7 @@ class AgentRuntime @Inject constructor(
                 conversationId = currentConversationId.value,
                 kind = UserInteractionKind.DEVICE_TAKEOVER,
                 reason = reason.trim(),
+                turnId = activeDurableTurn?.scope?.turnId,
                 requestedAtMs = System.currentTimeMillis()
             )
             _userInteractionRequest.value = request
@@ -488,6 +489,7 @@ class AgentRuntime @Inject constructor(
             conversationId = currentConversationId.value,
             kind = UserInteractionKind.PERMISSION,
             reason = request.reason,
+            turnId = activeDurableTurn?.scope?.turnId,
             requestedAtMs = request.requestedAtMs
         )
         _userInteractionRequest.value = interaction
@@ -746,8 +748,11 @@ class AgentRuntime @Inject constructor(
 
     @Synchronized
     fun mainControl(turnId: String, resume: Boolean): Boolean {
-        if (activeDurableTurn?.scope?.turnId != turnId || _currentTaskExecutionSpace.value != ExecutionSpace.MAIN_SCREEN ||
-            _userInteractionRequest.value?.state == UserInteractionState.PENDING) return false
+        if (activeDurableTurn?.scope?.turnId != turnId ||
+            _currentTaskExecutionSpace.value != ExecutionSpace.MAIN_SCREEN) return false
+        val pending = _userInteractionRequest.value?.takeIf { it.state == UserInteractionState.PENDING }
+        if (pending != null && (!resume || pending.kind != UserInteractionKind.DEVICE_TAKEOVER ||
+                pending.turnId != turnId)) return false
         if (resume) return resumeManualTakeover()
         if (!_isPaused.value) pauseForManualControl(appContext.getString(R.string.manual_takeover_user_paused_action))
         return _isPaused.value

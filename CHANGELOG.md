@@ -15,6 +15,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Live acknowledges requests, announces milestones and speaks handover prompts. Resume a manual handover from the voice controls. Screen tasks retain the current stage and flag repeated scroll reversals.
 - Live checks changes near taps, detects repeated navigation and shortens long visual histories. Incomplete crop requests can be corrected without restarting the task. Main-screen controls avoid blocking unrelated touches.
 - Live skips repeated speech results and blocks repeated taps or text entry on an unchanged screen. Screen checks overlap with image preparation. Live also checks for Android on-device recognition and uses an installed offline model when the system service is missing.
 - Live prepares the screen while you speak, starts routine actions with less reasoning on supported models and streams compatible voice replies. Speaking again can pause queued inputs. Long-press the caption to check response times.

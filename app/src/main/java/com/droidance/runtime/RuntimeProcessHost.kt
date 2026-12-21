@@ -175,6 +175,7 @@ object RuntimeProcessHost {
                 putParcelableArrayList("chunks", ArrayList(chunks.map { chunk -> Bundle().apply {
                     putString("text", chunk.text); putString("round", chunk.roundId)
                     putBoolean("liveReport", chunk.liveReport)
+                    putBoolean("liveStage", chunk.liveStage)
                 } }))
                 if (cursor + chunks.size == baseOffset + buffer.size) putString("result", result)
             }

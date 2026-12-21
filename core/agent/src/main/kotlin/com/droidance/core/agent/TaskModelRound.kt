@@ -637,6 +637,12 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         observationRecovery.failedMethodHistory().takeIf { it.isNotEmpty() }?.let {
             "<failed_delivery_methods>\n$it\n</failed_delivery_methods>"
         },
+        observationRecovery.tapRecurrence()?.let {
+            "$it\n" + ruleConfigManager.readMarkdownSection("live_recovery.md", "tap_recurrence")
+        },
+        observationRecovery.scrollFacts()?.let {
+            "$it\n" + ruleConfigManager.readMarkdownSection("live_recovery.md", "scroll")
+        },
         observationRecovery.navigationFacts().takeIf { it.isNotEmpty() }?.let {
             "<navigation_repetition>\n$it\n" +
                 ruleConfigManager.readMarkdownSection("observation_recovery.md", "navigation_facts") +
@@ -644,7 +650,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         },
         if (!slimVisualTail && (progressReview || executionProgressForRound.reviewDue(taskExecutionPolicy)))
             ruleConfigManager.readMarkdownSection("workspace.md", "execution_review_advisory") else null,
-        if (!slimVisualTail && workspaceBrowsingFacts.reviewDue(workspaceContextPolicy) && progressReview)
+        if (workspaceBrowsingFacts.reviewDue(workspaceContextPolicy) && (progressReview || observationRecovery.scrollFacts() != null))
             ruleConfigManager.readMarkdownSection("workspace.md", "browsing_review") else null,
         executionMutationBlock?.takeIf { restrictMutations }?.let { code ->
             "<execution_checkpoint>" + buildJsonObject {
@@ -652,7 +658,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 put("instruction", JsonPrimitive(ruleConfigManager.readMarkdownSection("workspace.md", "execution_checkpoint")))
             } + "</execution_checkpoint>"
         },
-        workspaceBrowsingFacts.takeIf { !slimVisualTail && (it.browseCallsSinceRecordChange > 0 || it.deviceCallsSinceRecordChange > 0) }?.let {
+        workspaceBrowsingFacts.takeIf { it.browseCallsSinceRecordChange > 0 || (!slimVisualTail && it.deviceCallsSinceRecordChange > 0) }?.let {
             "<workspace_browsing_facts>\n${it.facts()}\n</workspace_browsing_facts>"
         }).joinToString("\n")
     // Without a checkpoint or a focused projection, every settled call and receipt is already
@@ -1199,7 +1205,10 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                     com.droidance.core.model.llm.ModelDiagnosticScope(it.threadId, it.turnId, it.roundId)
                 },
                 requestPlan = streamRequestPlan,
-                reasoningEffort = reasoningControl.effortFor(focusedRound = elevateReasoning),
+                reasoningEffort = reasoningControl.effortFor(focusedRound = elevateReasoning,
+                    routineVisual = visualWindow && !progressReview && !restrictMutations &&
+                        modelOutputTruncations == 0 && !memory.lastDeviceActionStalled &&
+                        previousReasoningMetadata["reasoning_suggestion_status"] !in setOf("accepted", "unchanged")),
                 messages = messagesForLLM,
                 tools = toolsForRound,
                 systemPrompt = systemPrompt,

@@ -4,6 +4,9 @@ package com.droidance.voice
 
 import android.content.Context
 import android.os.Bundle
+import com.droidance.R
+import com.droidance.core.agent.UserInteractionKind
+import com.droidance.core.agent.UserInteractionState
 import com.droidance.core.agent.MessageSource
 import com.droidance.core.agent.TurnRequest
 import com.droidance.core.agent.device.ExecutionSpace
@@ -53,9 +56,27 @@ internal class ComboSession(
                 check(visible())
                 stream?.warmup()
                 bind(request.requestId)
+                val prompts = launch {
+                    client.userInteractionRequest.filterNotNull().filter {
+                        it.turnId == "turn:" + request.requestId && it.state == UserInteractionState.PENDING
+                    }.distinctUntilChangedBy { it.requestId }.collect { prompt ->
+                        val message = when (prompt.kind) {
+                            UserInteractionKind.DEVICE_TAKEOVER ->
+                                context.getString(R.string.live_takeover_prompt, prompt.reason)
+                            UserInteractionKind.HIGH_RISK_CONFIRMATION -> context.getString(R.string.live_approval_prompt)
+                            UserInteractionKind.PERMISSION -> context.getString(R.string.live_permission_prompt)
+                            UserInteractionKind.CHOICE -> prompt.reason
+                        }
+                        turns.report(request.requestId, message, prompt.requestId, urgent = true)
+                    }
+                }
                 try {
                     val result = client.conversation(thread, request, { chunk ->
-                        if (chunk.liveReport) turns.report(request.requestId, chunk.text, chunk.roundId)
+                        if (chunk.liveReport) {
+                            val message = if (chunk.liveStage) context.getString(R.string.live_next_stage, chunk.text)
+                                else chunk.text
+                            turns.report(request.requestId, message, chunk.roundId, stage = chunk.liveStage)
+                        }
                     }, started, control, timing::delivered)
                     when {
                         result.modelRequestFailed || result.status == "error" -> { caption(failed); null }
@@ -65,7 +86,7 @@ internal class ComboSession(
                 } catch (error: Exception) {
                     client.send("cancelTurn", Bundle().apply { putString("turnId", "turn:" + request.requestId) })
                     throw error
-                } finally { timing.finished(); bind(null) }
+                } finally { prompts.cancel(); timing.finished(); bind(null) }
             },
             steer = { id, text ->
                 check(visible())
@@ -110,6 +131,7 @@ internal class ComboSession(
             } },
             finishSpeech = { stream?.finish() },
             submitted = { text -> caption(text); timing.submitted() },
+            acknowledge = { context.getString(if (it) R.string.live_received_ack else R.string.live_listening_ack) },
             allowInterrupt = settings.allowInterrupt,
             speak = { reply ->
                 check(visible())
@@ -177,10 +199,13 @@ internal class ComboTurns(
     private val streamText: ((String) -> Unit)? = null,
     private val finishSpeech: () -> Unit = {},
     private val submitted: (String) -> Unit = {},
+    private val acknowledge: ((Boolean) -> String)? = null,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }
 ) {
     private sealed interface Event {
-        data class Report(val id: String, val text: String, val round: String?) : Event
+        data class Report(val id: String, val text: String, val round: String?, val urgent: Boolean,
+                          val stage: Boolean) : Event
+        data class Ack(val id: String, val revision: Long, val steer: Boolean) : Event
         data object Cut : Event
         data class Speech(val text: String?) : Event
         data class Stable(val id: String, val text: String) : Event
@@ -191,8 +216,8 @@ internal class ComboTurns(
     }
     private val events = Channel<Event>(Channel.UNLIMITED)
 
-    fun report(id: String, text: String, round: String? = null) {
-        events.trySend(Event.Report(id, text, round))
+    fun report(id: String, text: String, round: String? = null, urgent: Boolean = false, stage: Boolean = false) {
+        events.trySend(Event.Report(id, text, round, urgent, stage))
     }
     fun onset() { events.trySend(Event.Speech(null)) }
     fun partial(text: String) { if (text.isNotBlank()) events.trySend(Event.Speech(text.trim())) }
@@ -249,6 +274,17 @@ internal class ComboTurns(
         // always wins, including an intentional repetition of the same words.
         var lastFinal: String? = null
         var acceptedAt = 0L
+        var revision = 0L
+        var ack: Job? = null
+        var lastAckAt: Long? = null
+        fun scheduleAck(id: String, steer: Boolean) {
+            if (acknowledge == null || lastAckAt?.let { nowMs() - it < 4500 } == true) return
+            val token = revision
+            ack = launch {
+                delay(600)
+                events.send(Event.Ack(id, token, steer))
+            }
+        }
         for (event in events) {
             if (event is Event.Speech && event.text == null) lastFinal = null
             if (event is Event.Final) {
@@ -260,6 +296,11 @@ internal class ComboTurns(
                 lastFinal = event.text
                 acceptedAt = at
                 submitted(event.text)
+            }
+            if (event is Event.Final || event is Event.Speech || event is Event.Cut ||
+                event is Event.Finished || (event is Event.Report && event.id == active)) {
+                revision++
+                ack?.cancel()
             }
             // An acoustic onset can pause device work, but noise alone must never discard a reply.
             if (event is Event.Cut || event is Event.Final ||
@@ -313,8 +354,24 @@ internal class ComboTurns(
                 sentDraft = false
             }
             when (event) {
+                is Event.Ack -> {
+                    if (event.id == active && event.revision == revision && !interrupted && held == null) {
+                        lastAckAt = nowMs()
+                        enqueue(checkNotNull(acknowledge)(event.steer))
+                        finishSpeech()
+                    }
+                }
                 is Event.Report -> {
                     if (active != event.id) continue
+                    if (event.urgent) {
+                        playback.forEach { it.cancel() }
+                        playback.clear()
+                        interrupt()
+                        lastReport = ""
+                        lastRound = null
+                        interruptedRound = null
+                        interrupted = false
+                    }
                     if (interrupted) {
                         interruptedRound = event.round
                         continue
@@ -323,6 +380,7 @@ internal class ComboTurns(
                     val text = event.text.trim()
                     val prefix = if (event.round == lastRound) lastReport else ""
                     enqueue(text.removePrefix(prefix).trim())
+                    if (event.urgent || event.stage) finishSpeech()
                     lastReport = text
                     lastRound = event.round
                 }
@@ -335,7 +393,7 @@ internal class ComboTurns(
                         interrupted = target != active || !started.await() || !steer(target, event.text)
                         held?.let { hold(it, false) }
                         held = null
-                        if (interrupted) rejected()
+                        if (interrupted) rejected() else scheduleAck(target, true)
                         continue
                     }
                     interrupted = false
@@ -346,6 +404,7 @@ internal class ComboTurns(
                     val request = prepared?.let { fresh.copy(requestId = it) } ?: fresh
                     prepared = null
                     active = request.requestId
+                    scheduleAck(request.requestId, false)
                     val gate = CompletableDeferred<Boolean>()
                     started = gate
                     launch {

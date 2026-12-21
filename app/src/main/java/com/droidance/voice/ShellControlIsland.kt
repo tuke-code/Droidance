@@ -160,6 +160,8 @@ internal class ShellControlIsland(
                 displays.registerDisplayListener(listener, null)
                 resize()
                 var lastPaused: Boolean? = null
+                var layoutRetries = 0
+                var attached = false
                 for (change in changes) {
                     val size = android.graphics.Point()
                     display.getRealSize(size)
@@ -183,12 +185,15 @@ internal class ShellControlIsland(
                     val next = Rect(x, y, x + w, y + h)
                     val previous = bounds
                     val inactive = paused
-                    if (previous == next && lastPaused == inactive) continue
+                    if (layoutRetries == 0 && previous == next && lastPaused == inactive) continue
                     lastPaused = inactive
                     val corners = com.droidance.ui.overlay.DeviceCornerRadius.resolve(context).toPathRadii()
-                    if (previous == null) viewHost.setView(root, w, h) else {
-                        placement = Placement(previous, next)
-                        if (previous.width() != w || previous.height() != h) viewHost.relayout(w, h)
+                    if (previous != null) placement = Placement(previous, next)
+                    if (!attached) {
+                        viewHost.setView(root, w, h)
+                        attached = true
+                    } else if (layoutRetries > 0 || previous?.width() != w || previous.height() != h) {
+                        viewHost.relayout(w, h)
                     }
                     val child = checkNotNull(viewHost.surfacePackage)
                     try {
@@ -202,7 +207,15 @@ internal class ShellControlIsland(
                                 putBoolean("paused", inactive)
                             })
                         }
+                    } catch (invalid: IllegalArgumentException) {
+                        // Rotation can reach the two display listeners on different frames.
+                        // Re-measure only the overlay, never retry the underlying input.
+                        if (++layoutRetries > 3) throw invalid
+                        delay(48)
+                        resize()
+                        continue
                     } finally { child.release() }
+                    layoutRetries = 0
                     if (!closed) placement = Placement(next)
                 }
             } catch (cancel: CancellationException) {

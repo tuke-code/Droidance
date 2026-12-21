@@ -110,7 +110,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         status.setText(state)
         androidx.core.view.ViewCompat.setStateDescription(header, context.getString(state))
         mascot.dance = !paused && (!live || listening)
-        resume.visibility = if (!live && paused) VISIBLE else GONE
+        resume.visibility = if (paused) VISIBLE else GONE
         fun icon(button: ImageButton, off: Boolean, drawable: Int, description: Int) {
             button.isSelected = off
             button.setImageResource(drawable)
@@ -121,7 +121,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
             if (!live) R.string.voice_input else if (listening) R.string.island_mic_off else R.string.island_mic_on)
         icon(sound, !reading, if (reading) R.drawable.ic_live_sound else R.drawable.ic_live_mute,
             if (reading) R.string.voice_read_off else R.string.voice_read_on)
-        if (!live && paused) icon(resume, false, R.drawable.ic_overlay_play, R.string.voice_continue)
+        if (paused) icon(resume, false, R.drawable.ic_overlay_play, R.string.voice_continue)
     }
 
     private class IslandMascot(context: Context) : View(context) {

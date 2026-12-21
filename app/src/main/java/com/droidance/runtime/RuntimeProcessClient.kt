@@ -243,7 +243,7 @@ class RuntimeProcessClient @Inject constructor(
             if (progress.getBoolean("started") && !notified) { notified = true; started() }
             progress.getParcelableArrayList<Bundle>("chunks").orEmpty().forEach { chunk ->
                 stream(AssistantStreamChunk(chunk.getString("text").orEmpty(), chunk.getString("round"),
-                    chunk.getBoolean("liveReport")))
+                    chunk.getBoolean("liveReport"), chunk.getBoolean("liveStage")))
             }
             offset = progress.getInt("nextOffset", offset)
             progress.getString("error")?.let { throw IllegalStateException(it) }

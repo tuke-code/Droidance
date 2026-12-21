@@ -134,6 +134,7 @@ class ObservationRecovery(
     private class ScopeHistory(policy: ObservationRecoveryPolicy) {
         val tapCycle = TapCycleGuard(policy)
         val routeCycle = RouteCycleGuard(policy)
+        val scrolls = ScrollHistory(policy.maxOscillationCycles)
         val deadTaps = mutableListOf<DeadTap>()
         val drags = mutableListOf<Drag>()
         val stationarySteps = mutableListOf<List<String>>()
@@ -748,6 +749,16 @@ class ObservationRecovery(
         return actionKeys.any { (history.attempts[it.key]?.count ?: 0) >= policy.attempts }
     }
 
+    internal fun tapRecurrence() = current?.routeCycle?.recurrence()
+    internal fun scrollFacts() = current?.scrolls?.facts()
+    internal fun recordCheckpoint() = scopes.values.forEach {
+        it.scrolls.reset()
+        it.routeCycle.reset()
+    }
+    internal fun interceptScroll(tool: String, arguments: String): JsonObject? =
+        if (tool == DeviceToolNames.SCREEN_ACT && current?.scrolls?.facts() != null)
+            current?.scrolls?.intercept(failureActions(tool, arguments)) else null
+
     fun recoveryFacts(tool: String, arguments: String): JsonObject {
         routePeriod(tool, arguments)?.let { period ->
             return buildJsonObject {
@@ -842,6 +853,12 @@ class ObservationRecovery(
             val actions = failureActions(tool, arguments)
             recordLiveDelivery(history, actions, result)
             history.routeCycle.record(actions, result, history.signature, history.fingerprint)
+            if (result.actionEvidence?.goalProgress == GoalProgressEvidence.GOAL_PROGRESS) {
+                history.scrolls.reset()
+            } else if (result.executionStatus == com.droidance.core.agent.event.ToolExecutionStatus.SUCCEEDED &&
+                result.actionEvidence?.delivery == com.droidance.core.agent.event.ActionDeliveryEvidence.ACTION_DELIVERED) {
+                history.scrolls.record(actions)
+            }
             if (result.actionEvidence?.goalProgress == GoalProgressEvidence.GOAL_PROGRESS) {
                 routineEscalated = false
                 clearRounds = 0

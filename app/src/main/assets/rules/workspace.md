@@ -23,7 +23,7 @@ Carry distinct findings forward using `notes(text=...)` alongside actions. Keep 
 {"maxActiveChars":16000,"deviceChangesBeforeReview":6,"browsingOperations":{"screen_act":["scroll","swipe"]}}
 
 ## browsing_review
-Compare newly visible facts to saved findings. Pursue only missing requirements. If the requested scope is covered, finish.
+Reconcile the current screen with the saved stage before another action. If behind, update the plan and save a short checkpoint alongside the next grounded action. Include confirmed settings, the last visible anchor, count and missing facts. Keep confirmed controls unchanged. If the same path twice yields no new evidence, switch approach or explain the specific blocker. Finish when the requested scope is covered.
 
 ## record_recovery
 Inspect the reported record or storage issue and preserve supported findings. Repair a rejected findings write before navigating away when later work depends on those findings; a rejected write did not save them. Read the current version before a conflicting edit; expected_ref must identify the version being corrected. Retrieve journal entries or original sources only for missing history or uncertainty. A record change is working state, not proof of progress or permission to browse. Do not replay completed device actions to rebuild notes. If storage is unavailable, retain accessible sources and report the actual limitation.

@@ -16,6 +16,7 @@ class TaskRunMemory {
     private var beforeSteer: JsonObject? = null
     private val ledger = ArrayDeque<String>()
     private val actionSignatures = ArrayDeque<String>()
+    private var stage: String? = null
     private var callsSinceUpdate = 0
     private var lastRecordSequence = 0L
     private var frame = ""
@@ -48,6 +49,7 @@ class TaskRunMemory {
                 if (unresolved) put("effect_unknown", true)
             }
         }
+        stage = null
         progressReceipts.clear()
         lastRecordSequence = 0L
         unresolved = false
@@ -69,6 +71,16 @@ class TaskRunMemory {
                         runCatching { Json.parseToJsonElement(call.argumentsJson).jsonObject["op"] }.getOrNull() == JsonPrimitive("records"))
             )
         ) {
+            if (call.name == com.droidance.core.agent.tools.NotesTool.NAME) {
+                com.droidance.core.agent.tools.NotesTool.parsePlan((result.data as? JsonObject)?.get("plan"))?.let { steps ->
+                    stage = buildJsonObject {
+                        put("done", steps.count { it.status == "done" })
+                        put("total", steps.size)
+                        steps.firstOrNull { it.status == "in_progress" }?.let { put("current", it.step) }
+                        steps.firstOrNull { it.status == "pending" }?.let { put("pending", it.step) }
+                    }.toString()
+                }
+            }
             record(event.sequence)
         }
         if (call.binding != ToolBinding.DEVICE_BOUND || call.effect != ToolEffect.STATE_CHANGING) return
@@ -162,6 +174,9 @@ class TaskRunMemory {
     /** Compact, human-readable execution ledger so fast VLMs keep track of completed stages without parsing JSON. */
     fun renderLedger(hash: String = "", reviewDue: Boolean = false): String {
         val lines = mutableListOf<String>()
+        stage?.let { lines += "Last saved plan (model-authored): $it" }
+        if (callsSinceUpdate > 0) lines += "Device attempts since record: $callsSinceUpdate"
+        outcomes.lastOrNull()?.let { lines += "Latest device receipt: $it" }
         beforeSteer?.let { lines += "History before user update: $it" }
         earlierProgress().takeIf { it.isNotEmpty() }?.let { lines += "Earlier progress: ${JsonArray(it)}" }
         if (ledger.isNotEmpty()) {

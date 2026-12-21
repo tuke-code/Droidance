@@ -61,4 +61,10 @@
     <string name="voice_recognition_busy">麦克风或语音服务正忙，请关闭其他语音应用后重试。</string>
     <string name="voice_recognition_failed">系统识别失败，请检查系统的语音输入服务。</string>
     <string name="voice_recognition_fallback">安卓语音识别不可用，正在使用已安装的本地离线模型。系统服务恢复后自动切回。</string>
+    <string name="live_listening_ack">我在听。</string>
+    <string name="live_received_ack">收到。</string>
+    <string name="live_next_stage">接下来，%1$s。</string>
+    <string name="live_takeover_prompt">%1$s 回答或处理完后，点继续。</string>
+    <string name="live_permission_prompt">需要你在系统提示中确认权限。</string>
+    <string name="live_approval_prompt">这一步需要你授权。请打开对话查看并决定。</string>
 </resources>

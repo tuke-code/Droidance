@@ -15,6 +15,9 @@ import com.droidance.ui.viewmodel.ComposerPreferences
 import com.droidance.ui.viewmodel.composerModelPlan
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import com.droidance.core.agent.UserInteractionKind
+import com.droidance.core.agent.UserInteractionState
 
 /** Started only after per-session consent from a visible activity. Never restored by Android. */
 class LiveService : Service() {
@@ -109,7 +112,7 @@ class LiveService : Service() {
                         val configs = voiceProviders(this@LiveService).getEnabledConfigs()
                         check(configs.isNotEmpty())
                         val plan = composerModelPlan(ComposerPreferences(current), configs)
-                        ComboSession(this@LiveService, settings, client, thread, plan, control, { authorizedRequest = it },
+                        ComboSession(this@LiveService, settings, client, thread, plan, control, { authorizedRequest = it; scope.launch { render() } },
                             ::visible, ::updateCaption, getString(R.string.voice_stale),
                             getString(R.string.voice_synthesis_failed), getString(R.string.live_agent_failed), controls, timing).run(connected)
                     }
@@ -136,9 +139,19 @@ class LiveService : Service() {
             .addAction(Notification.Action.Builder(null, getString(R.string.live_stop), stop).build()).build())
     }
 
+    private fun resumableTurn(): String? {
+        val turn = authorizedRequest?.let { "turn:$it" } ?: return null
+        val request = client.userInteractionRequest.value ?: return null
+        return turn.takeIf { client.isPaused.value && request.turnId == turn &&
+            request.state == UserInteractionState.PENDING && request.kind == UserInteractionKind.DEVICE_TAKEOVER }
+    }
+
     private fun render() {
         val mic = controls.microphone.value
-        panel.render(mic, controls.speaker.value, false, when {
+        val paused = resumableTurn() != null
+        island.paused = paused
+        panel.render(mic, controls.speaker.value, paused, when {
+            paused -> R.string.voice_paused
             !connectedOnce -> R.string.live_connecting
             !mic -> R.string.island_muted
             else -> R.string.island_listening
@@ -156,6 +169,26 @@ class LiveService : Service() {
         panel.sound.setOnClickListener {
             controls.speaker.value = !controls.speaker.value
             render()
+        }
+        scope.launch {
+            combine(client.isPaused, client.userInteractionRequest) { _, _ -> Unit }.collect { render() }
+        }
+        panel.resume.setOnClickListener {
+            val turn = resumableTurn() ?: return@setOnClickListener
+            if (!visible()) return@setOnClickListener
+            panel.resume.isEnabled = false
+            scope.launch {
+                val resumed = withContext(Dispatchers.IO) {
+                    runCatching {
+                        visible() && resumableTurn() == turn && client.command("mainControl", android.os.Bundle().apply {
+                            putString("turnId", turn)
+                            putBoolean("resume", true)
+                        }).getBoolean("result")
+                    }.getOrDefault(false)
+                }
+                panel.resume.isEnabled = true
+                updateCaption(getString(if (resumed) R.string.manual_takeover_resumed_action else R.string.voice_stale))
+            }
         }
         panel.end.setOnClickListener { end() }
         render()

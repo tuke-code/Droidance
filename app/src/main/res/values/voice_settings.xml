@@ -61,4 +61,10 @@
     <string name="voice_recognition_busy">The microphone or recognizer is busy. Close other voice apps and retry.</string>
     <string name="voice_recognition_failed">System recognition failed. Check the voice input service in Settings.</string>
     <string name="voice_recognition_fallback">Android recognition is unavailable. Using the installed offline model until the system service is available again.</string>
+    <string name="live_listening_ack">I’m listening.</string>
+    <string name="live_received_ack">Got it.</string>
+    <string name="live_next_stage">Next, %1$s.</string>
+    <string name="live_takeover_prompt">%1$s Tap Continue after answering or taking over.</string>
+    <string name="live_permission_prompt">Please review the Android permission prompt.</string>
+    <string name="live_approval_prompt">This step needs your approval. Open the chat to review the request.</string>
 </resources>

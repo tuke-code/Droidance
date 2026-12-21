@@ -7,6 +7,7 @@ import com.droidance.core.agent.event.ActionDeliveryEvidence
 import com.droidance.core.agent.event.GoalProgressEvidence
 import com.droidance.core.agent.event.ToolExecutionResult
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlin.math.abs
@@ -15,7 +16,15 @@ import kotlin.math.abs
 internal class RouteCycleGuard(private val policy: ObservationRecoveryPolicy) {
     private data class Tap(val x: Int, val y: Int, val view: ScreenChangeSignature, val fingerprint: Long?)
     private val taps = ArrayDeque<Tap>()
-    val hasCandidate get() = taps.size >= 4
+    private var pendingEntry: Tap? = null
+    private val returned = ArrayDeque<Tap>()
+    val hasCandidate get() = taps.size >= 4 || returned.size >= 2
+
+    fun reset() {
+        taps.clear()
+        pendingEntry = null
+        returned.clear()
+    }
 
     private fun JsonObject.operation() = (get("op") as? JsonPrimitive)?.content
 
@@ -28,7 +37,7 @@ internal class RouteCycleGuard(private val policy: ObservationRecoveryPolicy) {
 
     fun record(actions: List<JsonObject>, result: ToolExecutionResult, view: ScreenChangeSignature?, fingerprint: Long?) {
         if (result.actionEvidence?.goalProgress == GoalProgressEvidence.GOAL_PROGRESS) {
-            taps.clear()
+            reset()
             return
         }
         val completed = result.metrics["batch_completed_actions"]?.toInt()
@@ -36,12 +45,26 @@ internal class RouteCycleGuard(private val policy: ObservationRecoveryPolicy) {
         if (completed == 0) return
         if (completed !in 1..actions.size ||
             result.metrics["batch_requested_actions"]?.let { it != actions.size.toLong() } == true) {
-            taps.clear()
+            reset()
             return
         }
         val inputs = actions.take(completed).filterNot { it.operation() in setOf("wait", "screenshot") }
+        if (inputs.isEmpty()) return
+        val input = inputs.singleOrNull()
+        if (input?.operation() == "press_key" && (input["key"] as? JsonPrimitive)?.content == "BACK") {
+            val entry = pendingEntry
+            if (entry != null) {
+                if (returned.size >= 2) returned.removeFirst()
+                returned.addLast(entry)
+            } else returned.clear()
+            pendingEntry = null
+            return
+        }
+        if (pendingEntry != null || input?.operation() != "click") returned.clear()
+        pendingEntry = null
         if (inputs.all { it.operation() in setOf("scroll", "swipe", "press_key") }) return
-        val next = inputs.singleOrNull()?.let { tap(it, view, fingerprint) } ?: return taps.clear()
+        val next = input?.let { tap(it, view, fingerprint) } ?: return reset()
+        pendingEntry = next
         if (taps.size >= policy.historyLimit) taps.removeFirst()
         taps.addLast(next)
     }
@@ -56,6 +79,17 @@ internal class RouteCycleGuard(private val policy: ObservationRecoveryPolicy) {
                 java.lang.Long.bitCount(fingerprint xor other.fingerprint) <= policy.maxFingerprintDistance)
     }
 
+    /** Location recurrence is advisory on dynamic pages. It cannot identify a control by itself. */
+    fun recurrence(): JsonObject? {
+        val recent = taps.lastOrNull() ?: return null
+        val hits = taps.count { it.near(recent, policy.coordinateTolerance) }
+        if (hits < policy.stationaryTapLimit) return null
+        return buildJsonObject {
+            put("last_tap_nearby_deliveries", JsonPrimitive(hits))
+            put("recent_taps", JsonPrimitive(taps.size))
+        }
+    }
+
     /** Two complete routes must agree before blocking a third entry at the same unchanged control. */
     fun period(actions: List<JsonObject>, view: ScreenChangeSignature?, fingerprint: Long?): Int? {
         if (!hasCandidate) return null
@@ -64,6 +98,7 @@ internal class RouteCycleGuard(private val policy: ObservationRecoveryPolicy) {
         val tolerance = policy.coordinateTolerance
         fun entry(t: Tap) = next.near(t, tolerance) && next.similar(t) &&
             next.view.unchangedAround(t.view, next.x, next.y, tolerance, policy.effectChannelDelta)
+        if (pendingEntry == null && returned.size == 2 && returned.all(::entry)) return 1
         return (2..minOf(4, taps.size / 2)).firstOrNull { period ->
             val start = taps.size - 2 * period
             val middle = start + period

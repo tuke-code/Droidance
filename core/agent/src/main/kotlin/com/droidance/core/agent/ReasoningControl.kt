@@ -23,13 +23,15 @@ data class ReasoningControlPolicy(
     /** Optional first Live decision only. Requires explicit model support. */
     val liveOpeningEffort: ReasoningEffort? = null,
     /** Default after a live decision unless the agent explicitly requests another level. */
-    val liveRoutineEffort: ReasoningEffort? = null
+    val liveRoutineEffort: ReasoningEffort? = null,
+    val visualRoutineEffort: ReasoningEffort? = null
 ) {
     fun validate() {
         require(adaptiveEfforts.isNotEmpty() && adaptiveEfforts.distinct() == adaptiveEfforts)
         require(ReasoningEffort.DEFAULT !in adaptiveEfforts && initialEffort in adaptiveEfforts)
         require(minimumDecisionsBetweenChanges >= 1)
         require(liveOpeningEffort == null || liveOpeningEffort in adaptiveEfforts)
+        require(visualRoutineEffort == null || visualRoutineEffort in adaptiveEfforts)
         require(liveRoutineEffort == null || liveRoutineEffort in adaptiveEfforts)
         require(focusedRoundMinimumEffort == null || focusedRoundMinimumEffort in adaptiveEfforts)
         require(subsequentDefaultEffort == null || subsequentDefaultEffort in adaptiveEfforts)
@@ -38,7 +40,12 @@ data class ReasoningControlPolicy(
     /** Restrict adaptive levels to those explicitly accepted by the active model. */
     fun effectiveFor(supported: Set<ReasoningEffort>): ReasoningControlPolicy {
         val filtered = adaptiveEfforts.filter { it in supported }
-        if (filtered.isEmpty()) return copy(liveOpeningEffort = null, liveRoutineEffort = null)
+        if (filtered.isEmpty()) return copy(liveOpeningEffort = null, liveRoutineEffort = null, visualRoutineEffort = null)
+        fun routine(target: ReasoningEffort?): ReasoningEffort? = when {
+            target in filtered -> target
+            target == ReasoningEffort.NONE && ReasoningEffort.MINIMAL in filtered -> ReasoningEffort.MINIMAL
+            else -> null
+        }
         val effectiveInitial = if (initialEffort in filtered) initialEffort
         else filtered.minBy { kotlin.math.abs(it.ordinal - initialEffort.ordinal) }
         val effectiveFocused = focusedRoundMinimumEffort?.let { floor ->
@@ -51,9 +58,10 @@ data class ReasoningControlPolicy(
         }
         return copy(
             initialEffort = effectiveInitial,
+            visualRoutineEffort = routine(visualRoutineEffort),
             adaptiveEfforts = filtered,
-            liveOpeningEffort = liveOpeningEffort?.takeIf { it in filtered },
-            liveRoutineEffort = liveRoutineEffort?.takeIf { it in filtered },
+            liveOpeningEffort = routine(liveOpeningEffort),
+            liveRoutineEffort = routine(liveRoutineEffort),
             focusedRoundMinimumEffort = effectiveFocused,
             subsequentDefaultEffort = effectiveSubsequent
         )
@@ -106,8 +114,10 @@ class ReasoningControl(private val policy: ReasoningControlPolicy, private val l
         (if (live && decisions == 0) policy.liveOpeningEffort else null) ?: effort
 
     /** A fixed preference always wins; agent mode raises focused rounds to the policy floor. */
-    fun effortFor(focusedRound: Boolean): ReasoningEffort {
+    fun effortFor(focusedRound: Boolean, routineVisual: Boolean = false): ReasoningEffort {
         fixedEffort?.let { return it }
+        if (!focusedRound && !live && routineVisual && decisions > 0 &&
+            effort == policy.subsequentDefaultEffort) policy.visualRoutineEffort?.let { return it }
         if (!focusedRound) return requestedEffort
         val floor = policy.focusedRoundMinimumEffort ?: return effort
         return if (floor.ordinal > effort.ordinal) floor else effort

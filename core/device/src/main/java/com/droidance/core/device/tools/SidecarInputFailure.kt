@@ -10,5 +10,6 @@ internal fun sidecarInputDiagnostic(result: VirtualSpaceSidecarBridge.CommandRes
     result.ok -> null
     result.inputPermissionDenied -> "INPUT_PERMISSION_DENIED"
     result.channelUnavailable -> "CHANNEL_DOWN"
+    result.values["diagnosticCode"] == "PRE_ACTION_TARGET_OCCLUDED" -> "PRE_ACTION_TARGET_OCCLUDED"
     else -> "INPUT_DELIVERY_FAILED"
 }

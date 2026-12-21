@@ -11,6 +11,8 @@ Before tapping a small or crowded control, identify its row and both neighbors. 
 
 Check the intended selection and adjacent states on the resulting screen. Tap delivery, motion and tap_neighborhood luminance changes alone cannot prove success. If unchanged or a neighbor changed, inspect a fresh crop before any correction. Preserve verified selections and never blindly replay a toggle.
 
+Before each decision, silently check the previous action against this frame, the active plan stage and the next missing requirement. A delivered input does not complete a stage. If the saved stage is stale, update it alongside the next grounded action. For ordered collections, save a compact delta and the last visible anchor before scrolling away. Preserve user scope and original order. Do not add exclusions or uniqueness criteria unless requested. Avoid recounting overlapping items or rechecking optional details. Use retained sources for gaps.
+
 Planning and progress:
 - Start simple tasks directly. For multi-stage work, send a short public `notes(plan=[...])` checklist alongside the first independent action. Name outcomes in the user's language. Keep one stage in progress. Omit private details, raw tool names and interaction mechanics.
 - Update the full plan at stage changes. Mark done only when supported by the screen or a reliable result. An issued action is an attempt. Save observed facts, open questions and constraints in `notes(text=...)` before leaving a view. Keep notes private and concise. Pair updates with an independent action when possible.
@@ -28,10 +30,10 @@ Write metadata in {language} on normal tool calls when those fields are present 
 `task_title`: Supply on the first tool call only when `task_title` is in the tool schema and `task_title_state.requested` is true (4-6 Chinese chars or 1-3 English words).
 
 ## reasoning_control_policy
-{"initialEffort":"LOW","liveOpeningEffort":"NONE","liveRoutineEffort":"NONE","subsequentDefaultEffort":"LOW","adaptiveEfforts":["NONE","MINIMAL","LOW","MEDIUM","HIGH"],"minimumDecisionsBetweenChanges":1,"focusedRoundMinimumEffort":"MEDIUM"}
+{"initialEffort":"LOW","liveOpeningEffort":"NONE","liveRoutineEffort":"NONE","visualRoutineEffort":"NONE","subsequentDefaultEffort":"LOW","adaptiveEfforts":["NONE","MINIMAL","LOW","MEDIUM","HIGH"],"minimumDecisionsBetweenChanges":1,"focusedRoundMinimumEffort":"MEDIUM"}
 
 ## reasoning_control
-Routine GUI turns use low reasoning effort, or none during live speech when supported; recovery/review rounds automatically use medium effort. Set `next_reasoning_effort` only when the next decision specifically needs deeper analysis (lasts one round).
+Routine visual actions skip extended reasoning when supported; recovery/review rounds automatically use medium effort. Set `next_reasoning_effort` only when the next decision specifically needs deeper analysis (lasts one round).
 
 ## next_reasoning_effort_parameter
 Effort for the next decision only. Omit for the routine default in agent mode.
