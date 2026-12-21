@@ -41,13 +41,22 @@ internal class ComboSession(
         speaker.use { conversation(ready, it) }
     }
 
-    private suspend fun conversation(ready: suspend () -> Unit, speaker: SystemSpeaker?) = coroutineScope {
+    private suspend fun conversation(ready: suspend () -> Unit, speaker: SystemSpeaker?) =
+        SynthesisSocket.ConnectionPool().use { ttsPool ->
+            conversationWithPool(ready, speaker, ttsPool)
+        }
+
+    private suspend fun conversationWithPool(
+        ready: suspend () -> Unit,
+        speaker: SystemSpeaker?,
+        ttsPool: SynthesisSocket.ConnectionPool
+    ) = coroutineScope {
         val audio = LiveAudio()
         val playback = audio.takeIf {
             settings.allowInterrupt && !settings.mp3 && !settings.systemPlayback
         }
         val stream = playback?.let {
-            ComboPlayback(checkNotNull(settings.playback), it, controls, this, { caption(synthesisFailed) }, timing::firstAudio)
+            ComboPlayback(checkNotNull(settings.playback), it, controls, this, { caption(synthesisFailed) }, timing::firstAudio, ttsPool)
         }
         lateinit var turns: ComboTurns
         turns = ComboTurns(

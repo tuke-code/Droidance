@@ -220,11 +220,35 @@ class RuntimeProcessClient @Inject constructor(
         return Json.decodeFromString(result)
     }
 
+    private val configSyncLock = Any()
+    private var syncedOwnerBinder: android.os.IBinder? = null
+    private var syncedConfigDigest: String? = null
+
+    private fun syncConfigurationIfChanged() {
+        val owner = owner()
+        val binder = owner.asBinder()
+        val snapshot = RuntimeConfigurationSync.snapshot(context)
+        val digest = RuntimeConfigurationSync.digest(snapshot)
+        synchronized(configSyncLock) {
+            if (syncedOwnerBinder === binder && syncedConfigDigest == digest) return
+        }
+        val descriptor = RuntimeWire.write(cacheDir, snapshot)
+        try {
+            decode(owner.command("configuration", Bundle().apply { putParcelable("payload", descriptor) }))
+        } finally {
+            descriptor.close()
+        }
+        synchronized(configSyncLock) {
+            syncedOwnerBinder = binder
+            syncedConfigDigest = digest
+        }
+    }
+
     private suspend fun runTask(operation: String, arguments: Bundle,
         stream: suspend (AssistantStreamChunk) -> Unit, started: () -> Unit, control: IMainScreenControl? = null,
         announceMain: Boolean = false, delivery: (Long) -> Unit = {}): String = withContext(Dispatchers.IO) {
         val id = arguments.getString("id")!!
-        command("configuration", RuntimeConfigurationSync.snapshot(context))
+        syncConfigurationIfChanged()
         if (control == null) command(operation, arguments)
         else RuntimeWire.write(cacheDir, arguments).use { descriptor ->
             transfer(operation, Bundle().apply {
@@ -235,20 +259,34 @@ class RuntimeProcessClient @Inject constructor(
         if (announceMain) com.droidance.voice.MainControlIsland.started.emit(Unit)
         var offset = 0
         var notified = false
+        var seenDelivery = 0L
         val live = arguments.getBoolean("liveReports")
         while (true) {
             ensureActive()
-            val progress = command("poll", Bundle().apply { putString("id", id); putInt("offset", offset) })
-            if (live) progress.getLong("firstDeliveryMs").takeIf { it > 0 }?.let(delivery)
+            val progress = command("poll", Bundle().apply {
+                putString("id", id)
+                putInt("offset", offset)
+                if (live) {
+                    putLong("waitMs", 200L)
+                    putBoolean("seenStarted", notified)
+                    putLong("seenDeliveryMs", seenDelivery)
+                }
+            })
+            if (live) progress.getLong("firstDeliveryMs").takeIf { it > 0 }?.let {
+                seenDelivery = it
+                delivery(it)
+            }
             if (progress.getBoolean("started") && !notified) { notified = true; started() }
             progress.getParcelableArrayList<Bundle>("chunks").orEmpty().forEach { chunk ->
                 stream(AssistantStreamChunk(chunk.getString("text").orEmpty(), chunk.getString("round"),
                     chunk.getBoolean("liveReport"), chunk.getBoolean("liveStage")))
             }
-            offset = progress.getInt("nextOffset", offset)
+            val nextOffset = progress.getInt("nextOffset", offset)
+            val progressed = nextOffset != offset
+            offset = nextOffset
             progress.getString("error")?.let { throw IllegalStateException(it) }
             progress.getString("result")?.let { return@withContext it }
-            delay(if (live) 35L else 100L)
+            if (!live) delay(100L) else if (!progressed) delay(5L)
         }
         @Suppress("UNREACHABLE_CODE") error("Unreachable")
     }

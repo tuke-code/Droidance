@@ -19,9 +19,10 @@ internal class ComboPlayback(
 ) {
     constructor(
         endpoint: SpeechEndpoint, playback: LiveAudio, controls: LiveControls, scope: CoroutineScope,
-        onFailure: () -> Unit, onFirstAudio: () -> Unit
+        onFailure: () -> Unit, onFirstAudio: () -> Unit,
+        pool: SynthesisSocket.ConnectionPool? = null
     ) : this(controls, scope, playback::interrupt, { parts, packet ->
-        StreamSpeaker(endpoint, playback).speak(parts, packet)
+        StreamSpeaker(endpoint, playback, pool).speak(parts, packet)
     }, onFailure, onFirstAudio)
 
     private class Reply {

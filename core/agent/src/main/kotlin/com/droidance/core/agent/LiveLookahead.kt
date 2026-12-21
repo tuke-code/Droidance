@@ -13,8 +13,15 @@ class LiveLookahead private constructor(
     private val value: String
 ) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<LiveLookahead> {
+        private fun normalize(text: String): String = buildString(text.length) {
+            for (ch in text) {
+                if (ch.isLetterOrDigit()) append(ch.lowercaseChar())
+            }
+        }
+
         fun verified(draft: String, final: String, frame: String, result: String, template: String): LiveLookahead? {
-            if (draft.isBlank() || draft != final || frame.isBlank() || result.length > 80) return null
+            val normalizedDraft = normalize(draft)
+            if (normalizedDraft.isEmpty() || normalizedDraft != normalize(final) || frame.isBlank() || result.length > 80) return null
             val point = runCatching { Json.parseToJsonElement(result).jsonArray }.getOrNull() ?: return null
             if (point.size != 2) return null
             val values = point.map { element ->

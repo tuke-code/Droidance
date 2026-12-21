@@ -97,7 +97,7 @@ internal suspend fun recognizeSenseVoice(
             }
             var candidate: Deferred<String>? = null
             val buffer = ComboUtterance(
-                tailFrames = if (partial != null) 8 else 12,
+                tailFrames = if (partial != null) 4 else 12,
                 draft = if (partial != null) ::offerDraft else null
             ) { preview ->
                 candidate?.cancel()

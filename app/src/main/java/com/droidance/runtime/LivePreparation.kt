@@ -42,7 +42,7 @@ internal class LivePreparation(
                     // Required configuration is validated again by the actual turn.
                 }
                 withTimeoutOrNull(35_000) {
-                    while (runCatching { control.active(id) }.getOrDefault(false)) delay(300)
+                    while (runCatching { control.active(id) }.getOrDefault(false)) delay(200)
                 }
                 expire()
             }
@@ -53,7 +53,7 @@ internal class LivePreparation(
     }
 
     fun locate(text: String, plan: ModelStreamPlan) {
-        if (provisional != null || text.isBlank() || text.length > 512) return
+        if (provisional != null || text.trim().length < 2 || text.length > 512) return
         provisional = text
         selection = plan
         work = scope.launch(Dispatchers.IO) {

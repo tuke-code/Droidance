@@ -18,7 +18,8 @@ import okio.BufferedSource
 /** Streams PCM in small packets; the playback queue provides backpressure. */
 internal class StreamSpeaker(
     private val endpoint: SpeechEndpoint,
-    private val audio: LiveAudio
+    private val audio: LiveAudio,
+    private val pool: SynthesisSocket.ConnectionPool? = null
 ) {
     suspend fun speak(text: Flow<String>, onPacket: () -> Unit = {}) {
         val enqueue = audio.sink()
@@ -29,7 +30,7 @@ internal class StreamSpeaker(
         }
         when (endpoint.tts) {
             TtsProvider.COMPATIBLE -> phrases(text).collect { stream(request(endpoint, it), sink) }
-            TtsProvider.QWEN, TtsProvider.DOUBAO -> SynthesisSocket.stream(endpoint, text, sink)
+            TtsProvider.QWEN, TtsProvider.DOUBAO -> SynthesisSocket.stream(endpoint, text, sink, pool)
         }
     }
 

@@ -7,17 +7,32 @@ import android.os.Parcel
 import android.os.ParcelFileDescriptor
 import java.io.File
 
-/** Large payloads travel through owned descriptors, never Binder's shared transaction buffer. */
+/** Small payloads travel through an in-memory kernel pipe; larger ones use owned descriptors. */
 object RuntimeWire {
     fun write(directory: File, value: Bundle): ParcelFileDescriptor {
         val parcel = Parcel.obtain()
-        val file = File.createTempFile("runtime-", ".parcel", directory.apply { mkdirs() })
-        return try {
+        val bytes = try {
             parcel.writeBundle(value)
-            file.outputStream().use { it.write(parcel.marshall()) }
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            parcel.marshall()
         } finally {
             parcel.recycle()
+        }
+        if (bytes.size <= PIPE_FAST_PATH_BYTES) {
+            val pipe = ParcelFileDescriptor.createPipe()
+            try {
+                ParcelFileDescriptor.AutoCloseOutputStream(pipe[1]).use { it.write(bytes) }
+                return pipe[0]
+            } catch (error: Throwable) {
+                runCatching { pipe[0].close() }
+                runCatching { pipe[1].close() }
+                throw error
+            }
+        }
+        val file = File.createTempFile("runtime-", ".parcel", directory.apply { mkdirs() })
+        return try {
+            file.outputStream().use { it.write(bytes) }
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        } finally {
             // The receiver owns the open descriptor; no named payload or credential file remains.
             file.delete()
         }
@@ -43,5 +58,7 @@ object RuntimeWire {
         } finally { parcel.recycle() }
     }
 
+    // Safely below Linux's default 64 KiB pipe buffer so synchronous writes never block.
+    private const val PIPE_FAST_PATH_BYTES = 32 * 1024
     private const val MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 }

@@ -17,7 +17,7 @@ internal class LivePhrases(private val roundId: String, private val stream: Live
 
     suspend fun append(delta: String) {
         pending.append(delta)
-        if (delta.none { it in "。！？!?；;，,、.\n " } && pending.length < 64) return
+        if (delta.none { it in "。！？!?；;，,、.\n " } && pending.length < 40) return
         publicText.append(pending.toString())
         pending.clear()
         val text = publicText.publishedText
@@ -26,8 +26,8 @@ internal class LivePhrases(private val roundId: String, private val stream: Live
             val ch = text[i]
             val length = i + 1 - start
             if (ch in "。！？!?；;\n" || (ch == '.' && text.getOrNull(i + 1)?.isWhitespace() == true) ||
-                (length >= 12 && ch in "，,、") || (length >= 40 && ch.isWhitespace()) ||
-                (length >= 64 && !ch.isHighSurrogate())) {
+                (length >= 6 && ch in "，,、") || (length >= 24 && ch.isWhitespace()) ||
+                (length >= 40 && !ch.isHighSurrogate())) {
                 if (text.substring(start, i + 1).any { it.isLetterOrDigit() }) {
                     stream(AssistantStreamChunk(text.substring(0, i + 1), roundId, liveReport = true))
                     start = i + 1

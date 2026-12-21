@@ -54,7 +54,7 @@ internal suspend fun listenSpeech(
         }
     } else {
         val clips = Channel<ShortArray>(2)
-        val buffer = ComboUtterance(tailFrames = if (live) 12 else 24)
+        val buffer = ComboUtterance(tailFrames = if (live) 6 else 24)
         ready()
         launch {
             for (clip in clips) {

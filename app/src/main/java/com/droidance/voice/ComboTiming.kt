@@ -4,7 +4,7 @@ package com.droidance.voice
 
 import android.os.SystemClock
 
-/** Elapsed time only. The audio detector requires nine quiet 20 ms frames. */
+/** Elapsed time only. The audio detector requires seven quiet 20 ms frames. */
 internal class ComboTiming(private val now: () -> Long = SystemClock::elapsedRealtime) {
     private var pendingEnd = 0L
     private var end = 0L
@@ -13,7 +13,7 @@ internal class ComboTiming(private val now: () -> Long = SystemClock::elapsedRea
     private var audio = 0L
     private var complete = 0L
 
-    @Synchronized fun quiet() { pendingEnd = now() - 180 }
+    @Synchronized fun quiet() { pendingEnd = now() - 140 }
     @Synchronized fun submitted() {
         final = now()
         end = pendingEnd

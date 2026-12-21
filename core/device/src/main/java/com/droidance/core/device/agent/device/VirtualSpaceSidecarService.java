@@ -874,8 +874,8 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
                 thread.setDaemon(true);
                 return thread;
             });
-    /** Decision frames are JPEG: the model receives JPEG and lossless PNG encoding cost ~0.6 s per frame. */
-    private static final int FRESH_FRAME_JPEG_QUALITY = 90;
+    /** Decision frames are JPEG: quality 82 balances sharp UI text with fast encode/IPC. */
+    private static final int FRESH_FRAME_JPEG_QUALITY = 82;
 
     /** Decision captures bypass the asynchronous preview stream entirely. */
     @Override

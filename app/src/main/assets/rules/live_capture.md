@@ -1,7 +1,7 @@
 # Live screen capture
 
 ## policy
-{"maxLongEdge":1536,"maxPixels":1600000,"jpegQuality":72,"activeMs":90,"idleMs":400,"refreshMs":1200,"firstWaitMs":350,"maxAgeMs":1800}
+{"maxLongEdge":1080,"maxPixels":720000,"jpegQuality":68,"activeMs":60,"idleMs":300,"refreshMs":900,"firstWaitMs":300,"maxAgeMs":2000}
 
 ## feedback
 {"firstSampleMs":32,"allowQuietProbeOverlap":true}

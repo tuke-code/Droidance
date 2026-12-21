@@ -158,14 +158,41 @@ object RuntimeProcessHost {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         private val transport = RuntimeTransportPolicy.read(entry.rules())
         private inner class Task(val liveInput: LiveInput?) {
+            private val signal = Object()
             @Volatile var finishedAt = 0L
             var baseOffset = 0
             var characters = 0
             private val buffer = java.util.ArrayDeque<AssistantStreamChunk>()
+            fun notifyChange() = synchronized(signal) { signal.notifyAll() }
             @Synchronized fun append(chunk: AssistantStreamChunk) {
                 buffer.addLast(chunk); characters += chunk.text.length
                 while (buffer.size > transport.maxBufferedChunks || characters > transport.maxBufferedChars) {
                     characters -= buffer.removeFirst().text.length; baseOffset++
+                }
+                notifyChange()
+            }
+            @Synchronized fun hasUpdate(offset: Int, seenStarted: Boolean, seenDeliveryMs: Long): Boolean {
+                val cursor = maxOf(offset, baseOffset)
+                val delivery = liveInput?.firstDeliveryMs?.get() ?: 0L
+                return cursor < baseOffset + buffer.size ||
+                    result != null || error != null ||
+                    (started && !seenStarted) ||
+                    (delivery > 0L && delivery != seenDeliveryMs)
+            }
+            fun awaitUpdate(offset: Int, seenStarted: Boolean, seenDeliveryMs: Long, waitMs: Long) {
+                if (waitMs <= 0L || hasUpdate(offset, seenStarted, seenDeliveryMs)) return
+                val deadline = android.os.SystemClock.elapsedRealtime() + waitMs
+                synchronized(signal) {
+                    while (!hasUpdate(offset, seenStarted, seenDeliveryMs)) {
+                        val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+                        if (remaining <= 0L) break
+                        try {
+                            signal.wait(remaining)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            break
+                        }
+                    }
                 }
             }
             @Synchronized fun progress(offset: Int): Bundle = Bundle().apply {
@@ -490,12 +517,13 @@ object RuntimeProcessHost {
                     if (liveReports) runCatching { LiveCapture.start(id, entry, scope) }
                 }
             }
+            lateinit var task: Task
             val input = if (liveReports) LiveInput(pending?.let {
                 preparation = null
                 runCatching { it.adopt(requireNotNull(request)) }.getOrNull()
-            }) else null
+            }, onFirstDelivery = { task.notifyChange() }) else null
             if (pending?.held == true) input?.hold()
-            val task = Task(input)
+            task = Task(input)
             fun releaseMain() {
                 if (main) {
                     input?.hint?.consume(null)
@@ -509,12 +537,16 @@ object RuntimeProcessHost {
                     val job = entry.tasks().submit(values.getString("conversationId")!!, checkNotNull(request),
                         liveInput = input,
                         onStream = { if (!it.liveReport || liveReports) task.append(it) },
-                        onCompleted = { task.started = true; task.result = Json.encodeToString(it) },
-                        onFailure = { task.error = if (it is CancellationException) "Task canceled" else "Resident task failed: ${it.javaClass.simpleName}" },
+                        onCompleted = { task.started = true; task.result = Json.encodeToString(it); task.notifyChange() },
+                        onFailure = {
+                            task.error = if (it is CancellationException) "Task canceled" else "Resident task failed: ${it.javaClass.simpleName}"
+                            task.notifyChange()
+                        },
                         onFinished = {
                             releaseMain()
                             if (task.result == null && task.error == null) task.error = "Task canceled"
                             task.finishedAt = android.os.SystemClock.elapsedRealtime()
+                            task.notifyChange()
                         })
                     if (main && control != null) {
                         val death = IBinder.DeathRecipient { job.cancel() }
@@ -532,6 +564,7 @@ object RuntimeProcessHost {
                     entry.tasks().activeTasks.collect { queued ->
                         if (queued.values.flatten().any { it.turnId == "turn:$id" && it.started }) {
                             task.started = true
+                            task.notifyChange()
                             cancel()
                         }
                         if (task.result != null || task.error != null) cancel()
@@ -575,6 +608,10 @@ object RuntimeProcessHost {
             val task = tasks[values.getString("id")] ?: error("Unknown resident task")
             val offset = values.getInt("offset")
             require(offset >= 0)
+            val waitMs = values.getLong("waitMs", 0L).coerceIn(0L, 250L)
+            if (waitMs > 0L) {
+                task.awaitUpdate(offset, values.getBoolean("seenStarted"), values.getLong("seenDeliveryMs", 0L), waitMs)
+            }
             return task.progress(offset).apply {
                 putBoolean("started", task.started)
                 task.liveInput?.let { putLong("firstDeliveryMs", it.firstDeliveryMs.get()) }

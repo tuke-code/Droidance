@@ -57,7 +57,7 @@ internal class RecognitionProtocol(
                 putJsonObject("turn_detection") {
                     put("type", "server_vad")
                     put("threshold", 0.0)
-                    put("silence_duration_ms", 500)
+                    put("silence_duration_ms", 350)
                 }
             }
         })
@@ -76,7 +76,7 @@ internal class RecognitionProtocol(
                 put("result_type", "single")
                 put("enable_itn", true)
                 put("enable_punc", true)
-                put("end_window_size", 800)
+                put("end_window_size", 450)
             }
         }.toString()).readByteString()))
     }

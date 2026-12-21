@@ -65,7 +65,7 @@ internal class SonioxStream(
             put("sample_rate", 16000)
             put("num_channels", 1)
             put("enable_endpoint_detection", true)
-            put("max_endpoint_delay_ms", 1000)
+            put("max_endpoint_delay_ms", 450)
         }.toString()
     }
 }

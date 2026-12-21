@@ -33,7 +33,7 @@ internal class SpeechActivity {
             loud = 0
             quiet++
             if (!speaking) floor += (rms - floor) * 0.04
-            if (speaking && quiet >= 9) {
+            if (speaking && quiet >= 7) {
                 speaking = false
                 return false
             }

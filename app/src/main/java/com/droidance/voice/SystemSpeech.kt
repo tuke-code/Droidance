@@ -130,7 +130,7 @@ internal suspend fun recognizeSystem(
             listener.events.close()
             withContext(NonCancellable + Dispatchers.Main.immediate) { recognizer.destroy() }
         }
-        delay(if (busy > 0) 500L else 150L)
+        delay(if (busy > 0) 500L else 40L)
     }
 }
 

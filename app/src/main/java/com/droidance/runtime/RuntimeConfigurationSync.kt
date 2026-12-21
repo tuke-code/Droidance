@@ -29,6 +29,16 @@ internal object RuntimeConfigurationSync {
         }
         putString("language", com.droidance.config.LanguageManager.resolvedTag(context))
     }
+    fun digest(snapshot: Bundle): String {
+        val parcel = android.os.Parcel.obtain()
+        return try {
+            parcel.writeBundle(snapshot)
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            md.digest(parcel.marshall()).joinToString("") { "%02x".format(it) }
+        } finally {
+            parcel.recycle()
+        }
+    }
     fun apply(context: Context, values: Bundle, providers: com.droidance.settings.ProviderConfigManager) {
         val provider = requireNotNull(values.getBundle("droidance_providers"))
         providers.updateRuntimeSnapshot(RuntimeProviderSnapshot(

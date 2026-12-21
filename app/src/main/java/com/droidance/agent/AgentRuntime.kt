@@ -867,7 +867,7 @@ class AgentRuntime @Inject constructor(
             val prompt = ruleConfigManager.readMarkdownSection("live_lookahead.md", "locate")
             val goal = listOf(ChatMessage(Role.USER, text, imageBase64 = jpeg))
             val answer = StringBuilder()
-            withTimeoutOrNull(1500) {
+            withTimeoutOrNull(900) {
                 session.streamChat(goal, systemPrompt = prompt, hasImage = true, isolatedContext = true,
                     maxOutputTokens = 24, reasoningEffort = ReasoningEffort.NONE).collect { event ->
                     if (event is LLMStreamEvent.Content) {
@@ -1307,7 +1307,8 @@ class AgentRuntime @Inject constructor(
                         executionStrategy = frozenExecutionStrategy,
                         availableCapabilities = taskSession.durableTurn.stablePrefix.tools.map { it.name }.toSet(),
                         query = request.rawText,
-                        selectedSkillContext = selectedContext
+                        selectedSkillContext = selectedContext,
+                        live = onStreamContent is LiveVoiceStream && request.executionSpace == ExecutionSpace.MAIN_SCREEN
                     )
                 } catch (error: Exception) {
                     deviceSnapshotInitializationFailure = error
@@ -1873,16 +1874,19 @@ host = object : com.droidance.core.agent.TurnHost {
         executionStrategy: DeviceExecutionStrategy,
         availableCapabilities: Set<String>,
         query: String,
-        selectedSkillContext: String
+        selectedSkillContext: String,
+        live: Boolean = false
     ): OperatorTurnContext {
         val memoryPolicy = ruleConfigManager.harnessPolicy().memoryContext
-        val text = listOf(
+        // Keep volatile timestamps out of the live prefix so provider KV caches stay warm across turns.
+        val timeLine = if (live) null else "current_time=" + java.time.ZonedDateTime.now().toString()
+        val text = listOfNotNull(
             skillAuthoringContext(),
             selectedSkillContext,
             knowledge.skillEngine.catalogContext(availableCapabilities, memoryPolicy.skillCatalogMaxChars, query),
             ruleConfigManager.readMarkdownSection("utility_prompts.md", "execution_environment") +
                 "\nconfigured_mode=${executionStrategy.selection.effectiveMode}; configured_space=${executionStrategy.spaceSelection.effectiveSpace}",
-            "current_time=" + java.time.ZonedDateTime.now().toString()
+            timeLine
         ).filter(String::isNotBlank).joinToString("\n\n")
         return OperatorTurnContext(text, null)
     }

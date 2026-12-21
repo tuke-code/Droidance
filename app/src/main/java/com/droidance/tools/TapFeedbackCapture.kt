@@ -99,7 +99,7 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
                 val blob = blobs.put(marked.bytes)
                 feedback = DetailAttachmentAddedEventPayload(
                     AGENT_READ_EVENT_CONTRACT_VERSION, "$callId:tap-feedback", DetailAttachmentRole.DIAGNOSTIC,
-                    blob.contentRef, blob.contentHash, blob.sizeBytes, "image/png", marked.width, marked.height,
+                    blob.contentRef, blob.contentHash, blob.sizeBytes, "image/jpeg", marked.width, marked.height,
                     "$callId:tap-feedback", source.observationId, sourceBlob.contentRef,
                     ImageSourceRegion(0, 0, marked.width, marked.height, marked.width, marked.height))
             }
@@ -141,8 +141,23 @@ object TapFeedbackRenderer {
                 paint.color = Color.rgb(220, 30, 45); paint.style = Paint.Style.FILL
                 canvas.drawText(tap.tapIndex.toString(), labelX, labelY, paint)
             }
-            val output = ByteArrayOutputStream()
-            check(marked.compress(Bitmap.CompressFormat.PNG, 100, output))
+            val output = ByteArrayOutputStream(65536)
+            val maxEdge = 1080
+            val longest = maxOf(marked.width, marked.height)
+            val encoded = if (longest > maxEdge) {
+                val scale = maxEdge.toFloat() / longest
+                Bitmap.createScaledBitmap(
+                    marked,
+                    (marked.width * scale).roundToInt().coerceAtLeast(1),
+                    (marked.height * scale).roundToInt().coerceAtLeast(1),
+                    true
+                )
+            } else marked
+            try {
+                check(encoded.compress(Bitmap.CompressFormat.JPEG, 80, output))
+            } finally {
+                if (encoded !== marked) encoded.recycle()
+            }
             return Image(output.toByteArray(), marked.width, marked.height)
         } finally { marked.recycle(); source.recycle() }
     }

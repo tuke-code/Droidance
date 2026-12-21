@@ -28,17 +28,70 @@ internal object SynthesisSocket {
         run(http, endpoint, text, emit)
 
     internal suspend fun run(factory: WebSocket.Factory, endpoint: SpeechEndpoint, text: Flow<String>,
-                             emit: suspend (String) -> Unit) = coroutineScope {
+                             emit: suspend (String) -> Unit) =
+        run(factory, endpoint, text, emit, pool = null)
+
+    /** Holds one authenticated Doubao WebSocket across replies in a single Live session. */
+    internal class ConnectionPool : AutoCloseable {
+        private val lock = Any()
+        private var socket: WebSocket? = null
+        private var inbound: Channel<ByteString>? = null
+        private var endpointKey: String? = null
+
+        fun take(key: String): Pair<WebSocket, Channel<ByteString>>? = synchronized(lock) {
+            if (endpointKey != key) {
+                closeLocked()
+                return null
+            }
+            val s = socket ?: return null
+            val ch = inbound ?: return null
+            socket = null
+            inbound = null
+            endpointKey = null
+            s to ch
+        }
+
+        fun release(key: String, ws: WebSocket, ch: Channel<ByteString>) = synchronized(lock) {
+            if (socket != null) {
+                runCatching { ch.cancel() }
+                runCatching { ws.cancel() }
+                return
+            }
+            socket = ws
+            inbound = ch
+            endpointKey = key
+        }
+
+        private fun closeLocked() {
+            inbound?.cancel()
+            socket?.cancel()
+            inbound = null
+            socket = null
+            endpointKey = null
+        }
+
+        override fun close() = synchronized(lock) { closeLocked() }
+    }
+
+    internal suspend fun stream(endpoint: SpeechEndpoint, text: Flow<String>, emit: suspend (String) -> Unit,
+                                pool: ConnectionPool?) =
+        run(http, endpoint, text, emit, pool)
+
+    internal suspend fun run(factory: WebSocket.Factory, endpoint: SpeechEndpoint, text: Flow<String>,
+                             emit: suspend (String) -> Unit, pool: ConnectionPool?) = coroutineScope {
         require(endpoint.url.startsWith("wss://") && endpoint.key.isNotBlank())
+        val reusable = pool != null && endpoint.tts == TtsProvider.DOUBAO
+        val poolKey = "${endpoint.tts}|${endpoint.url}|${endpoint.model}|${endpoint.keyId}"
         val wire = when (endpoint.tts) {
             TtsProvider.QWEN -> Qwen(endpoint)
             TtsProvider.DOUBAO -> Doubao(endpoint)
             else -> error("Unsupported synthesis protocol")
         }
+        val cached = if (reusable) pool?.take(poolKey) else null
         // Block only the OkHttp reader when playback falls behind. Cancelling the
         // channel releases that reader even if the device stopped consuming PCM.
-        val inbound = Channel<ByteString>(8)
-        val socket = factory.newWebSocket(wire.request, object : WebSocketListener() {
+        val inbound = cached?.second ?: Channel<ByteString>(8)
+        val socket = cached?.first ?: factory.newWebSocket(wire.request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) = onMessage(webSocket, text.encodeUtf8())
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 if (bytes.size > 1_048_576) inbound.close()
@@ -49,8 +102,10 @@ internal object SynthesisSocket {
         })
         suspend fun next() = withTimeoutOrNull(30_000) { inbound.receiveCatching().getOrNull() }
             ?: throw IOException("Synthesis disconnected")
+        var completed = false
         try {
-            wire.start(socket, ::next)
+            if (cached != null && wire is Doubao) wire.startSessionOnly(socket, ::next)
+            else wire.start(socket, ::next)
             val writer = launch {
                 text.collect { part ->
                     ensureActive()
@@ -75,9 +130,14 @@ internal object SynthesisSocket {
             }
             check(total > 0 && pcm.exhausted())
             writer.join()
+            completed = true
         } finally {
-            inbound.cancel()
-            socket.cancel()
+            if (completed && reusable && !inbound.isClosedForReceive) {
+                pool?.release(poolKey, socket, inbound)
+            } else {
+                inbound.cancel()
+                socket.cancel()
+            }
         }
     }
 
@@ -180,6 +240,10 @@ internal object SynthesisSocket {
         override suspend fun start(socket: WebSocket, next: suspend () -> ByteString) {
             send(socket, 1) // StartConnection
             check(decode(next()).first == 50)
+            startSessionOnly(socket, next)
+        }
+
+        suspend fun startSessionOnly(socket: WebSocket, next: suspend () -> ByteString) {
             send(socket, 100) // StartSession
             check(decode(next()).first == 150)
         }

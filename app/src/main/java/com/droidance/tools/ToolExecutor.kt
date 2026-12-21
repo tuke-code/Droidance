@@ -900,8 +900,8 @@ class ToolExecutor @Inject constructor(
 
     private suspend fun recordExecutedActionResult(result: DeviceInputResult?) {
         val success = result?.success ?: return
-        if (success) coroutineContext[com.droidance.core.agent.LiveInput]?.firstDeliveryMs
-            ?.compareAndSet(0L, SystemClock.elapsedRealtime())
+        if (success) coroutineContext[com.droidance.core.agent.LiveInput]
+            ?.recordFirstDelivery(SystemClock.elapsedRealtime())
         coroutineContext[TapFeedbackCapture]?.record(result, coroutineContext[TapRequest])
         coroutineContext[ToolInvocation]?.callId?.let { callId ->
             synchronized(actionDeliveryByToolCall) {

@@ -9,7 +9,10 @@ import kotlin.coroutines.CoroutineContext
 
 /** A speaking user can hold an operation before their correction is transcribed.
  * A hold grants no authority. A persisted correction still cancels the old decision. */
-class LiveInput(val hint: LiveLookahead? = null) : AbstractCoroutineContextElement(Key) {
+class LiveInput(
+    val hint: LiveLookahead? = null,
+    private val onFirstDelivery: (() -> Unit)? = null
+) : AbstractCoroutineContextElement(Key) {
     companion object Key : CoroutineContext.Key<LiveInput>
     private val speaking = MutableStateFlow(false)
     fun hold() { speaking.value = true }
@@ -20,4 +23,10 @@ class LiveInput(val hint: LiveLookahead? = null) : AbstractCoroutineContextEleme
     }
 
     val firstDeliveryMs = java.util.concurrent.atomic.AtomicLong()
+
+    fun recordFirstDelivery(elapsedMs: Long) {
+        if (firstDeliveryMs.compareAndSet(0L, elapsedMs)) {
+            onFirstDelivery?.invoke()
+        }
+    }
 }

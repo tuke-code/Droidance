@@ -568,9 +568,6 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             it.eventKind == AgentEventKind.TOOL_CALL && it.payloadJson.contains("effect_key")
         }
         val primary = basePrimary.toMutableSet()
-        // A live opening has not seen the full tool list. Keep help available without
-        // a separate discovery call, and expose deferred names beside the frame.
-        if (live) primary.add("workspace")
         if (hasEffectKey) primary.add("effect_checkpoint")
         if (activeWorkspaceContext?.hasMore == true || activeWorkspaceContext?.taskNotes?.hasMore == true) {
             primary.add("workspace")
@@ -578,11 +575,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         val subset = tools.filter { it.name in primary }.takeIf { s ->
             s.any { it.name == DeviceToolNames.SCREEN_ACT } && s.any { it.name == "done" }
         }
-        if (subset != null && live) {
-            // Keep metadata (including user deadlines and effect keys) and the same
-            // declarations on subsequent frames so the opening prefix is reusable.
-            subset
-        } else if (subset != null) {
+        if (subset != null) {
             com.droidance.core.agent.tools.VisualToolSchema.compact(
                 tools = subset,
                 takeoverManaged = takeoverManaged,
@@ -989,8 +982,13 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         // findings without requiring a file write. Candidate review uses originals.
         taskResearchNote = null,
         rawObservationId = decisionFrameObservation?.id,
-        taskExecutionFacts = listOf(taskExecutionFacts.takeUnless { focusedReview }.orEmpty(), liveRoundContext.takeUnless { live }.orEmpty(), liveHint, deferredToolFacts)
-            .filter(String::isNotBlank).joinToString("\n"),
+        taskExecutionFacts = listOf(
+            taskExecutionFacts.takeUnless { focusedReview }.orEmpty(),
+            liveRoundContext.takeUnless { live }.orEmpty(),
+            if (live) "current_time=" + java.time.ZonedDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MINUTES).toString() else "",
+            liveHint,
+            deferredToolFacts
+        ).filter(String::isNotBlank).joinToString("\n"),
         taskWorkspaceContext = listOf(taskWorkspaceContext, workspaceContent).filter(String::isNotBlank).joinToString("\n"),
         screenUnchanged = false,
         lastTapMarker = pendingObservation?.lastTapMarker?.takeIf { canAttachScreenshot }
