@@ -34,13 +34,9 @@
     <string name="voice_resource_id">资源 ID</string>
     <string name="voice_edit">编辑%1$s</string>
     <string name="voice_openai_pcm">兼容 OpenAI · PCM</string>
-    <string name="voice_kokoro">Kokoro 1.1 中文版</string>
     <string name="voice_offline">本地离线</string>
     <string name="voice_not_downloaded">下载语音包</string>
     <string name="voice_rate">%1$.1f×</string>
-    <string name="voice_female">女声</string>
-    <string name="voice_male">男声</string>
-    <string name="voice_cartoon">卡通</string>
     <string name="voice_choose">选择音色</string>
     <string name="voice_custom_id">自定义音色 ID</string>
     <string name="voice_sample">你好，我是你的语音助手。今天也一起出发吧。</string>
@@ -58,5 +54,4 @@
     <string name="voice_info">关于 Live 模式</string>
     <string name="voice_system">安卓系统</string>
     <string name="voice_system_missing">系统服务不可用</string>
-    <string name="voice_melo">MeloTTS 中文版</string>
 </resources>

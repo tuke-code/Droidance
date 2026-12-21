@@ -3,11 +3,9 @@
 package com.droidance.voice
 
 import android.content.Context
-import android.media.AudioAttributes
 import android.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -136,56 +134,22 @@ internal class ComboUtterance(
     }
 }
 
-/** Stream native-rate mono PCM for Live, chat replies and voice previews. */
-internal suspend fun speakPcm(
-    context: Context,
-    settings: VoiceSettings,
-    audio: LiveAudio,
-    parts: Flow<String>,
-    onPacket: () -> Unit = {}
-) {
-    val engine = settings.offlinePlayback
-    if (engine == null) {
-        StreamSpeaker(checkNotNull(settings.playback), audio).speak(parts, onPacket)
-        return
-    }
-    val sink = audio.sink()
-    StreamSpeaker.phrases(parts, maxChars = 32).collect { phrase ->
-        engine.synthesize(context, phrase, if (settings.outputSource == MELO_VOICE) 0 else settings.offlineVoice.speaker) { samples ->
-            var start = 0
-            while (start < samples.size) {
-                currentCoroutineContext().ensureActive()
-                val end = minOf(start + 960, samples.size)
-                val pcm = ByteBuffer.allocate((end - start) * 2).order(ByteOrder.LITTLE_ENDIAN)
-                for (i in start until end) pcm.putShort((samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort())
-                onPacket()
-                sink(pcm.array())
-                start = end
-            }
-        }
-    }
-}
-
 internal suspend fun speakReply(
     context: Context,
     settings: VoiceSettings,
-    text: String,
-    media: Boolean = false
+    text: String
 ): Unit = withContext(Dispatchers.IO) {
-    if (settings.systemPlayback) {
-        speakSystem(context, text, settings.playbackSpeed)
-    } else if (settings.mp3) {
-        CloudSpeech.speak(checkNotNull(settings.playback), text, settings.playbackSpeed)
-    } else {
-        val audio = LiveAudio()
-        launch {
-            audio.play(if (media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION,
-                settings.playbackSpeed, settings.pitch, settings.sampleRate)
-        }
-        try {
-            speakPcm(context, settings, audio, flowOf(text))
-        } finally {
-            audio.finish()
+    when {
+        settings.systemPlayback -> SystemSpeaker(context, settings.playbackSpeed).use { it.speak(text) }
+        settings.mp3 -> CloudSpeech.speak(checkNotNull(settings.playback), text, settings.playbackSpeed)
+        else -> {
+            val audio = LiveAudio()
+            launch { audio.play(settings.playbackSpeed) }
+            try {
+                StreamSpeaker(checkNotNull(settings.playback), audio).speak(flowOf(text))
+            } finally {
+                audio.finish()
+            }
         }
     }
 }

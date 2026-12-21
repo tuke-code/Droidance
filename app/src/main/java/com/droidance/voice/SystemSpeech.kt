@@ -4,6 +4,7 @@ package com.droidance.voice
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -12,6 +13,8 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal const val SYSTEM_VOICE = "SYSTEM"
 
@@ -111,36 +114,47 @@ private class SystemListener : RecognitionListener {
     }
 }
 
-internal suspend fun speakSystem(
-    context: Context,
-    text: String,
-    rate: Float
-) = withContext(Dispatchers.IO) {
-    val initialized = CompletableDeferred<Int>()
-    val engine = TextToSpeech(context.applicationContext) { initialized.complete(it) }
-    try {
-        check(withTimeoutOrNull(10000) { initialized.await() } == TextToSpeech.SUCCESS)
-        val locale = context.resources.configuration.locales[0]
-        if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
-        check(engine.setSpeechRate(rate) == TextToSpeech.SUCCESS)
-        for ((index, chunk) in text.chunked(TextToSpeech.getMaxSpeechInputLength()).withIndex()) {
-            ensureActive()
-            val id = index.toString()
-            val done = CompletableDeferred<Boolean>()
-            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) { if (utteranceId == id) done.complete(true) }
-                @Deprecated("Required by Android")
-                override fun onError(utteranceId: String?) { if (utteranceId == id) done.complete(false) }
-                override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                    if (utteranceId == id) done.complete(false)
-                }
-            })
-            check(engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
-            check(withTimeoutOrNull(15000L + chunk.length * 1000L) { done.await() } == true)
+/** Keep one binding for the whole conversation. A cancelled phrase must stop before the next starts. */
+internal class SystemSpeaker(context: Context, private val rate: Float) : AutoCloseable {
+    private val initialized = CompletableDeferred<Int>()
+    private val engine = TextToSpeech(context.applicationContext) { initialized.complete(it) }
+    private val locale = context.resources.configuration.locales[0]
+    private val lock = Mutex()
+    private var configured = false
+    private var sequence = 0L
+
+    suspend fun speak(text: String, onStart: () -> Unit = {}) = lock.withLock {
+        if (!configured) {
+            check(withTimeoutOrNull(10000) { initialized.await() } == TextToSpeech.SUCCESS)
+            engine.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
+            check(engine.setSpeechRate(rate) == TextToSpeech.SUCCESS)
+            configured = true
         }
-    } finally {
-        engine.stop()
+        try {
+            for (chunk in text.chunked(TextToSpeech.getMaxSpeechInputLength())) {
+                currentCoroutineContext().ensureActive()
+                val id = (++sequence).toString()
+                val done = CompletableDeferred<Boolean>()
+                engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) { if (utteranceId == id) onStart() }
+                    override fun onDone(utteranceId: String?) { if (utteranceId == id) done.complete(true) }
+                    @Deprecated("Required by Android")
+                    override fun onError(utteranceId: String?) { if (utteranceId == id) done.complete(false) }
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                        if (utteranceId == id) done.complete(false)
+                    }
+                })
+                check(engine.speak(chunk, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS)
+                check(withTimeoutOrNull(15000L + chunk.length * 1000L) { done.await() } == true)
+            }
+        } finally {
+            engine.stop()
+        }
+    }
+
+    override fun close() {
         engine.shutdown()
     }
 }

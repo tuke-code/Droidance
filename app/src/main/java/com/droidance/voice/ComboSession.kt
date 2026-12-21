@@ -33,13 +33,18 @@ internal class ComboSession(
     private val controls: LiveControls = LiveControls(),
     private val timing: ComboTiming = ComboTiming()
 ) {
-    suspend fun run(ready: suspend () -> Unit) = coroutineScope {
+    suspend fun run(ready: suspend () -> Unit) {
+        val speaker = if (settings.systemPlayback) SystemSpeaker(context, settings.playbackSpeed) else null
+        speaker.use { conversation(ready, it) }
+    }
+
+    private suspend fun conversation(ready: suspend () -> Unit, speaker: SystemSpeaker?) = coroutineScope {
         val audio = LiveAudio()
         val playback = audio.takeIf {
             settings.allowInterrupt && !settings.mp3 && !settings.systemPlayback
         }
         val stream = playback?.let {
-            ComboPlayback(context, settings, it, controls, this, { caption(synthesisFailed) }, timing::firstAudio)
+            ComboPlayback(checkNotNull(settings.playback), it, controls, this, { caption(synthesisFailed) }, timing::firstAudio)
         }
         lateinit var turns: ComboTurns
         turns = ComboTurns(
@@ -111,7 +116,8 @@ internal class ComboSession(
                 try {
                     if (controls.speaker.value) coroutineScope {
                         val speaking = launch(Dispatchers.IO) {
-                            speakReply(context, settings, reply)
+                            if (speaker != null) speaker.speak(reply, timing::firstAudio)
+                            else speakReply(context, settings, reply)
                         }
                         val watcher = launch {
                             controls.speaker.first { !it }
@@ -130,7 +136,7 @@ internal class ComboSession(
         )
         launch { turns.process() }
         if (playback != null) {
-            launch { playback.play(speed = settings.playbackSpeed, pitch = settings.pitch, sampleRate = settings.sampleRate) }
+            launch { playback.play(settings.playbackSpeed) }
             launch { controls.speaker.collect { if (!it) stream?.interrupt() } }
         }
         // A mic toggle can cancel the recorder while the activity is moving to the background.
@@ -226,8 +232,9 @@ internal class ComboTurns(
         var stable: Job? = null
         var sentDraft = false
         for (event in events) {
+            // An acoustic onset can pause device work, but noise alone must never discard a reply.
             if (event is Event.Cut || event is Event.Final ||
-                (event is Event.Speech && allowInterrupt && !interrupted)) {
+                (event is Event.Speech && event.text != null && allowInterrupt && !interrupted)) {
                 if (lastRound != null) interruptedRound = lastRound
                 lastReport = ""
                 if (streamText != null) interrupt()
@@ -258,7 +265,7 @@ internal class ComboTurns(
                         events.send(Event.Stable(id, words))
                     }
                 }
-                if (!allowInterrupt || interrupted) continue
+                if (words == null || !allowInterrupt || interrupted) continue
             }
             if (event is Event.Stable) {
                 if (event.id == prepared && event.text == fragment && !sentDraft) {

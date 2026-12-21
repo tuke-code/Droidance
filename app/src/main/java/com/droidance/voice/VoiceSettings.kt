@@ -73,18 +73,11 @@ internal fun voiceProviders(context: Context) = dagger.hilt.android.EntryPointAc
     .fromApplication(context.applicationContext, VoiceProviders::class.java).providers()
 
 @Serializable
-enum class OfflineVoice(val speaker: Int, val pitch: Float = 1f) {
-    FEMALE(22), MALE(67), CARTOON(3, 1.16f)
-}
-
-@Serializable
 data class VoiceSettings(
     val inputSource: String = LOCAL_VOICE,
-    val outputSource: String = LOCAL_VOICE,
+    val outputSource: String = SYSTEM_VOICE,
     val inputs: Map<String, SpeechOptions> = emptyMap(),
     val outputs: Map<String, SpeechOptions> = emptyMap(),
-    val offlineVoice: OfflineVoice = OfflineVoice.FEMALE,
-    val speed: Float = 1f,
     val systemSpeed: Float = 1f,
     val allowInterrupt: Boolean = true,
     val readReplies: Boolean = false,
@@ -101,20 +94,20 @@ data class VoiceSettings(
         }.toMap()
     )
 
-    internal fun valid() = speed in 0.5f..2f && systemSpeed in 0.5f..2f && keys.values.all { key -> key.all { it.code in 33..126 } }
+    internal fun valid() = systemSpeed in 0.5f..2f && keys.values.all { key -> key.all { it.code in 33..126 } }
     internal fun selected(kind: VoiceKind) = if (kind == VoiceKind.INPUT) inputSource else outputSource
     internal fun profiles(kind: VoiceKind) = if (kind == VoiceKind.INPUT) inputs else outputs
     internal fun select(kind: VoiceKind, id: String) =
         if (kind == VoiceKind.INPUT) copy(inputSource = id) else copy(outputSource = id)
 
     internal fun edit(kind: VoiceKind, id: String, profile: SpeechOptions?): VoiceSettings {
-        require(id.isNotBlank() && id != LOCAL_VOICE && id != SYSTEM_VOICE && id != MELO_VOICE)
+        require(id.isNotBlank() && id != LOCAL_VOICE && id != SYSTEM_VOICE)
         val entries = profiles(kind)
         val updated = if (profile == null) entries - id else entries + (id to profile)
         val next = if (kind == VoiceKind.INPUT) copy(inputs = updated) else copy(outputs = updated)
         return when {
             profile != null -> next.select(kind, id)
-            id == selected(kind) -> next.select(kind, LOCAL_VOICE)
+            id == selected(kind) -> next.select(kind, if (kind == VoiceKind.INPUT) LOCAL_VOICE else SYSTEM_VOICE)
             else -> next
         }
     }
@@ -152,24 +145,14 @@ data class VoiceSettings(
         VoiceProvider.SONIOX -> AsrProvider.SONIOX
         else -> null
     }
-    internal val offlinePlayback get() = when (outputSource) {
-        LOCAL_VOICE -> OfflinePlayback.Kokoro
-        MELO_VOICE -> OfflinePlayback.Melo
-        else -> null
-    }
-    internal val localPlayback get() = offlinePlayback != null
-    internal val sampleRate get() = offlinePlayback?.sampleRate ?: 24000
     internal val systemPlayback get() = outputSource == SYSTEM_VOICE
     internal val mp3 get() = profile(VoiceKind.OUTPUT)?.protocol == VoiceProvider.CUSTOM
     internal val playbackSpeed get() = when {
         systemPlayback -> systemSpeed
-        localPlayback -> speed
         else -> profile(VoiceKind.OUTPUT)?.speed ?: 1f
     }
-    internal val pitch get() = if (outputSource == LOCAL_VOICE) offlineVoice.pitch else 1f
     internal fun withSpeed(value: Float): VoiceSettings = when {
         systemPlayback -> copy(systemSpeed = value)
-        localPlayback -> copy(speed = value)
         else -> edit(VoiceKind.OUTPUT, outputSource, checkNotNull(profile(VoiceKind.OUTPUT)).copy(speed = value))
     }
     internal val recognition get() = resolve(VoiceKind.INPUT)
@@ -181,7 +164,6 @@ data class VoiceSettings(
     }
     internal fun outputReady(context: Context) = when (outputSource) {
         SYSTEM_VOICE -> systemSpeechAvailable(context, VoiceKind.OUTPUT)
-        LOCAL_VOICE, MELO_VOICE -> checkNotNull(offlinePlayback).installed(context)
         else -> playback != null
     }
     internal fun ready(context: Context) = inputReady(context) && outputReady(context)
@@ -209,7 +191,10 @@ data class VoiceSettings(
             val cipher = cipher()
             cipher.init(Cipher.DECRYPT_MODE, checkNotNull(key()), GCMParameterSpec(128, bytes, 0, 12))
             val data = cipher.doFinal(bytes, 12, bytes.size - 12)
-            return format.decodeFromString<VoiceSettings>(data.decodeToString()).also { require(it.valid()) }.withProviders(providers)
+            val saved = format.decodeFromString<VoiceSettings>(data.decodeToString()).also { require(it.valid()) }
+            val settings = if (!saved.systemPlayback && saved.profile(VoiceKind.OUTPUT) == null)
+                saved.select(VoiceKind.OUTPUT, SYSTEM_VOICE) else saved
+            return settings.withProviders(providers)
         }
 
         @Synchronized

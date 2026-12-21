@@ -9,13 +9,10 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -23,15 +20,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -45,12 +38,6 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-
-private enum class Pack(val kind: VoiceKind, val id: String, val title: Int, val mb: Int) {
-    SenseVoice(VoiceKind.INPUT, LOCAL_VOICE, R.string.voice_local, 240),
-    Melo(VoiceKind.OUTPUT, MELO_VOICE, R.string.voice_melo, 61),
-    Kokoro(VoiceKind.OUTPUT, LOCAL_VOICE, R.string.voice_kokoro, 176)
-}
 
 @Composable
 fun SettingsLiveScreen(onBack: () -> Unit) {
@@ -70,8 +57,8 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
             }
         }
     }
-    var packs by remember { mutableStateOf(emptySet<Pack>()) }
-    var downloading by remember { mutableStateOf<Pack?>(null) }
+    var installed by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
     var percent by remember { mutableIntStateOf(0) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
 
@@ -88,13 +75,14 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
     LaunchedEffect(app) {
         withContext(Dispatchers.IO) {
             runCatching {
-                VoiceSettings.read(app) to buildSet {
-                    if (LocalModel.installed(app)) add(Pack.SenseVoice)
-                    if (OfflinePlayback.Kokoro.installed(app)) add(Pack.Kokoro)
-                    if (OfflinePlayback.Melo.installed(app)) add(Pack.Melo)
+                // Retire only the two app-managed speech packs. Keep recognition and API settings.
+                for (name in listOf("kokoro-int8-multi-lang-v1_1", "vits-melo-tts-zh_en")) {
+                    val directory = app.noBackupFilesDir.resolve(name)
+                    if (directory.isDirectory) directory.deleteRecursively()
                 }
+                VoiceSettings.read(app) to LocalModel.installed(app)
             }
-        }.onSuccess { (saved, installed) -> settings = saved; packs = installed }
+        }.onSuccess { (saved, available) -> settings = saved; installed = available }
             .onFailure { error = R.string.speech_models_read_error }
     }
 
@@ -125,28 +113,23 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
         save(checkNotNull(settings).select(kind, id))
         menu = null
     }
-    fun download(pack: Pack) {
-        if (downloading == pack) { downloadJob?.cancel(); return }
-        if (downloading != null) return
+    fun download() {
+        if (downloading) { downloadJob?.cancel(); return }
         error = 0
         percent = 0
-        downloading = pack
+        downloading = true
         downloadJob = scope.launch {
             try {
                 val progress: (Float) -> Unit = { percent = (it * 100).roundToInt().coerceIn(0, 100) }
-                when (pack) {
-                    Pack.SenseVoice -> LocalModel.download(app, progress)
-                    Pack.Kokoro -> OfflinePlayback.Kokoro.download(app, progress)
-                    Pack.Melo -> OfflinePlayback.Melo.download(app, progress)
-                }
-                packs = packs + pack
-                if (menu == pack.kind && editor == null) select(pack.kind, pack.id)
+                LocalModel.download(app, progress)
+                installed = true
+                if (menu == VoiceKind.INPUT && editor == null) select(VoiceKind.INPUT, LOCAL_VOICE)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 error = R.string.voice_download_failed
             } finally {
-                downloading = null
+                downloading = false
             }
         }
     }
@@ -178,9 +161,9 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
                 color = MaterialTheme.colorScheme.error)
             when {
                 current == null -> if (error == 0) LinearProgressIndicator(Modifier.fillMaxWidth())
-                kind == null -> LiveOverview(current, packs, systemServices, ::save) { menu = it }
-                id == null -> VoiceServices(current, kind, packs, kind in systemServices, downloading, percent,
-                    onDownload = ::download, onVoice = { save(current.copy(offlineVoice = it)) },
+                kind == null -> LiveOverview(current, installed, systemServices, ::save) { menu = it }
+                id == null -> VoiceServices(current, kind, installed, kind in systemServices, downloading, percent,
+                    onDownload = ::download,
                     onSelect = { select(kind, it) }, onEdit = { editor = it })
                 else -> key(id) {
                     SpeechApiEditor(current, kind, id) {
@@ -195,7 +178,7 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun LiveOverview(settings: VoiceSettings, packs: Set<Pack>,
+private fun LiveOverview(settings: VoiceSettings, installed: Boolean,
                          systemServices: Set<VoiceKind>, save: (VoiceSettings) -> Unit,
                          open: (VoiceKind) -> Unit) {
     SettingsCardGroup {
@@ -204,8 +187,7 @@ private fun LiveOverview(settings: VoiceSettings, packs: Set<Pack>,
             if (!input) SettingsInsetDivider(startIndent = 50.dp)
             val name = when (val id = settings.selected(kind)) {
                 SYSTEM_VOICE -> stringResource(if (kind in systemServices) R.string.voice_system else R.string.voice_system_missing)
-                LOCAL_VOICE, MELO_VOICE -> stringResource(packs.firstOrNull { it.kind == kind && it.id == id }?.title
-                    ?: R.string.voice_not_downloaded)
+                LOCAL_VOICE -> stringResource(if (installed) R.string.voice_local else R.string.voice_not_downloaded)
                 else -> settings.apiLabel(kind, id)
             }
             SettingsNavItem(title = stringResource(if (input) R.string.voice_asr else R.string.voice_tts),
@@ -215,10 +197,9 @@ private fun LiveOverview(settings: VoiceSettings, packs: Set<Pack>,
     }
     val ready = when {
         settings.systemPlayback -> VoiceKind.OUTPUT in systemServices
-        settings.localPlayback -> packs.any { it.kind == VoiceKind.OUTPUT && it.id == settings.outputSource }
         else -> settings.playback != null
     }
-    if (settings.localPlayback || settings.systemPlayback || settings.profile(VoiceKind.OUTPUT) != null) SettingsCardGroup {
+    SettingsCardGroup {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.weight(1f)) { SpeedControl(settings.playbackSpeed) { save(settings.withSpeed(it)) } }
@@ -264,43 +245,8 @@ internal fun SpeedControl(speed: Float, save: (Float) -> Unit) {
 }
 
 @Composable
-private fun VoiceOrb(voice: OfflineVoice, selected: Boolean, modifier: Modifier, select: () -> Unit) {
-    val (label, colors, levels) = remember(voice) {
-        when (voice) {
-            OfflineVoice.FEMALE -> Triple(R.string.voice_female, listOf(Color(0xffffcad8), Color(0xffe88bca), Color(0xff8052e7)), listOf(5,12,18,10,24,16,7))
-            OfflineVoice.MALE -> Triple(R.string.voice_male, listOf(Color(0xff97edf5), Color(0xff589afa), Color(0xff325ae8)), listOf(7,17,23,15,9,15,6))
-            OfflineVoice.CARTOON -> Triple(R.string.voice_cartoon, listOf(Color(0xffffe38a), Color(0xffff9140), Color(0xffea5863)), listOf(6,18,11,22,9,16,6))
-        }
-    }
-    val surface = MaterialTheme.colorScheme.surface
-    Column(modifier.selectable(selected, role = Role.RadioButton, onClick = select),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(Modifier.size(66.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxSize()) {
-                if (selected) {
-                    drawCircle(AccentBlue, 32.dp.toPx())
-                    drawCircle(surface, 30.dp.toPx())
-                }
-                drawCircle(Brush.linearGradient(colors), 27.dp.toPx())
-                levels.forEachIndexed { i, height ->
-                    val offset = Offset(center.x + ((i - 3) * 4.6f).dp.toPx(), center.y)
-                    val half = Offset(0f, height.dp.toPx() / 2)
-                    drawLine(Color.White, offset - half, offset + half, 2.6.dp.toPx(), StrokeCap.Round)
-                }
-            }
-            if (selected) Icon(DroidanceIcons.Check, null, Modifier.align(Alignment.BottomEnd)
-                .size(21.dp).background(surface, CircleShape).padding(2.dp)
-                .background(AccentBlue, CircleShape).padding(2.dp), tint = Color.White)
-        }
-        Text(stringResource(label), style = MaterialTheme.typography.bodyMedium,
-            color = if (selected) AccentBlue else MaterialTheme.colorScheme.onSurface)
-    }
-}
-
-@Composable
-private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, packs: Set<Pack>, systemAvailable: Boolean,
-                          downloading: Pack?, percent: Int, onDownload: (Pack) -> Unit,
-                          onVoice: (OfflineVoice) -> Unit,
+private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: Boolean, systemAvailable: Boolean,
+                          downloading: Boolean, percent: Int, onDownload: () -> Unit,
                           onSelect: (String) -> Unit, onEdit: (String) -> Unit) {
     val input = kind == VoiceKind.INPUT
     SettingsCardGroup {
@@ -311,32 +257,23 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, packs: Set<P
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else if (settings.selected(kind) == SYSTEM_VOICE) Icon(DroidanceIcons.Check, null, tint = AccentBlue)
         }
-        for (pack in Pack.entries.filter { it.kind == kind }) {
-            val selected = settings.selected(kind) == pack.id
-            val installed = pack in packs
+        if (input) {
             SettingsInsetDivider()
-            Row(Modifier.fillMaxWidth().clickable(enabled = installed || downloading == null || downloading == pack) {
-                if (installed) onSelect(pack.id) else onDownload(pack)
+            Row(Modifier.fillMaxWidth().clickable {
+                if (installed) onSelect(LOCAL_VOICE) else onDownload()
             }.heightIn(min = 60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(pack.title))
+                    Text(stringResource(R.string.voice_local))
                     Text(stringResource(R.string.voice_offline), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 when {
-                    downloading == pack -> Text(stringResource(R.string.voice_downloading, percent), color = AccentBlue)
-                    !installed -> Text(stringResource(R.string.voice_download, pack.mb), color = AccentBlue)
-                    selected -> Icon(DroidanceIcons.Check, null, tint = AccentBlue)
+                    downloading -> Text(stringResource(R.string.voice_downloading, percent), color = AccentBlue)
+                    !installed -> Text(stringResource(R.string.voice_download, 240), color = AccentBlue)
+                    settings.inputSource == LOCAL_VOICE -> Icon(DroidanceIcons.Check, null, tint = AccentBlue)
                 }
             }
-            if (downloading == pack) LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
-            if (pack == Pack.Kokoro && installed && selected) {
-                Row(Modifier.fillMaxWidth().selectableGroup().padding(bottom = 12.dp)) {
-                    OfflineVoice.entries.forEach { voice ->
-                        VoiceOrb(voice, settings.offlineVoice == voice, Modifier.weight(1f)) { onVoice(voice) }
-                    }
-                }
-            }
+            if (downloading) LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
         }
         val ids = settings.profiles(kind).keys + settings.selected(kind)
         for (id in ids) {
@@ -363,7 +300,7 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, packs: Set<P
     }
     val ready = when (settings.selected(kind)) {
         SYSTEM_VOICE -> systemAvailable
-        LOCAL_VOICE, MELO_VOICE -> packs.any { it.kind == kind && it.id == settings.selected(kind) }
+        LOCAL_VOICE -> installed
         else -> settings.resolve(kind) != null
     }
     if (ready && input) key(settings) { RecognitionTrial(settings) }
@@ -382,7 +319,7 @@ internal fun PreviewButton(settings: VoiceSettings?, onMissing: (() -> Unit)? = 
         else if (settings == null) onMissing?.invoke()
         else job = scope.launch {
             try {
-                withTimeoutOrNull(45_000) { speakReply(context, settings, sample, media = true) }
+                withTimeoutOrNull(45_000) { speakReply(context, settings, sample) }
                     ?: error("Playback timeout")
             } catch (cancel: CancellationException) {
                 throw cancel

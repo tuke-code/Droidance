@@ -22,7 +22,7 @@ class ReplySpeaker(private val context: Context) : AutoCloseable {
             .getOrElse { return playbackFailed() }
         playback = CoroutineScope(Dispatchers.Main).launch {
             try {
-                speakReply(context, settings, text, media = true)
+                speakReply(context, settings, text)
             } catch (failure: CancellationException) {
                 throw failure
             } catch (_: Exception) {
