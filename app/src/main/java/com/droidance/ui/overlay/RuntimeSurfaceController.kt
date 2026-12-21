@@ -475,6 +475,11 @@ class RuntimeSurfaceController @Inject constructor(
         cueId = null
     )
 
+    // Owned by the single command consumer. Cache only acknowledged hides, per resident.
+    private var appliedBinding: SidecarSessionBinding? = null
+    private var islandHidden = false
+    private val hiddenCursorDisplays = mutableSetOf<Int>()
+
     private fun execute(command: Command) {
         // Binding 切换时 Channel 中可能还排着旧执行空间的命令。全部丢弃，
         // 避免旧虚拟屏请求淹没主屏运行岛更新。
@@ -482,6 +487,19 @@ class RuntimeSurfaceController @Inject constructor(
             if (command is Command.Suppress) command.completed.completeExceptionally(
                 IllegalStateException("Runtime surface binding changed before suppression"))
             return
+        }
+        if (appliedBinding != command.binding) {
+            appliedBinding = command.binding
+            islandHidden = false
+            hiddenCursorDisplays.clear()
+        }
+        if (command is Command.Frame) {
+            if (!command.visible && islandHidden) return
+            islandHidden = false
+        }
+        if (command is Command.Cursor) {
+            if (!command.visible && command.targetDisplayId in hiddenCursorDisplays) return
+            hiddenCursorDisplays.remove(command.targetDisplayId)
         }
         try {
             val result = when (command) {
@@ -542,7 +560,10 @@ class RuntimeSurfaceController @Inject constructor(
                     motionEnabled = command.spec.motionEnabled
                 )
             }
-            if (!result.ok) {
+            if (result.ok) {
+                if (command is Command.Frame) islandHidden = !command.visible
+                if (command is Command.Cursor && !command.visible) hiddenCursorDisplays.add(command.targetDisplayId)
+            } else {
                 debugLogManager.appendEvent("运行浮层 sidecar 调用失败: ${result.detail.take(180)}")
             }
         } catch (error: Throwable) {

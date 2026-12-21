@@ -78,12 +78,14 @@ class UnifiedDeviceToolRegistrar(
                 "op" to ToolParameter("string", "Read operation.", true, listOf("device", "apps", "network", "capabilities", "system", "content", "clipboard", "screen", "crop")),
                 "service" to ToolParameter("string", "System service name for op=system; omit to list services. No service arguments.", false),
                 "line_filter" to ToolParameter("string", "Optional literal substring for selecting dump lines; filtered output is partial evidence.", false),
-                "context_lines" to ToolParameter("integer", "For a system line_filter: surrounding lines per match, 0-40, default 0. Preserve object headers when interpreting fields.", false),
+                "context_lines" to ToolParameter("integer", "For a system line_filter: surrounding lines per match, 0-40, default 0. Preserve object headers when interpreting fields.", false,
+                    minimum = 0, maximum = 40),
                 "package_name" to ToolParameter("string", "Exact package filter for op=apps or op=capabilities.", false),
                 "query" to ToolParameter("string", "App name/package search for op=apps; route catalog search for op=capabilities.", false),
                 "offset" to ToolParameter("integer", "Pagination offset for op=apps or op=capabilities, default 0.", false),
                 "intent_action" to ToolParameter("string", "Optional exact platform Intent action to resolve without launching, for op=capabilities.", false),
-                "uri" to ToolParameter("string", "content:// URI for op=content, or Intent data URI for op=capabilities.", false),
+                "uri" to ToolParameter("string", "content:// URI for op=content, or Intent data URI for op=capabilities.", false,
+                    requiredWhen = mapOf("op" to listOf("content"))),
                 "mime_type" to ToolParameter("string", "Intent MIME type for op=capabilities.", false),
                 "categories" to ToolParameter("array", "Intent categories for op=capabilities.", false,
                     items = ToolParameter("string", "Category name.", false)),
@@ -94,11 +96,15 @@ class UnifiedDeviceToolRegistrar(
                     items = ToolParameter("string", "Selection argument.", false)),
                 "sort_order" to ToolParameter("string", "Provider sort order.", false),
                 "limit" to ToolParameter("integer", "Maximum rows: op=apps uses its configured page size; op=content allows 1-100.", false),
-                "left" to ToolParameter("integer", "Crop left edge in displayed image pixels (0..width).", false),
+                "left" to ToolParameter("integer", "Crop left edge in displayed image pixels (0..width).", false,
+                    requiredWhen = mapOf("op" to listOf("crop")), minimum = 0),
                 "source_ref" to ToolParameter("string", "For crop: exact retained observation ID or image content_ref. Omit for the latest retained original. Bounds use pixels of that displayed image; explicit crop references allow nested transforms. Cropping never refreshes the screen. To click within a crop, pass its crop_ref as the click's coordinate_ref and local pixel x/y (0..pixel_width-1, 0..pixel_height-1); a stale original is rejected.", false),
-                "top" to ToolParameter("integer", "Crop top edge in displayed image pixels (0..height).", false),
-                "right" to ToolParameter("integer", "Crop right edge in displayed image pixels (0..width).", false),
-                "bottom" to ToolParameter("integer", "Crop bottom edge in displayed image pixels (0..height).", false),
+                "top" to ToolParameter("integer", "Crop top edge in displayed image pixels (0..height).", false,
+                    requiredWhen = mapOf("op" to listOf("crop")), minimum = 0),
+                "right" to ToolParameter("integer", "Crop right edge in displayed image pixels (0..width).", false,
+                    requiredWhen = mapOf("op" to listOf("crop")), minimum = 0),
+                "bottom" to ToolParameter("integer", "Crop bottom edge in displayed image pixels (0..height).", false,
+                    requiredWhen = mapOf("op" to listOf("crop")), minimum = 0),
                 "zoom" to ToolParameter("number", "Crop zoom factor, 1-4.", false)
             )
         )
@@ -194,7 +200,7 @@ class UnifiedDeviceToolRegistrar(
                 putAll(OpenAppToolSchema.parameters)
                 put("effect_key", EffectCheckpointLedger.keyParameter)
                 put("action", ToolParameter("string", "ContentProvider mutation for op=content only. For op=open use intent_action; put the user-facing operation label in action_title.", false,
-                    listOf("insert", "update", "delete", "batch")))
+                    listOf("insert", "update", "delete", "batch"), requiredWhen = mapOf("op" to listOf("content"))))
                 put("values", ToolParameter("object", "Key-value map of content values for op=content.", false))
                 put("authority", ToolParameter("string", "Content provider authority for op=content batch operations.", false))
                 put("operations", ToolParameter("array", "Batch operations array for op=content batch.", false,
@@ -313,7 +319,8 @@ class UnifiedDeviceToolRegistrar(
                 "actions" to ToolParameter("array", "Ordered screen primitives grounded in the current frame; use the same shape for one action or several.",
                     items = ToolParameter("object", "One screen primitive.", properties = ScreenActionBatchProtocol.parameters(textInputClearDescription), additionalProperties = false), minItems = 1),
                 "effect_key" to EffectCheckpointLedger.keyParameter,
-                "wait_for_frame_ms" to ToolParameter("integer", "Optional 0..5000 ms pause after the action group before its final frame. Omit normally; use only when a transition needs extra loading time.", false)
+                "wait_for_frame_ms" to ToolParameter("integer", "Optional 0..5000 ms pause after the action group before its final frame. Omit normally; use only when a transition needs extra loading time.", false,
+                    minimum = 0, maximum = 5000)
             )
         )
 

@@ -511,7 +511,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         actionLabel: String,
         paused: Boolean,
         callback: IRuntimeIndicatorCallback
-    ): CommandResult = callBound("update runtime indicator", binding) { service ->
+    ): CommandResult = callBound("update runtime indicator", binding, runtimeSurface = true) { service ->
         service.setRuntimeIndicatorCallback(callback)
         service.updateRuntimeIndicator(visible, label, actionLabel, paused)
     }
@@ -525,7 +525,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         stopLabel: String,
         paused: Boolean,
         callback: IRuntimeIndicatorCallback
-    ): CommandResult = callBound("update runtime island", binding) { service ->
+    ): CommandResult = callBound("update runtime island", binding, runtimeSurface = true) { service ->
         service.setRuntimeIndicatorCallback(callback)
         service.updateRuntimeIsland(
             visible,
@@ -543,7 +543,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         islandPng: ByteArray,
         topOffsetPx: Int,
         callback: IRuntimeIndicatorCallback
-    ): CommandResult = callBound("update runtime island bitmap", binding) { service ->
+    ): CommandResult = callBound("update runtime island bitmap", binding, runtimeSurface = true) { service ->
         service.setRuntimeIndicatorCallback(callback)
         service.updateRuntimeIslandBitmap(visible, islandPng, topOffsetPx)
     }
@@ -557,7 +557,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         endX: Int,
         endY: Int,
         durationMs: Int
-    ): CommandResult = callBound("update runtime cursor", binding) { service ->
+    ): CommandResult = callBound("update runtime cursor", binding, runtimeSurface = true) { service ->
         service.updateRuntimeCursor(
             visible,
             actionType,
@@ -582,7 +582,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         finishedAtMs: Long,
         motionEnabled: Boolean,
         pointerPng: ByteArray
-    ): CommandResult = callBound("update runtime cursor bitmap", binding) { service ->
+    ): CommandResult = callBound("update runtime cursor bitmap", binding, runtimeSurface = true) { service ->
         service.updateRuntimeCursorBitmap(
             visible,
             actionType,
@@ -612,7 +612,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         finishedAtMs: Long,
         motionEnabled: Boolean,
         pointerPng: ByteArray
-    ): CommandResult = callBound("update runtime cursor bitmap on display", binding) { service ->
+    ): CommandResult = callBound("update runtime cursor bitmap on display", binding, runtimeSurface = true) { service ->
         service.updateRuntimeCursorBitmapOnDisplay(
             targetDisplayId,
             visible,
@@ -630,7 +630,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
     }
 
     fun runtimeIslandInputSurface(binding: SidecarSessionBinding): SurfaceControl? =
-        callBoundValue(binding) { service -> service.runtimeIslandInputSurface }.getOrNull()
+        callBoundValue(binding, runtimeSurface = true) { service -> service.runtimeIslandInputSurface }.getOrNull()
 
     fun updateRuntimeEdgeLight(
         binding: SidecarSessionBinding,
@@ -638,14 +638,14 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         density: Float,
         cornerRadii: FloatArray,
         motionEnabled: Boolean
-    ): CommandResult = callBound("update runtime edge light", binding) { service ->
+    ): CommandResult = callBound("update runtime edge light", binding, runtimeSurface = true) { service ->
         service.updateRuntimeEdgeLight(visible, density, cornerRadii, motionEnabled)
     }
 
     fun setRuntimeSurfaceSuppressed(
         binding: SidecarSessionBinding,
         suppressed: Boolean
-    ): CommandResult = callBound("set runtime surface suppressed", binding) { service ->
+    ): CommandResult = callBound("set runtime surface suppressed", binding, runtimeSurface = true) { service ->
         service.setRuntimeSurfaceSuppressed(suppressed)
     }
 
@@ -708,16 +708,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
             null -> return invalid("runtime mode unavailable for am start", channelUnavailable = true)
             else -> return invalid("Unsupported execution mode")
         }
-        val out = result.output.trim()
-        val lower = out.lowercase()
-        val explicitError = lower.contains("error:") ||
-            lower.contains("error type") ||
-            lower.contains("exception") ||
-            lower.contains("does not exist") ||
-            lower.contains("permission deni") ||
-            lower.contains("unable to resolve")
-        val ok = result.success && !explicitError
-        return CommandResult(ok = ok, detail = out.ifBlank { if (ok) "am start ok" else "am start failed" }.take(200))
+        return amStartResult(result)
     }
 
     private fun runBoundAmStart(
@@ -726,19 +717,29 @@ class VirtualSpaceSidecarBridge @Inject constructor(
     ): CommandResult {
         val result = execShellCommand(binding, command)
             ?: return invalid("bound sidecar shell unavailable", channelUnavailable = true)
-        val out = result.output.trim()
-        val lower = out.lowercase()
-        val explicitError = lower.contains("error:") ||
-            lower.contains("error type") ||
-            lower.contains("exception") ||
-            lower.contains("does not exist") ||
-            lower.contains("permission deni") ||
-            lower.contains("unable to resolve")
-        val ok = result.success && !explicitError
+        return amStartResult(result)
+    }
+
+    private fun amStartResult(result: AdbShellExecutor.Result): CommandResult {
+        // am can print "Starting: Intent ..." on stdout even when Android rejects it on stderr.
+        val error = (result.stderr.lineSequence() + result.stdout.lineSequence()).firstOrNull { line ->
+            val lower = line.lowercase()
+            lower.contains("error:") || lower.contains("error type") || lower.contains("exception") ||
+                lower.contains("does not exist") || lower.contains("permission deni") ||
+                lower.contains("unable to resolve")
+        }
+        if (result.success && error == null) {
+            return CommandResult(true, result.output.trim().ifBlank { "am start ok" }.take(200))
+        }
+        val reason = error ?: result.stderr.trim().ifBlank { result.stdout.trim() }
         return CommandResult(
-            ok = ok,
-            detail = out.ifBlank { if (ok) "am start ok" else "am start failed" }.take(200),
-            channelUnavailable = !ok && !result.success
+            ok = false,
+            detail = "am start exit=${result.exitCode} ${result.diagnosticCode.orEmpty()} $reason".trim().take(240),
+            values = if (result.executionStatus == ToolExecutionStatus.INTERRUPTED ||
+                result.executionStatus == ToolExecutionStatus.CANCELED) {
+                mapOf("diagnosticCode" to "SHELL_DELIVERY_UNKNOWN")
+            } else emptyMap(),
+            channelUnavailable = !result.success && result.exitCode < 0
         )
     }
 
@@ -1147,7 +1148,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
     }
 
     fun runtimeIslandSurface(binding: SidecarSessionBinding): SurfaceControl? =
-        callBoundValue(binding, markSidecarSuspectOnFailure = false) { service ->
+        callBoundValue(binding, markSidecarSuspectOnFailure = false, runtimeSurface = true) { service ->
             service.runtimeIslandSurface
         }.getOrNull()
 
@@ -1596,9 +1597,10 @@ class VirtualSpaceSidecarBridge @Inject constructor(
     private fun callBound(
         op: String,
         binding: SidecarSessionBinding,
+        runtimeSurface: Boolean = false,
         action: (IVirtualSpaceSidecar) -> Boolean
     ): CommandResult =
-        callBoundValue(binding) { service ->
+        callBoundValue(binding, runtimeSurface = runtimeSurface) { service ->
             val ok = action(service)
             ok to if (ok) {
                 ""
@@ -1627,6 +1629,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         binding: SidecarSessionBinding,
         timeoutMs: Long = frameInspector.sidecarCallTimeoutMs(),
         markSidecarSuspectOnFailure: Boolean = true,
+        runtimeSurface: Boolean = false,
         action: (IVirtualSpaceSidecar) -> T
     ): Result<T> {
         // displayModes 只是本地簿记；display 重建/模式切换期间它可能短暂缺失（null），
@@ -1636,9 +1639,16 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         if (binding.displayId != 0 && recordedMode != null && recordedMode != binding.runtimeMode) {
             return Result.failure(IllegalStateException("bound display mode changed"))
         }
-        val service = executionService(binding.displayId, binding.runtimeMode, binding.backendSessionId)
+        // Resident overlays also need cleanup while no main-screen control lease exists.
+        // Only surface operations use this identity. Input, screenshots and shell stay lease-bound.
+        val residentOverlay = runtimeSurface && binding.displayId == 0
+        val service = (if (residentOverlay) serviceOrNull(binding.runtimeMode)
+            else executionService(binding.displayId, binding.runtimeMode, binding.backendSessionId))
             ?: return Result.failure(IllegalStateException("bound sidecar binder unavailable"))
-        if (!matchesExpectedSession(binding.displayId, binding.runtimeMode, service, binding.backendSessionId)) {
+        val matches = if (residentOverlay) {
+            binding.matches(RuntimeMode.STANDARD, 0, backendSessionId(0, RuntimeMode.STANDARD, service))
+        } else matchesExpectedSession(binding.displayId, binding.runtimeMode, service, binding.backendSessionId)
+        if (!matches) {
             return Result.failure(IllegalStateException("bound sidecar session changed"))
         }
         return callWithTimeout(
@@ -1646,7 +1656,7 @@ class VirtualSpaceSidecarBridge @Inject constructor(
             markSidecarSuspectOnTimeout = markSidecarSuspectOnFailure,
             suspectService = service
         ) {
-            if (binding.displayId == 0) check(service.displayId == 0) { "Main control detached" }
+            if (!residentOverlay && binding.displayId == 0) check(service.displayId == 0) { "Main control detached" }
             action(service)
         }
     }

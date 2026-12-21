@@ -348,6 +348,10 @@ class AppLaunchService(
             intentFlags = launchMode.intentFlags
         )
         if (!launch.accepted) {
+            if (launch.diagnosticCode == "SHELL_DELIVERY_UNKNOWN") {
+                return toolFailure("SHELL_DELIVERY_UNKNOWN", false,
+                    "package" to packageName, "detail" to launch.detail.take(240))
+            }
             return preserveLaunchPrefix(toolRejection(
                 launch.diagnosticCode ?: "APP_NOT_FOUND",
                 launch.diagnosticCode == "BACKEND_SESSION_MISMATCH",
@@ -421,7 +425,7 @@ class AppLaunchService(
         if (!launch.accepted) {
             return toolFailure(
                 "VIRTUAL_SPACE_LAUNCH_FAILED",
-                true,
+                false,
                 "package" to packageName,
                 "display_id" to displayId.toString(),
                 "detail" to launch.detail.take(240)

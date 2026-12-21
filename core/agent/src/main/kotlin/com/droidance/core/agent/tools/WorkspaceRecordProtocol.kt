@@ -25,7 +25,7 @@ object WorkspaceRecordProtocol {
         allowedWhen = mapOf("op" to listOf("records")))
 
     fun merge(existing: JsonObject?, incoming: JsonArray, sourceExists: (String) -> Boolean): JsonObject {
-        require(incoming.isNotEmpty()) { "RECORDS_EMPTY" }
+        if (incoming.isEmpty()) throw RecordValidationException("RECORDS_EMPTY", "records")
         require(existing == null || (existing.keys == setOf("records") && existing["records"] is JsonArray)) { "RECORD_FILE_SHAPE_INVALID" }
         val prior = existing?.get("records") as? JsonArray ?: JsonArray(emptyList())
         val records = linkedMapOf<String, JsonObject>()

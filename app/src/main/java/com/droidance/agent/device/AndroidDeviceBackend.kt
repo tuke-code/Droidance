@@ -13,7 +13,7 @@ import com.droidance.core.device.tools.DeviceScreenFrame
 
 import com.droidance.core.agent.tools.DeviceInputResult
 
-import android.content.Context
+import com.droidance.core.device.config.InstalledAppsManager
 import com.droidance.core.device.tools.AdbShellExecutor
 import com.droidance.core.device.tools.SidecarInputController
 import com.droidance.core.device.tools.SidecarScreenCapture
@@ -25,6 +25,7 @@ import javax.inject.Singleton
 @Singleton
 class AndroidDeviceBackend @Inject constructor(
     private val executionContextStore: ExecutionContextStore,
+    private val installedAppsManager: InstalledAppsManager,
     private val sidecarBridge: VirtualSpaceSidecarBridge,
     private val virtualSpaceManager: VirtualSpaceManager,
     private val sidecarInput: SidecarInputController,
@@ -114,9 +115,13 @@ class AndroidDeviceBackend @Inject constructor(
         val binding = frozenSidecarBinding(executionContextStore.requireCurrent())
             ?: return launchUnavailable("BACKEND_SESSION_MISMATCH")
         if (binding.displayId == 0) {
-            val result = sidecarBridge.launchPackage(binding, packageName, intentFlags = intentFlags)
+            // Match virtual launch semantics without a second shell lookup or a second start.
+            val component = installedAppsManager.getAll().firstOrNull {
+                it.packageName == packageName && it.launcherVerified && it.enabled != false
+            }?.launchTarget?.takeIf { it.startsWith("$packageName/") }
+            val result = sidecarBridge.launchPackage(binding, packageName, component, intentFlags)
             return DeviceAppLaunchOutcome(result.ok, false, "main_sidecar", result.detail,
-                if (result.ok) null else "APP_LAUNCH_FAILED")
+                if (result.ok) null else result.values["diagnosticCode"] ?: "APP_LAUNCH_FAILED")
         }
         if (virtualSpaceManager.activeBinding() != binding) return launchUnavailable("BACKEND_SESSION_MISMATCH")
         val result = virtualSpaceManager.launchApp(packageName, launchMode, intentFlags)

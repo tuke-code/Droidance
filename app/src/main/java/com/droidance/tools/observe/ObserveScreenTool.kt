@@ -428,9 +428,7 @@ class ObserveScreenTool @Inject constructor(
             appendLine("[PURE_VLM_SCREEN]")
             appendLine("A clean Android screenshot is attached to the next vision model call.")
             if (screenshotGrid != null) {
-                appendLine("Attached frame dimensions: ${screenshotGrid.first}x${screenshotGrid.second} pixels (rendering metadata only).")
-                appendLine("Action coordinate space: normalized integers x=0..1000 and y=0..1000.")
-                appendLine("Frame and physical device pixels are mapped internally and are not valid action coordinates.")
+                appendLine("Attached frame dimensions: ${screenshotGrid.first}x${screenshotGrid.second} pixels.")
             }
             appendLine("The screenshot is clean; no element ids or coordinate grid are drawn on it.")
             appendLine()

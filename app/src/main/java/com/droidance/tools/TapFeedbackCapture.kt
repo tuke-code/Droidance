@@ -31,6 +31,21 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
     companion object Key : CoroutineContext.Key<TapFeedbackCapture>
     private val taps = mutableListOf<TapCoordinates>()
 
+    // Compare clean captures at the injected physical point, including crop-local clicks.
+    fun localEffect(size: Pair<Int, Int>?, after: com.droidance.core.agent.ScreenChangeSignature?): String? {
+        val tap = taps.singleOrNull() ?: return null
+        val before = source?.nativeChangeSignature ?: return null
+        if (size == null || size != source.physicalFrameSize || after == null ||
+            before.width != after.width || before.height != after.height) return null
+        val (width, height) = size
+        if (width <= 1 || height <= 1 || tap.injectedPhysicalX !in 0 until width ||
+            tap.injectedPhysicalY !in 0 until height) return null
+        val x = (tap.injectedPhysicalX * 1000.0 / (width - 1)).roundToInt()
+        val y = (tap.injectedPhysicalY * 1000.0 / (height - 1)).roundToInt()
+        val changed = !before.unchangedAround(after, x, y, radius = 12, delta = 24)
+        return "[tap_neighborhood luminance_changed=$changed]"
+    }
+
     fun record(result: DeviceInputResult, request: TapRequest?) {
         val tap = result.actionEvent as? ExecutedActionEvent.Tap ?: return
         val frame = source ?: return

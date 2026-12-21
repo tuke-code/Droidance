@@ -15,7 +15,7 @@ object VisualToolSchema {
     private val visualNotesReplaced = setOf("screen_evidence", "record_repair_ref")
     private val persistentGoalFields = setOf("checkpoint", "next_check_seconds", "goal_complete", "notify_user")
     private val androidActKeepDocs = setOf("op", "package_name", "app_name", "action_title", "next_reasoning_effort")
-    private val androidReadKeepDocs = setOf("op", "crop_bounds", "action_title", "next_reasoning_effort")
+    private val androidReadKeepDocs = setOf("op", "source_ref", "left", "top", "right", "bottom", "zoom", "action_title", "next_reasoning_effort")
 
     private fun stripDocs(parameter: ToolParameter): ToolParameter = parameter.copy(
         description = "",

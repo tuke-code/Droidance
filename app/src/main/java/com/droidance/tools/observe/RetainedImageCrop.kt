@@ -3,15 +3,18 @@
 
 package com.droidance.tools.observe
 
-import com.droidance.tools.observe.*
-
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import com.droidance.core.agent.tools.ToolProtocolResult
 import java.io.ByteArrayOutputStream
 import kotlinx.serialization.json.*
 
 /** A pure image transform. No device reads, coordinate lease or freshness are produced. */
 object RetainedImageCrop {
+    class InvalidArgument(parameter: String, reason: String) : IllegalArgumentException("$parameter: $reason") {
+        val result = ToolProtocolResult.invalidArgument(parameter, reason)
+    }
+
     data class Image(val bytes: ByteArray, val width: Int, val height: Int,
                      val sourceRegion: com.droidance.core.agent.event.ImageSourceRegion)
 
@@ -23,24 +26,25 @@ object RetainedImageCrop {
         val args = Json.parseToJsonElement(arguments).jsonObject
         fun bound(name: String, max: Int? = null) = (args[name] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
             ?.also {
-                require(it >= 0 && (max == null || it <= max)) { "CROP_BOUND_OUT_OF_RANGE:$name" }
-            } ?: error("CROP_INTEGER_REQUIRED:$name")
+                if (it < 0 || (max != null && it > max)) throw InvalidArgument(name, "outside_image_bounds")
+            } ?: throw InvalidArgument(name, "expected_integer")
         val left = bound("left", coordinateSpaceSize?.first)
         val top = bound("top", coordinateSpaceSize?.second)
         val right = bound("right", coordinateSpaceSize?.first)
         val bottom = bound("bottom", coordinateSpaceSize?.second)
-        require(right > left && bottom > top) { "CROP_EMPTY_REGION" }
+        if (right <= left) throw InvalidArgument("right", "must_exceed_left")
+        if (bottom <= top) throw InvalidArgument("bottom", "must_exceed_top")
         val zoom = args["zoom"]?.let {
             (it as? JsonPrimitive)?.takeIf { primitive -> !primitive.isString }?.doubleOrNull
-                ?.also { value -> require(value.isFinite() && value in 1.0..4.0) { "CROP_ZOOM_OUT_OF_RANGE" } }
-                ?: error("CROP_NUMBER_REQUIRED:zoom")
+                ?.also { value -> if (value !in 1.0..4.0) throw InvalidArgument("zoom", "outside_1_4") }
+                ?: throw InvalidArgument("zoom", "expected_number")
         } ?: 2.0
         val bitmap = BitmapFactory.decodeByteArray(original, 0, original.size) ?: error("CROP_SOURCE_DECODE_FAILED")
         try {
             val spaceW = (coordinateSpaceSize?.first ?: bitmap.width).coerceAtLeast(1)
             val spaceH = (coordinateSpaceSize?.second ?: bitmap.height).coerceAtLeast(1)
-            require(right <= spaceW) { "CROP_BOUND_OUT_OF_RANGE:right" }
-            require(bottom <= spaceH) { "CROP_BOUND_OUT_OF_RANGE:bottom" }
+            if (right > spaceW) throw InvalidArgument("right", "outside_image_bounds")
+            if (bottom > spaceH) throw InvalidArgument("bottom", "outside_image_bounds")
             val x = (left.toLong() * bitmap.width / spaceW).toInt().coerceIn(0, bitmap.width - 1)
             val y = (top.toLong() * bitmap.height / spaceH).toInt().coerceIn(0, bitmap.height - 1)
             val width = ((right.toLong() * bitmap.width / spaceW).toInt() - x).coerceIn(1, bitmap.width - x)

@@ -133,6 +133,7 @@ class ObservationRecovery(
 
     private class ScopeHistory(policy: ObservationRecoveryPolicy) {
         val tapCycle = TapCycleGuard(policy)
+        val routeCycle = RouteCycleGuard(policy)
         val deadTaps = mutableListOf<DeadTap>()
         val drags = mutableListOf<Drag>()
         val stationarySteps = mutableListOf<List<String>>()
@@ -174,7 +175,24 @@ class ObservationRecovery(
         }
     }
 
+    private var routineEscalated = false
+    private var clearRounds = 0
+
+    /** A stall can span alternating views. A single quiet round does not start a new episode. */
+    fun allowRoutineEscalation(requested: Boolean): Boolean {
+        if (!requested) {
+            if (++clearRounds >= 2) routineEscalated = false
+            return false
+        }
+        clearRounds = 0
+        if (routineEscalated) return false
+        routineEscalated = true
+        return true
+    }
+
     fun reset() {
+        routineEscalated = false
+        clearRounds = 0
         liveReceipt = null
         pixels = ScreenTargetPixels(null)
         coordinateResolver = null
@@ -692,7 +710,14 @@ class ObservationRecovery(
         }
     }
 
+    private fun routePeriod(tool: String, arguments: String): Int? {
+        val history = current ?: return null
+        if (!history.routeCycle.hasCandidate) return null
+        return history.routeCycle.period(failureActions(tool, arguments), history.signature, history.fingerprint)
+    }
+
     fun blocked(tool: String, arguments: String): Boolean {
+        if (routePeriod(tool, arguments) != null) return true
         if (replay(tool, arguments) != null) return true
         if (blockedFailure(tool, arguments) != null || stalledDrag(tool, arguments) != null) return true
         val history = current ?: return false
@@ -724,6 +749,13 @@ class ObservationRecovery(
     }
 
     fun recoveryFacts(tool: String, arguments: String): JsonObject {
+        routePeriod(tool, arguments)?.let { period ->
+            return buildJsonObject {
+                put("repeated_route_taps", period)
+                put("latest_observation_ref", current?.observationId)
+                put("goal_progress", "UNKNOWN")
+            }
+        }
         replay(tool, arguments)?.let { receipt ->
             return buildJsonObject {
                 put("live_delivered_prefix", receipt.prefix.size)
@@ -809,6 +841,11 @@ class ObservationRecovery(
         if (tool == DeviceToolNames.SCREEN_ACT || tool == DeviceToolNames.ANDROID_ACT) {
             val actions = failureActions(tool, arguments)
             recordLiveDelivery(history, actions, result)
+            history.routeCycle.record(actions, result, history.signature, history.fingerprint)
+            if (result.actionEvidence?.goalProgress == GoalProgressEvidence.GOAL_PROGRESS) {
+                routineEscalated = false
+                clearRounds = 0
+            }
             val delivered = result.actionEvidence?.delivery == com.droidance.core.agent.event.ActionDeliveryEvidence.ACTION_DELIVERED
             if (delivered || result.tapCoordinates.isNotEmpty()) {
                 val count = result.metrics["batch_attempted_actions"]?.toInt() ?: actions.size

@@ -47,8 +47,10 @@ internal class ShellControlIsland(
     private var closed = false
     private var job: Job? = null
     @Volatile private var owner: IBinder? = null
-    @Volatile var bounds: Rect? = null
-        private set
+    // SurfaceControl switches position atomically. Only the two endpoints can intercept a tap.
+    private data class Placement(val current: Rect, val pending: Rect? = null)
+    @Volatile private var placement: Placement? = null
+    val bounds: Rect? get() = placement?.current
     val visible get() = bounds != null && owner?.isBinderAlive == true
 
     private fun rememberPosition() {
@@ -63,11 +65,13 @@ internal class ShellControlIsland(
 
     // The caller must re-observe after a move. Never inject into a previously obscured target.
     fun avoid(x: Int, y: Int): Boolean {
-        val area = bounds ?: return false
+        val snapshot = placement ?: return false
+        val area = snapshot.current
         if (touching) return false
-        if (!area.contains(x, y)) return true
+        if (!area.contains(x, y)) return snapshot.pending?.contains(x, y) != true
+        if (snapshot.pending != null) return false
         panel.post {
-            if (!closed && !touching && area === bounds) {
+            if (!closed && !touching && snapshot === placement) {
                 position = position.awayFrom(x - travel.left, y - travel.top, travel.width(),
                     travel.height(), area.width(), area.height())
                 resize()
@@ -183,7 +187,7 @@ internal class ShellControlIsland(
                     lastPaused = inactive
                     val corners = com.droidance.ui.overlay.DeviceCornerRadius.resolve(context).toPathRadii()
                     if (previous == null) viewHost.setView(root, w, h) else {
-                        bounds = Rect(previous).apply { union(next) }
+                        placement = Placement(previous, next)
                         if (previous.width() != w || previous.height() != h) viewHost.relayout(w, h)
                     }
                     val child = checkNotNull(viewHost.surfacePackage)
@@ -199,7 +203,7 @@ internal class ShellControlIsland(
                             })
                         }
                     } finally { child.release() }
-                    if (!closed) bounds = next
+                    if (!closed) placement = Placement(next)
                 }
             } catch (cancel: CancellationException) {
                 throw cancel
@@ -207,7 +211,7 @@ internal class ShellControlIsland(
                 android.util.Log.w("DroidanceIsland", "Cannot attach shell controls", error)
                 if (!closed) onLost()
             } finally {
-                bounds = null
+                placement = null
                 displays.unregisterDisplayListener(listener)
                 host?.release()
                 val binder = owner
@@ -228,7 +232,7 @@ internal class ShellControlIsland(
 
     fun close() {
         closed = true
-        bounds = null
+        placement = null
         changes.close()
         job?.cancel()
     }

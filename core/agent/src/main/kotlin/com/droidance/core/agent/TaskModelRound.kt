@@ -862,7 +862,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         val reasoningByRoundId = if (focusedReview || focusedRecovery || finalizationRepair) {
             emptyMap()
         } else {
-            DurableContextMessageProjector.reasoningByRoundId(postCheckpointEvents)
+            if (visualWindow) DurableContextMessageProjector.reasoningByRoundId(postCheckpointEvents, maxCharsPerRound = 384)
+            else DurableContextMessageProjector.reasoningByRoundId(postCheckpointEvents)
         }
         val rawHistory = DurableContextMessageProjector.build(
             projection = durableProjection,
@@ -1181,10 +1182,10 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         val elevateReasoning = when {
             focusedReview -> completionReviewContext.deliveredRounds == 0
             focusedRecovery || finalizationRepair -> observationReplanContext.deliveredRounds == 0
-            else -> observationRecovery.takeReplanRequest() ||
-                sameViewVisits >= 2 ||
-                memory.lastDeviceActionStalled ||
-                memory.detectedActionCycle != null
+            else -> observationRecovery.allowRoutineEscalation(
+                observationRecovery.takeReplanRequest() || sameViewVisits >= 2 ||
+                    memory.lastDeviceActionStalled || memory.detectedActionCycle != null
+            )
         }
         val lateCheck = pendingObservation?.takeIf { canAttachScreenshot }?.let(toolExecutor::inferenceCheck)
         val voice = (onStreamContent as? LiveVoiceStream)?.takeIf {

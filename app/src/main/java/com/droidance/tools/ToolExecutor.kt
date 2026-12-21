@@ -650,6 +650,11 @@ class ToolExecutor @Inject constructor(
                                         val sameActivity = (beforePage != null && afterPage != null && beforePage == afterPage) ||
                                             (preTapComponent != null && autoFrame.foregroundComponent != null &&
                                                 preTapComponent == autoFrame.foregroundComponent)
+                                        if (sameActivity) {
+                                            tapFeedback.localEffect(autoFrame.physicalSize, autoFrame.changeSignature)?.let {
+                                                result = appendToolResultFeedback(result, it)
+                                            }
+                                        }
                                         val pixelDiff = preTapChangeSignature?.let { prev ->
                                             autoFrame.changeSignature?.let { cur -> prev.changedFraction(cur, 24) }
                                         }
@@ -1287,6 +1292,7 @@ class ToolExecutor @Inject constructor(
             observeScreenTool.executeCropZoom(arguments, bytes, coordinateSpaceSize)
         } catch (error: Exception) {
             if (currentSource) budget.releaseFailed(checkNotNull(frame).observationId)
+            if (error is com.droidance.tools.observe.RetainedImageCrop.InvalidArgument) return error.result
             throw error
         }
         val callId = coroutineContext[ToolInvocation]?.callId ?: error("Missing crop invocation")
