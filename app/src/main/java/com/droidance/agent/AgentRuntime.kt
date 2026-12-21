@@ -1885,11 +1885,19 @@ host = object : com.droidance.core.agent.TurnHost {
         val memoryPolicy = ruleConfigManager.harnessPolicy().memoryContext
         // Keep volatile timestamps out of the live prefix so provider KV caches stay warm across turns.
         val timeLine = if (live) null else "current_time=" + java.time.ZonedDateTime.now().toString()
+        val skillGuide = if (live) ruleConfigManager.readMarkdownSection("skills.md", "live_context")
+            else skillAuthoringContext()
+        val catalogLimit = if (live) minOf(memoryPolicy.skillCatalogMaxChars, 1500)
+            else memoryPolicy.skillCatalogMaxChars
+        val envGuide = ruleConfigManager.readMarkdownSection(
+            "utility_prompts.md",
+            if (live) "live_execution_environment" else "execution_environment"
+        )
         val text = listOfNotNull(
-            skillAuthoringContext(),
+            skillGuide,
             selectedSkillContext,
-            knowledge.skillEngine.catalogContext(availableCapabilities, memoryPolicy.skillCatalogMaxChars, query),
-            ruleConfigManager.readMarkdownSection("utility_prompts.md", "execution_environment") +
+            knowledge.skillEngine.catalogContext(availableCapabilities, catalogLimit, query, compact = live),
+            envGuide +
                 "\nconfigured_mode=${executionStrategy.selection.effectiveMode}; configured_space=${executionStrategy.spaceSelection.effectiveSpace}",
             timeLine
         ).filter(String::isNotBlank).joinToString("\n\n")

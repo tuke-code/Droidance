@@ -2,6 +2,7 @@
 <resources>
     <string name="execution_grouped_operations">%1$d operations</string>
     <string name="execution_action_notes">Update task notes</string>
+    <string name="execution_action_load_tools">Load additional tools</string>
     <string name="execution_plan_count">Plan · %1$d/%2$d steps</string>
     <string name="execution_step_pending">Pending</string>
     <string name="execution_step_active">In progress</string>

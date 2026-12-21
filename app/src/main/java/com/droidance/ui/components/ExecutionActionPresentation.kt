@@ -69,6 +69,7 @@ internal fun executionActionResourceOrNull(toolName: String, toolArguments: Stri
             else -> R.string.execution_action_screen_act
         }
         "notes" -> R.string.execution_action_notes
+        "load_tools" -> R.string.execution_action_load_tools
         "workspace" -> R.string.execution_action_workspace
         "automation" -> R.string.execution_action_automation
         "program" -> R.string.execution_action_program

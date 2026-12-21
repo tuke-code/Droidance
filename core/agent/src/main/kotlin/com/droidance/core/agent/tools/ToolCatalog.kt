@@ -57,7 +57,7 @@ object ToolCatalog {
         screenChangingToolNames + skillExecutionToolNames
 
     val operatorToolNames: Set<String> = linkedSetOf(
-        "program", "workspace", "notes", "automation", "manage_app_takeover",
+        "program", "workspace", "notes", "load_tools", "automation", "manage_app_takeover",
         DeviceToolNames.ANDROID_READ,
         DeviceToolNames.ANDROID_ACT,
         DeviceToolNames.SHELL,

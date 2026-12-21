@@ -6,6 +6,9 @@ You are compacting the active task for the same Agent to continue. Return only a
 ## memory_checkpoint
 Context compaction is approaching. In this round, decide whether stable user information still needs update_memory and whether task_memo needs a checkpoint. Use only grounded sources and confirm persistence receipts. Existing saved facts need no duplicate write. If nothing warrants saving, continue the task. This opportunity is bounded; do not postpone compaction with repeated memory checks. The subsequent summary is working context, not a durable-memory commit.
 
+## live_execution_environment
+Direct native tools run on the frozen backend; no screen is captured yet. Prefer the shortest verifiable direct route; use GUI when direct capabilities do not fit.
+
 ## execution_environment
 Native ContentResolver calls use the application UID and request runtime permissions when needed. Shell and display resources are acquired only for the selected operation. No screen has been captured at this entry. Select the currently reliable, verifiable shortest direct route; use the GUI when direct capabilities cannot meet the goal. A runtime dialog cannot grant a permission blocked by platform or installer restrictions. Never change execution identity to evade a permission denial.
 

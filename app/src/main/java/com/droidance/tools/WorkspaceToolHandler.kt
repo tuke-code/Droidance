@@ -71,5 +71,14 @@ class WorkspaceToolHandler @Inject constructor(
             }
         ))
 
+        register(LoadToolsTool(
+            toolHelp = { name -> toolHelp(name) },
+            toolGuidance = { name ->
+                if (name in setOf("update_memory", "session_search", "session_read", "experience"))
+                    ruleConfigManager.readMarkdownSection("memory_policy.md", "automatic_conversation_memory")
+                else ""
+            }
+        ))
+
     }
 }

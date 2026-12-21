@@ -62,13 +62,18 @@ class SkillEngine @Inject constructor(
     }
 
     @Synchronized
-    fun catalogContext(availableCapabilities: Set<String>, maxChars: Int, query: String = ""): String {
+    fun catalogContext(
+        availableCapabilities: Set<String>,
+        maxChars: Int,
+        query: String = "",
+        compact: Boolean = false
+    ): String {
         val candidates = loadSkillCatalog().filter { it.enabled && it.allowImplicitInvocation &&
             missingRequiredCapabilities(it, availableCapabilities).isEmpty() }
             .sortedWith(compareByDescending<SkillInfo> { skillRelevance(it, query) }.thenBy { it.name })
-            .mapIndexed { index, skill -> if (index < SkillCandidateFeedback.DEFAULT_WINDOW_LIMIT)
+            .mapIndexed { index, skill -> if (!compact && index < SkillCandidateFeedback.DEFAULT_WINDOW_LIMIT)
                 withCandidateFeedback(skill) ?: skill else skill }
-        return buildSkillCatalogContext(candidates, availableCapabilities, maxChars, query)
+        return buildSkillCatalogContext(candidates, availableCapabilities, maxChars, query, compact)
     }
 
     @Synchronized
@@ -621,7 +626,7 @@ internal fun skillRelevance(skill: SkillInfo, query: String): Int {
 }
 
 fun buildSkillCatalogContext(skills: List<SkillInfo>, availableCapabilities: Set<String>, maxChars: Int = Int.MAX_VALUE,
-                            query: String = ""): String {
+                            query: String = "", compact: Boolean = false): String {
     require(maxChars >= 256)
     val prefix = "<available_skills>\n"
     val suffix = "</available_skills>"
@@ -631,14 +636,18 @@ fun buildSkillCatalogContext(skills: List<SkillInfo>, availableCapabilities: Set
         .sortedWith(compareByDescending<SkillInfo> { skillRelevance(it, query) }
             .thenBy { it.name.lowercase(Locale.ROOT) }.thenBy { it.id })
         .forEach { skill ->
-            val localized = (skill.displayNames.values + skill.displayDescriptions.values)
-                .distinct().joinToString("; ").replace(Regex("\\s+"), " ").take(160)
-            val hint = localized.takeIf(String::isNotBlank)?.let { "; localized=$it" }.orEmpty()
-            val feedback = skill.recentFeedback?.let {
-                "; revision=${skill.revision}; ${it.promptSummary(240)}"
-            }.orEmpty()
-            val metadata = "- name=${skill.name}; version=${skill.version}: ${skill.description.replace(Regex("\\s+"), " ").take(280)}$hint"
-            val line = if (used + metadata.length + feedback.length + 1 <= maxChars) "$metadata$feedback\n" else "$metadata\n"
+            val line = if (compact) {
+                "- ${skill.name}: ${skill.description.replace(Regex("\\s+"), " ").take(90)}\n"
+            } else {
+                val localized = (skill.displayNames.values + skill.displayDescriptions.values)
+                    .distinct().joinToString("; ").replace(Regex("\\s+"), " ").take(160)
+                val hint = localized.takeIf(String::isNotBlank)?.let { "; localized=$it" }.orEmpty()
+                val feedback = skill.recentFeedback?.let {
+                    "; revision=${skill.revision}; ${it.promptSummary(240)}"
+                }.orEmpty()
+                val metadata = "- name=${skill.name}; version=${skill.version}: ${skill.description.replace(Regex("\\s+"), " ").take(280)}$hint"
+                if (used + metadata.length + feedback.length + 1 <= maxChars) "$metadata$feedback\n" else "$metadata\n"
+            }
             if (used + line.length <= maxChars) { lines += line; used += line.length }
         }
     return if (lines.isEmpty()) "" else prefix + lines.joinToString("") + suffix

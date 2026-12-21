@@ -71,7 +71,7 @@ A parameter/schema error means repair the fields; it is not a failed route and m
 {"unavailableFailureKinds":["TARGET_UNAVAILABLE","TARGET_NOT_EXPORTED","TARGET_DISABLED"]}
 
 ## capability_context_policy
-{"maxChars":12000}
+{"maxChars":12000,"liveEntryMaxChars":2000}
 
 ## capability_context
 available_capability_index carries collected app facts (device_inventory) and optional local route knowledge (route_catalog); neither is current state or task progress. Use a listed route action directly for the first entry; query capabilities only for a missing detail. Do not repeat a rejected route with equivalent arguments, and verify the destination after any launch. The index is resent only when it changes.

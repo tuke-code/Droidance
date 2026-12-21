@@ -2,6 +2,7 @@
 <resources>
     <string name="execution_grouped_operations">%1$d 条操作记录</string>
     <string name="execution_action_notes">更新任务笔记</string>
+    <string name="execution_action_load_tools">加载扩展工具</string>
     <string name="execution_plan_count">计划已完成 %1$d/%2$d 步</string>
     <string name="execution_step_pending">待执行</string>
     <string name="execution_step_active">进行中</string>

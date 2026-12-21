@@ -132,6 +132,13 @@ tool_contracts:
     label: tool.task_memo
     category: SUPPORTING
     result_image_role: NONE
+  load_tools:
+    binding: TURN_LOCAL
+    effect: READ_ONLY
+    grounds_completion: false
+    label: tool.workspace
+    category: DIAGNOSTIC
+    result_image_role: NONE
   effect_checkpoint:
     binding: TURN_LOCAL
     effect: STATE_CHANGING

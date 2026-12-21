@@ -496,9 +496,17 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val inventoryQuery = (inventoryTarget?.get(
         if ((inventoryTarget?.get("op") as? JsonPrimitive)?.contentOrNull == "apps") "query" else "app_name"
     ) as? JsonPrimitive)?.contentOrNull.orEmpty()
-    val capabilityContextLimit = Json.parseToJsonElement(
+    val capabilityPolicyJson = Json.parseToJsonElement(
         ruleConfigManager.readMarkdownSection("device_tools.md", "capability_context_policy")
-    ).jsonObject.getValue("maxChars").jsonPrimitive.int.also { require(it in 1024..32768) }
+    ).jsonObject
+    val fullCapabilityContextLimit = capabilityPolicyJson.getValue("maxChars").jsonPrimitive.int
+        .also { require(it in 1024..32768) }
+    val untargetedLiveEntry = live && capabilityTarget == null &&
+        inventoryPackageName.isBlank() && inventoryQuery.isBlank()
+    val capabilityContextLimit = if (untargetedLiveEntry) {
+        (capabilityPolicyJson["liveEntryMaxChars"] as? JsonPrimitive)?.int?.takeIf { it in 1024..fullCapabilityContextLimit }
+            ?: fullCapabilityContextLimit
+    } else fullCapabilityContextLimit
     val rawCapabilityContext = run {
         try {
             toolExecutor.capabilityContext(
@@ -555,33 +563,53 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     // stable across visual rounds so provider prompt caching stays hot.
     val lastCall = turnEventsForContext.lastOrNull { it.eventKind == AgentEventKind.TOOL_CALL }
         ?.let { Json.decodeFromString<ToolCallEventPayload>(it.payloadJson) }
+    val unlockedDeferredTools = turnEventsForContext.asSequence()
+        .filter { it.eventKind == AgentEventKind.TOOL_CALL }
+        .map { Json.decodeFromString<ToolCallEventPayload>(it.payloadJson) }
+        .filter { it.name == com.droidance.core.agent.tools.LoadToolsTool.NAME }
+        .flatMap { call ->
+            runCatching {
+                (Json.parseToJsonElement(call.argumentsJson).jsonObject["names"] as? kotlinx.serialization.json.JsonArray)
+                    .orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
+            }.getOrDefault(emptyList()).asSequence()
+        }.toSet()
     val requestedHelp = lastCall?.name == "workspace" &&
         runCatching { Json.parseToJsonElement(lastCall.argumentsJson).jsonObject["op"] }.getOrNull() == JsonPrimitive("help")
     val unknownToolHit = latestResults.any { it.diagnosticCode == "UNKNOWN_TOOL" }
     val basePrimary = Json.decodeFromString<Set<String>>(
         ruleConfigManager.readMarkdownSection("tool_context.md", "visual_tools"))
-    val visualWindow = canAttachScreenshot && !focusedReview && !observationReplanContext.active &&
+    val visualWindow = (canAttachScreenshot || live) && !focusedReview && !observationReplanContext.active &&
         !requestedHelp && !unknownToolHit &&
-        ((live && lastCall == null) || (lastCall != null && lastCall.name in basePrimary))
+        ((live && lastCall == null) ||
+            (lastCall != null && (lastCall.name in basePrimary ||
+                lastCall.name == com.droidance.core.agent.tools.LoadToolsTool.NAME ||
+                lastCall.name in unlockedDeferredTools)))
     val toolsForRound = if (visualWindow) {
         val hasEffectKey = turnEventsForContext.any {
             it.eventKind == AgentEventKind.TOOL_CALL && it.payloadJson.contains("effect_key")
         }
         val primary = basePrimary.toMutableSet()
+        primary.addAll(unlockedDeferredTools)
         if (hasEffectKey) primary.add("effect_checkpoint")
         if (activeWorkspaceContext?.hasMore == true || activeWorkspaceContext?.taskNotes?.hasMore == true) {
             primary.add("workspace")
+        }
+        if (tools.any { it.name !in primary && it.name != com.droidance.core.agent.tools.LoadToolsTool.NAME }) {
+            primary.add(com.droidance.core.agent.tools.LoadToolsTool.NAME)
         }
         val subset = tools.filter { it.name in primary }.takeIf { s ->
             s.any { it.name == DeviceToolNames.SCREEN_ACT } && s.any { it.name == "done" }
         }
         if (subset != null) {
-            com.droidance.core.agent.tools.VisualToolSchema.compact(
-                tools = subset,
+            val (unlocked, core) = subset.partition { it.name in unlockedDeferredTools }
+            val compactedCore = com.droidance.core.agent.tools.VisualToolSchema.compact(
+                tools = core,
                 takeoverManaged = takeoverManaged,
                 hasTaskMemo = executionProgressForRound.plan != null,
                 hasEffectKey = hasEffectKey
-            )
+            ).associateBy { it.name }
+            val fullUnlocked = unlocked.associateBy { it.name }
+            subset.map { fullUnlocked[it.name] ?: compactedCore.getValue(it.name) }
         } else tools
     } else tools
     val presentedToolNames = toolsForRound.mapTo(linkedSetOf(), ToolDefinition::name)
@@ -690,8 +718,11 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         else com.droidance.core.agent.tools.ObservationModes.NONE
     val deferredToolFacts = buildString {
         if (toolsForRound.size < tools.size && (live || !slimVisualTail || sameViewVisits >= 2 || memory.lastDeviceActionStalled)) {
-            append("[workspace_help_tools=")
+            append("[deferred_tools=")
             append(tools.filterNot { it.name in presentedToolNames }.joinToString(",") { it.name })
+            if (com.droidance.core.agent.tools.LoadToolsTool.NAME in presentedToolNames) {
+                append(" (call load_tools to unlock)")
+            }
             append("]\n")
         }
     }

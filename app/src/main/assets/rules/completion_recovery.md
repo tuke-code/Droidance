@@ -19,16 +19,14 @@ Public Markdown leading with requested values in compact form (one line or table
 Submit the answer through done(status, results, unresolved_requirements) or present_result_card(title, items, unresolved_requirements). Each entry has text and optional evidence_refs/deeplink. Citations, coverage notes and learning are optional. Attach saved files with deliverables(path, result_index).
 
 ## delivery_check
-Compare your answer with the user's request and observed screens, then deliver immediately—never run a confirmation tour, reopen completed filter/sort panels, or re-scroll the list once collected findings already answer the request. Rely on observed page states or native results rather than raw click/launch receipts; keep literal readings separate from inference and disclose real unavailable fields once.
+Deliver via `done` as soon as observed states or native results answer the request—skip confirmation tours or re-scrolling. Keep facts separate from inference and note unavailable fields once.
 
 ## batch_contract
-Use `screen_act(actions=[...])`; no top-level `op`. Policy: {batch_policy}.
-- Batch independent actions visible on the current frame (inputs, selections, apply tap); skip already-set choices; verify values before a separate `effect_key` commit. Final frame returns automatically.
-- Pair each visible editor tap with untargeted `type_text(clear=true)`; `ENTER` submits search. On `BATCH_TEXT_READBACK_REQUIRED`, resume at the first incomplete field.
-- Scan lists with `scroll(direction="down", amount="large")` or `collect(direction="down", amount="large", pages=3)`; use `visit(x, y)` only when detail pages are genuinely required.
-- For wheels/sliders prefer numeric input, or drag inside `region` (displayed image pixels); end a batch at `swipe`/`path`/`drag` (up to `max_regional_drags` non-overlapping drags).
-- Send `{"actions":[{"op":"wait","until":"change","ms":1500}]}` alone only when content is visibly loading. A wait cannot re-ground coordinates: a changed target stops the suffix untapped.
-- User stopping conditions and result-dependent choices end a batch; preserve `completed_prefix` and send only remaining actions. Restore the list on `VISIT_RETURN_NOT_CONFIRMED`.
+`screen_act(actions=[...])` (no top-level `op`). Policy: {batch_policy}.
+- Batch independent visible actions; skip already-set choices; verify before a separate `effect_key` commit. Final frame returns automatically.
+- Pair editor tap + `type_text(clear=true)`; `ENTER` submits search. On `BATCH_TEXT_READBACK_REQUIRED`, resume at the first incomplete field.
+- Scan lists with `scroll(direction="down", amount="large")` or `collect(pages=3)`; use `visit(x,y)` only when detail pages are required.
+- Drag/swipe/path end a batch (prefer numeric input over wheels/sliders). Use lone `wait(until="change", ms=1500)` only while visibly loading. Stop at result-dependent choices; preserve `completed_prefix`.
 
 ## effect_checkpoint
 Inspect or reconcile one persistent effect declared with effect_key on android_act or screen_act. A keyed screen batch contains one committing action; observe preparatory edits in an earlier unkeyed call. The key belongs to the same intended object for this task, not a transport attempt: preserve it when changing methods. Use distinct keys for distinct requested objects. An explicit new user-requested repetition starts a separate task identity. Checkpoints are reconstructed from original tool events, including delivery whose result was interrupted. They do not classify a task or certify business meaning.
