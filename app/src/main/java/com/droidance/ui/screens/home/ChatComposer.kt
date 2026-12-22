@@ -7,6 +7,7 @@ import com.droidance.ui.icons.DroidanceIcons
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.graphics.painter.Painter
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.ui.theme.AppIconSize
 import com.droidance.ui.theme.AppShapes
 import android.app.Activity
@@ -404,7 +405,7 @@ internal fun ChatInputBar(
     ) {
         if (queuedMessages.isNotEmpty()) {
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                Modifier.fillMaxWidth().padding(horizontal = AppDimensions.PageMargin)
                     .heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -455,7 +456,7 @@ internal fun ChatInputBar(
             PendingImageStrip(pendingImageUris, onRemove = { uri -> pendingImageUris = pendingImageUris - uri })
         }
 
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = AppDimensions.PageMargin, vertical = 6.dp)
             .onGloballyPositioned { composerTop = it.positionInWindow().y }) {
             ChatComposerSurface(
                 modifier = Modifier
@@ -472,7 +473,7 @@ internal fun ChatInputBar(
                             requestKeyboardActivation()
                         }
                     },
-                shape = RoundedCornerShape(16.dp),
+                shape = AppShapes.Large,
                 isFocused = isInputFocused || dictating
             ) {
                 Column(
@@ -563,7 +564,7 @@ internal fun ChatInputBar(
                                 enabled = canAct
                             ) {
                                 val palette = MaterialTheme.colorScheme
-                                Box(Modifier.size(30.dp).background(palette.onSurface.copy(
+                                Box(Modifier.size(34.dp).background(palette.onSurface.copy(
                                     alpha = if (canAct) 1f else .24f), CircleShape),
                                     contentAlignment = Alignment.Center) {
                                     if (hasDraft) ConversationActionGlyph(R.drawable.ic_conversation_send,
@@ -704,7 +705,7 @@ internal fun PendingImageStrip(uris: List<Uri>, onRemove: (Uri) -> Unit) {
     LazyRow(
         modifier = Modifier.fillMaxWidth().height(72.dp).testTag("composer-pending-images")
             .semantics { contentDescription = description },
-        contentPadding = PaddingValues(horizontal = 12.dp),
+        contentPadding = PaddingValues(horizontal = AppDimensions.PageMargin),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         itemsIndexed(uris, key = { _, uri -> uri.toString() }) { index, uri ->

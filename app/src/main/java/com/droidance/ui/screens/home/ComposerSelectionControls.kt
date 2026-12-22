@@ -3,6 +3,7 @@
 
 package com.droidance.ui.screens.home
 
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.ui.theme.AppIconSize
 import com.droidance.ui.theme.AppShapes
 import androidx.compose.foundation.background
@@ -54,7 +55,7 @@ internal fun ComposerSelectionControls(
 private fun ComposerMenuHeader(title: String, onDismiss: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-        IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = onDismiss, modifier = Modifier.size(AppDimensions.SecondaryTouchSize)) {
             Icon(DroidanceIcons.Close, stringResource(R.string.composer_picker_close), Modifier.size(16.dp))
         }
     }

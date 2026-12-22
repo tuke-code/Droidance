@@ -3,9 +3,10 @@
 
 package com.droidance.ui.screens
 
+import com.droidance.ui.components.DroidanceSwitch
 import com.droidance.ui.components.droidanceFieldColors
-import com.droidance.ui.components.droidanceSwitchColors
 import com.droidance.ui.icons.DroidanceIcons
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.ui.theme.AppShapes
 import android.Manifest
 import android.os.Build
@@ -150,7 +151,7 @@ fun AirPairingScreen(
                     stringResource(R.string.air_pairing_intro),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 32.dp).padding(top = 4.dp, bottom = 14.dp)
+                    modifier = Modifier.padding(horizontal = AppDimensions.SectionHeaderIndent).padding(top = 4.dp, bottom = 14.dp)
                 )
             }
             item { AirPairingStatusCard(state = state, viewModel = viewModel,
@@ -185,10 +186,11 @@ fun AirPairingScreen(
                                 modifier = Modifier.padding(top = 2.dp))
                         }
                         Spacer(Modifier.width(12.dp))
-                        Switch(checked = state.airPersistenceEnabled,
+                        DroidanceSwitch(
+                            checked = state.airPersistenceEnabled,
                             onCheckedChange = viewModel::setAdbPersistence,
-                            enabled = !state.airPersistenceChanging,
-                            colors = droidanceSwitchColors())
+                            enabled = !state.airPersistenceChanging
+                        )
                     }
                     Text(
                         stringResource(R.string.air_adb_persistence_exposure),
@@ -211,21 +213,10 @@ fun AirPairingScreen(
                                     modifier = Modifier.padding(top = 2.dp))
                             }
                             Spacer(Modifier.width(12.dp))
-                            val openDeveloperOptions = stringResource(R.string.air_adb_persistence_open_developer_options)
-                            Surface(
-                                onClick = viewModel::openDeveloperOptions,
-                                modifier = Modifier.semantics { contentDescription = openDeveloperOptions },
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, settingsHairline())
-                            ) {
-                                Text(
-                                    stringResource(R.string.air_adb_persistence_go),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                )
-                            }
+                            SettingsPillButton(
+                                text = stringResource(R.string.air_adb_persistence_go),
+                                onClick = viewModel::openDeveloperOptions
+                            )
                         }
                     }
                 }
@@ -234,7 +225,7 @@ fun AirPairingScreen(
             if (!connected && notificationRequired) item {
                 AirPairingStepsCard()
                 Text(stringResource(R.string.air_pairing_before_leave),
-                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = AppDimensions.SectionHeaderIndent, vertical = 12.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -344,7 +335,7 @@ private fun AirPairingStatusCard(
                 stringResource(failure.messageRes()),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 32.dp).padding(top = 8.dp)
+                modifier = Modifier.padding(horizontal = AppDimensions.SectionHeaderIndent).padding(top = 8.dp)
             )
             val clipboard = LocalClipboardManager.current
             val context = LocalContext.current
@@ -453,13 +444,13 @@ private fun AirPairingStepsCard() {
             title = stringResource(R.string.air_pairing_step1_title),
             desc = stringResource(R.string.air_pairing_step1_desc)
         )
-        SettingsInsetDivider(startIndent = 58.dp)
+        SettingsInsetDivider(startIndent = 52.dp)
         AirPairingStepRow(
             index = 2,
             title = stringResource(R.string.air_pairing_step2_title),
             desc = stringResource(R.string.air_pairing_step2_desc)
         )
-        SettingsInsetDivider(startIndent = 58.dp)
+        SettingsInsetDivider(startIndent = 52.dp)
         AirPairingStepRow(
             index = 3,
             title = stringResource(R.string.air_pairing_step3_title),
@@ -476,7 +467,7 @@ private fun AirPairingStepRow(index: Int, title: String, desc: String) {
     ) {
         Box(
             modifier = Modifier
-                .size(30.dp)
+                .size(AppDimensions.StepBadgeSize)
                 .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
             contentAlignment = Alignment.Center
         ) {
@@ -517,7 +508,7 @@ private fun AirPairingConnectedStatus() {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
-                .height(48.dp),
+                .heightIn(min = AppDimensions.PrimaryActionMinHeight),
             shape = AppShapes.Card,
             color = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface,
@@ -561,7 +552,7 @@ private fun AirPairingPrimaryAction(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
-                .height(48.dp),
+                .heightIn(min = AppDimensions.PrimaryActionMinHeight),
             shape = AppShapes.Card,
             color = if (filled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
             contentColor = if (filled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,

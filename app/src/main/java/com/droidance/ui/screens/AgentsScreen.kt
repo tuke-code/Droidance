@@ -84,7 +84,13 @@ private fun SoulEditScreen(
                         Icon(DroidanceIcons.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
-                title = { Text(stringResource(R.string.assistant_custom_instructions)) },
+                title = {
+                    Text(
+                        stringResource(R.string.assistant_custom_instructions),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
                 actions = {
                     TextButton(onClick = onSave, enabled = !isSaving) {
                         if (isSaving) {

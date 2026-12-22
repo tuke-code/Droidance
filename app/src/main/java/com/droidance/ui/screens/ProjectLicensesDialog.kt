@@ -45,7 +45,10 @@ internal fun ProjectLicensesDialog(onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxSize()) {
             SubScreenScaffold(title = stringResource(R.string.settings_open_source_licenses), onBack = onDismiss) { padding ->
-                LazyColumn(modifier = Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp)) {
+                LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(com.droidance.ui.theme.AppDimensions.PageMargin)
+        ) {
                     if (blocks.value == null) item { Text(stringResource(R.string.settings_licenses_loading)) }
                     itemsIndexed(blocks.value.orEmpty()) { _, block ->
                         if (block.heading.isNotEmpty()) Text(block.heading,

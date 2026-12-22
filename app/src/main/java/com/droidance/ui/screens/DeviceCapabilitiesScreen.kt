@@ -3,8 +3,11 @@
 
 package com.droidance.ui.screens
 
+import com.droidance.ui.components.DroidanceSwitch
 import com.droidance.ui.components.droidanceFieldColors
 import com.droidance.ui.components.DroidanceDialog
+import com.droidance.ui.theme.AppDimensions
+import com.droidance.ui.theme.AppShapes
 
 import com.droidance.ui.icons.DroidanceIcons
 
@@ -261,7 +264,10 @@ private fun PermissionSection(
                 if (allRuntimeGranted) {
                     Text(stringResource(R.string.settings_authorized), style = MaterialTheme.typography.labelMedium)
                 } else {
-                    Button(onClick = { actions.onRequestRuntimePermissions(allRuntimePermissions) }) {
+                    Button(
+                        onClick = { actions.onRequestRuntimePermissions(allRuntimePermissions) },
+                        shape = AppShapes.Control
+                    ) {
                         Text(stringResource(R.string.settings_permission_request_all_short))
                     }
                 }
@@ -348,9 +354,10 @@ private fun ExecutionLimitSetting(
                 Text(title, style = MaterialTheme.typography.bodyLarge)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(checked = value > 0,
-                onCheckedChange = { if (it) openEditor() else onValueChange(0) },
-                colors = com.droidance.ui.components.droidanceSwitchColors())
+            DroidanceSwitch(
+                checked = value > 0,
+                onCheckedChange = { if (it) openEditor() else onValueChange(0) }
+            )
         }
         if (value > 0) {
             TextButton(onClick = openEditor) { Text(stringResource(R.string.settings_limit_value, value, unit)) }
@@ -408,7 +415,8 @@ internal fun PermissionStatusItem(
         modifier = Modifier
             .fillMaxWidth()
             .let { if (action != null) it.clickable(onClick = action) else it }
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .heightIn(min = AppDimensions.RowMinHeight)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {

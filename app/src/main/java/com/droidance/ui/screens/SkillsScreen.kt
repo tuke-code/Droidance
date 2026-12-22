@@ -138,7 +138,14 @@ fun SkillsScreen(
     }
     Scaffold(containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbar) { DroidanceSnackbar(it) } }, topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.skills_title), fontWeight = FontWeight.SemiBold) }, navigationIcon = {
+        TopAppBar(
+            title = {
+                Text(
+                    stringResource(R.string.skills_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }, navigationIcon = {
             IconButton(onClick = onNavigateBack) {
                 Icon(DroidanceIcons.ArrowBack, stringResource(R.string.common_back))
             }
@@ -154,7 +161,8 @@ fun SkillsScreen(
             verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item {
                 Text(stringResource(R.string.skill_library_intro), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 32.dp))
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = com.droidance.ui.theme.AppDimensions.SectionHeaderIndent))
             }
             item {
                 SettingsGroup(stringResource(R.string.skill_create_section)) {
@@ -180,12 +188,19 @@ fun SkillsScreen(
                         )
                     }
                     Text(stringResource(R.string.skill_auto_draft_hint), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 32.dp))
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = com.droidance.ui.theme.AppDimensions.SectionHeaderIndent))
                 }
             }
             if (recording == OperationRecorder.RecordingState.RECORDING) item {
-                Button(onClick = { recorderViewModel.stopRecording { recorded = true; awaitingRecordingCompletion = false } },
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Button(
+                    onClick = { recorderViewModel.stopRecording { recorded = true; awaitingRecordingCompletion = false } },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = com.droidance.ui.theme.AppDimensions.PageMargin)
+                        .heightIn(min = com.droidance.ui.theme.AppDimensions.PrimaryActionMinHeight),
+                    shape = AppShapes.Control
+                ) {
                     Text(stringResource(R.string.skill_finish_demonstration))
                 }
             }
@@ -277,12 +292,13 @@ fun SkillsScreen(
             }
             if (builtinSkills.isNotEmpty()) item {
                 SettingsGroup(stringResource(R.string.skill_builtin_section)) {
-                    builtinSkills.forEach { skill ->
-                        ListItem(headlineContent = { Text(skill.displayName(language)) },
-                            supportingContent = { Text(stringResource(R.string.skill_builtin_available)) },
-                            trailingContent = { Icon(DroidanceIcons.ChevronRight, null, Modifier.size(16.dp)) },
-                            modifier = Modifier.clickable { selectedSkillId = skill.selectionKey },
-                            colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent))
+                    builtinSkills.forEachIndexed { idx, skill ->
+                        if (idx > 0) SettingsInsetDivider()
+                        SettingsNavItem(
+                            title = skill.displayName(language),
+                            subtitle = stringResource(R.string.skill_builtin_available),
+                            onClick = { selectedSkillId = skill.selectionKey }
+                        )
                     }
                 }
             }
@@ -339,7 +355,8 @@ private fun SkillCreationRow(
     onClick: () -> Unit
 ) {
     val contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f)
-    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).heightIn(min = 64.dp)
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)
+        .heightIn(min = com.droidance.ui.theme.AppDimensions.RowMinHeight)
         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(20.dp), tint = contentColor)
         Spacer(Modifier.width(12.dp))
@@ -397,26 +414,51 @@ private fun SkillDetailPage(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(title = { Text(skill.displayName(language), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            TopAppBar(
+                title = {
+                    Text(
+                        skill.displayName(language),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = { IconButton(onClick = onBack) {
                     Icon(DroidanceIcons.ArrowBack, stringResource(R.string.common_back))
                 } }, colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
         },
         bottomBar = {
-            if (!skill.isReadOnly) Button(onClick = onSelect, modifier = Modifier.fillMaxWidth().padding(16.dp), shape = AppShapes.Control) {
-                Text(stringResource(R.string.skill_add_to_chat))
+            if (!skill.isReadOnly) {
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+                ) {
+                    Button(
+                        onClick = onSelect,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = com.droidance.ui.theme.AppDimensions.PageMargin, vertical = 10.dp)
+                            .heightIn(min = com.droidance.ui.theme.AppDimensions.PrimaryActionMinHeight),
+                        shape = AppShapes.Card
+                    ) {
+                        Text(stringResource(R.string.skill_add_to_chat), fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(24.dp),
+        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(com.droidance.ui.theme.AppDimensions.PageMargin),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(skill.displayDescription(language), style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (skill.isReadOnly) Text(stringResource(R.string.skill_builtin_available), style = MaterialTheme.typography.labelMedium)
             else if (!skill.isDraft) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.skill_auto_use), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Switch(skill.enabled && skill.allowImplicitInvocation, onCheckedChange = onAutoInvocationChanged,
-                    colors = com.droidance.ui.components.droidanceSwitchColors())
+                com.droidance.ui.components.DroidanceSwitch(
+                    checked = skill.enabled && skill.allowImplicitInvocation,
+                    onCheckedChange = onAutoInvocationChanged
+                )
             } else Text(stringResource(R.string.skill_draft_use_hint), style = MaterialTheme.typography.bodySmall)
             Text(skill.name, style = MaterialTheme.typography.labelMedium)
             Text(when (skill.source) {

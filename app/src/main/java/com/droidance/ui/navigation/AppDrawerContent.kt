@@ -12,8 +12,10 @@ import kotlinx.coroutines.launch
 import com.droidance.ui.components.DroidanceDropdownMenu
 
 import com.droidance.ui.icons.DroidanceIcons
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.ui.theme.AppIconSize
 import com.droidance.ui.theme.AppShapes
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -156,7 +158,7 @@ internal fun AppDrawerContent(
         }
 
         HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
         )
 
@@ -164,7 +166,7 @@ internal fun AppDrawerContent(
             stringResource(R.string.drawer_recent_conversations),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp).padding(top = 6.dp)
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp).padding(top = 6.dp)
         )
 
         LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 4.dp)) {
@@ -219,7 +221,7 @@ internal fun AppDrawerContent(
                     Text(stringResource(R.string.history_cached_unavailable),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
                 }
             }
             if (visibleConversations.isEmpty()) {
@@ -233,7 +235,7 @@ internal fun AppDrawerContent(
                         }),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp)
                     )
                 }
             }
@@ -242,7 +244,7 @@ internal fun AppDrawerContent(
         HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
 
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -252,7 +254,7 @@ internal fun AppDrawerContent(
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
             )
             if (availableRelease != null) {
-                IconButton(onClick = { updateVm.showDialog(); onClose() }, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = { updateVm.showDialog(); onClose() }, modifier = Modifier.size(AppDimensions.SecondaryTouchSize)) {
                     Icon(
                         DroidanceIcons.Download,
                         contentDescription = stringResource(R.string.update_available_description),
@@ -261,7 +263,7 @@ internal fun AppDrawerContent(
                     )
                 }
             }
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             IconButton(
                 onClick = {
                     val intent = android.content.Intent(
@@ -270,7 +272,7 @@ internal fun AppDrawerContent(
                     ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     runCatching { context.startActivity(intent) }
                 },
-                modifier = Modifier.size(34.dp)
+                modifier = Modifier.size(AppDimensions.SecondaryTouchSize)
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_github),
@@ -281,7 +283,10 @@ internal fun AppDrawerContent(
                 )
             }
             Spacer(modifier = Modifier.weight(1f))
-            IconButton(onClick = { navController.navigate(SubRoutes.SETTINGS); onClose() }) {
+            IconButton(
+                onClick = { navController.navigate(SubRoutes.SETTINGS); onClose() },
+                modifier = Modifier.size(AppDimensions.SecondaryTouchSize)
+            ) {
                 Icon(
                     DroidanceIcons.Settings,
                     contentDescription = stringResource(R.string.drawer_settings),
@@ -396,10 +401,11 @@ internal fun DrawerConversationItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 1.dp)
+            .padding(horizontal = 12.dp, vertical = 1.dp)
+            .clip(AppShapes.Control)
             .background(if (isSelected) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -423,7 +429,7 @@ internal fun DrawerConversationItem(
             )
         }
         Box {
-            IconButton(onClick = onMenuToggle, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = onMenuToggle, modifier = Modifier.size(AppDimensions.SecondaryTouchSize)) {
                 Icon(
                     DroidanceIcons.MoreHorizontal, contentDescription = stringResource(R.string.drawer_conversation_actions),
                     modifier = Modifier.size(AppIconSize.Action),

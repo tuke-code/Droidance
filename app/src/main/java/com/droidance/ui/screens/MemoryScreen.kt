@@ -82,7 +82,13 @@ fun MemoryScreen(
                         Icon(DroidanceIcons.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
-                title = { Text(stringResource(R.string.settings_preferences_memory), fontWeight = FontWeight.SemiBold) },
+                title = {
+                    Text(
+                        stringResource(R.string.settings_preferences_memory),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background
                 )
@@ -168,7 +174,13 @@ private fun FullScreenEditor(
                         Icon(DroidanceIcons.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
-                title = { Text(title) },
+                title = {
+                    Text(
+                        title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
                 actions = {
                     TextButton(onClick = onSave) {
                         Text(stringResource(R.string.common_save), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)

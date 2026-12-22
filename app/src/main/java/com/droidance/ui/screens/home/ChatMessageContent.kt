@@ -100,6 +100,7 @@ import com.droidance.config.TokenUsageTotals
 import com.droidance.core.agent.event.DetailAttachmentReadModel
 import com.droidance.core.agent.harness.renderResultCardMarkdown
 import com.droidance.ui.components.FlatMarkdown
+import com.droidance.ui.components.droidanceCardBorder
 import com.droidance.ui.components.rememberAppHaptics
 import com.droidance.ui.theme.AppMotion
 import com.droidance.ui.execution.ExecutionProcessHistory
@@ -227,11 +228,8 @@ private fun EventStoreTaskCardBubble(
             Surface(
                 modifier = Modifier.fillMaxWidth().testTag("execution-task-card"),
                 shape = AppShapes.Card,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(
-                    1.dp,
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
-                )
+                color = MaterialTheme.colorScheme.surface,
+                border = droidanceCardBorder()
             ) {
                 Column {
                     AnimatedContent(
@@ -414,7 +412,8 @@ internal fun AppTakeoverLogCard(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = AppShapes.Card,
-            color = MaterialTheme.colorScheme.surfaceContainerLow
+            color = MaterialTheme.colorScheme.surface,
+            border = droidanceCardBorder()
         ) {
             Column {
                 ExecutionLogHeader(

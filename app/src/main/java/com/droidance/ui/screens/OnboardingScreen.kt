@@ -4,6 +4,7 @@
 package com.droidance.ui.screens
 
 import com.droidance.ui.icons.DroidanceIcons
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.ui.theme.AppIconSize
 import androidx.compose.foundation.shape.CircleShape
 import com.droidance.ui.theme.AppShapes
@@ -87,7 +88,7 @@ fun OnboardingScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                            .padding(horizontal = AppDimensions.PageMargin, vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Button(
@@ -101,9 +102,9 @@ fun OnboardingScreen(
                             modifier = Modifier
                                 .widthIn(max = 560.dp)
                                 .fillMaxWidth()
-                                .heightIn(min = 54.dp),
+                                .heightIn(min = AppDimensions.PrimaryActionMinHeight),
                             colors = ButtonDefaults.buttonColors(),
-                            shape = AppShapes.Large
+                            shape = AppShapes.Card
                         ) {
                             Text(
                                 stringResource(when {
@@ -112,7 +113,7 @@ fun OnboardingScreen(
                                     else -> R.string.onboarding_start
                                 }),
                                 fontWeight = FontWeight.SemiBold,
-                                style = MaterialTheme.typography.titleMedium
+                                style = MaterialTheme.typography.labelLarge
                             )
                         }
                     }
@@ -125,7 +126,7 @@ fun OnboardingScreen(
                 .fillMaxSize()
                 .padding(contentPadding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp),
+                .padding(horizontal = AppDimensions.PageMargin),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
@@ -190,9 +191,7 @@ private fun OnboardingHero() {
         ) {
             Text(
                 stringResource(R.string.onboarding_title),
-                style = MaterialTheme.typography.titleMedium,
-                fontSize = 18.sp,
-                lineHeight = 25.sp,
+                style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Start
             )
@@ -200,8 +199,6 @@ private fun OnboardingHero() {
             Text(
                 stringResource(R.string.onboarding_subtitle),
                 style = MaterialTheme.typography.bodySmall,
-                fontSize = 13.sp,
-                lineHeight = 20.sp,
                 color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.62f),
                 textAlign = TextAlign.Start
             )
@@ -288,7 +285,7 @@ private fun PermissionChecklist(
             granted = scan.providerReady,
             onAction = onNavigateToProviders
         )
-        SettingsInsetDivider(startIndent = 62.dp, endIndent = 14.dp)
+        SettingsInsetDivider(startIndent = 68.dp, endIndent = 16.dp)
 
             PermissionRow(
                 icon = DroidanceIcons.Link,
@@ -338,7 +335,7 @@ private fun PermissionChecklist(
             granted = hasNotifAccess,
             onAction = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
         )
-        SettingsInsetDivider(startIndent = 62.dp, endIndent = 14.dp)
+        SettingsInsetDivider(startIndent = 68.dp, endIndent = 16.dp)
         PermissionRow(
             icon = DroidanceIcons.Sliders,
             name = stringResource(R.string.onboarding_other_permissions),
@@ -365,7 +362,7 @@ private fun SectionLabel(text: String) {
         style = MaterialTheme.typography.labelMedium,
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.52f),
-        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, bottom = 8.dp)
+        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
     )
 }
 
@@ -381,11 +378,12 @@ private fun PermissionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .heightIn(min = AppDimensions.RowMinHeight)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Surface(
-            modifier = Modifier.size(36.dp),
+            modifier = Modifier.size(AppDimensions.IconTileSize),
             shape = AppShapes.Control,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
         ) {
@@ -410,10 +408,7 @@ private fun PermissionRow(
             if (!desc.isNullOrBlank()) {
                 Text(
                     desc,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp
-                    ),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 2.dp),
                     maxLines = 4,

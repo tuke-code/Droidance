@@ -20,9 +20,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.droidance.R
+import com.droidance.ui.components.DroidanceBottomSheet
+import com.droidance.ui.components.DroidanceDialog
 import com.droidance.ui.components.droidanceFieldColors
 import com.droidance.ui.icons.DroidanceIcons
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.ui.theme.AppShapes
+import androidx.compose.ui.text.font.FontWeight
 import com.droidance.voice.*
 
 private fun VoiceProvider.label(kind: VoiceKind) = when (this) {
@@ -63,24 +67,24 @@ private fun voiceExamples(provider: VoiceProvider?) = when (provider) {
 internal fun ApiVoicePicker(options: SpeechOptions, change: (String) -> Unit) {
     val examples = voiceExamples(options.protocol)
     var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().clickable { open = true }.heightIn(min = 48.dp),
+    Row(Modifier.fillMaxWidth().clickable { open = true }.heightIn(min = AppDimensions.RowMinHeight),
         verticalAlignment = Alignment.CenterVertically) {
         Text(examples.firstOrNull { it.second == options.voice }?.first ?: options.voice.ifBlank {
             stringResource(R.string.voice_choose)
         }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Icon(DroidanceIcons.ChevronRight, null, Modifier.size(16.dp))
     }
-    if (open) ModalBottomSheet(onDismissRequest = { open = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    if (open) DroidanceBottomSheet(onDismissRequest = { open = false }) {
         var custom by remember { mutableStateOf(options.voice) }
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState())
-            .padding(horizontal = 22.dp).padding(bottom = 20.dp)) {
-            Text(stringResource(R.string.voice_timbre), style = MaterialTheme.typography.titleLarge)
+            .padding(horizontal = AppDimensions.SheetHorizontalPadding).padding(bottom = 20.dp)) {
+            Text(stringResource(R.string.voice_timbre), style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
             examples.forEach { (name, id) ->
                 Row(Modifier.fillMaxWidth().selectable(options.voice == id, role = Role.RadioButton) {
                     change(id)
                     open = false
-                }.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                }.heightIn(min = AppDimensions.CompactRowMinHeight), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(name)
                         if (id != name) Text(id, style = MaterialTheme.typography.bodySmall,
@@ -145,12 +149,15 @@ internal fun SpeechApiEditor(settings: VoiceSettings, kind: VoiceKind, id: Strin
             TextButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.common_delete), color = MaterialTheme.colorScheme.error)
             }
-            if (confirm) AlertDialog(onDismissRequest = { confirm = false },
-                title = { Text(stringResource(R.string.provider_delete_confirm, settings.apiLabel(kind, id))) },
-                confirmButton = { TextButton(onClick = { save(settings.edit(kind, id, null)) }) {
-                    Text(stringResource(R.string.common_delete))
-                } },
-                dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.common_cancel)) } })
+            if (confirm) DroidanceDialog(
+                onDismissRequest = { confirm = false },
+                title = stringResource(R.string.provider_delete_confirm, settings.apiLabel(kind, id)),
+                confirmLabel = stringResource(R.string.common_delete),
+                destructive = true,
+                onConfirm = { save(settings.edit(kind, id, null)) },
+                dismissLabel = stringResource(R.string.common_cancel),
+                onDismiss = { confirm = false }
+            )
         }
     }
 }
@@ -191,19 +198,19 @@ private fun KeyField(value: String, change: (String) -> Unit) {
 @Composable
 private fun Choice(title: String, values: List<String>, selected: Int, select: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().clickable { open = true }.heightIn(min = 48.dp),
+    Row(Modifier.fillMaxWidth().clickable { open = true }.heightIn(min = AppDimensions.RowMinHeight),
         verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f))
         Text(values[selected], style = MaterialTheme.typography.bodyMedium)
         Icon(DroidanceIcons.ChevronRight, null, Modifier.size(16.dp))
     }
-    if (open) ModalBottomSheet(onDismissRequest = { open = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 20.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
+    if (open) DroidanceBottomSheet(onDismissRequest = { open = false }) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = AppDimensions.SheetHorizontalPadding).padding(bottom = 20.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 8.dp))
             values.forEachIndexed { index, name ->
                 Row(Modifier.fillMaxWidth().selectable(index == selected,
-                    role = Role.RadioButton) { open = false; select(index) }.heightIn(min = 52.dp),
+                    role = Role.RadioButton) { open = false; select(index) }.heightIn(min = AppDimensions.CompactRowMinHeight),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(name, Modifier.weight(1f))
                     if (index == selected) Icon(DroidanceIcons.Check, null, Modifier.size(20.dp))

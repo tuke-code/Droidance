@@ -89,11 +89,11 @@ internal fun PairingCodeScreen(
                         }
                     }
                     if (multiWindow) {
-                        Button(openSettings, Modifier.fillMaxWidth(), shape = AppShapes.Control) {
+                        Button(openSettings, Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = AppShapes.Control) {
                             Text(stringResource(R.string.settings_air_open_wireless_debugging))
                         }
                     } else {
-                        OutlinedButton(openSettings, Modifier.fillMaxWidth(), shape = AppShapes.Control) {
+                        OutlinedButton(openSettings, Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = AppShapes.Control) {
                             Text(stringResource(R.string.settings_air_open_wireless_debugging))
                         }
                     }

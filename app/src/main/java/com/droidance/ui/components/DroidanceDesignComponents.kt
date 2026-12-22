@@ -6,6 +6,7 @@ package com.droidance.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import com.droidance.ui.theme.LightFloating
 import com.droidance.ui.theme.LocalAppIsDark
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.ui.theme.AppShapes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -27,19 +28,25 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.font.FontWeight
@@ -102,6 +109,23 @@ fun droidanceFieldColors(): TextFieldColors {
     )
 }
 
+/**
+ * Subtle hairline border shared by S1 cards so grouped panels, provider cards, automation rows,
+ * and execution cards sit at the same visual depth in both light and dark themes.
+ */
+@Composable
+fun droidanceCardBorder(selected: Boolean = false): BorderStroke {
+    val isDark = LocalAppIsDark.current
+    return if (selected) {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface)
+    } else {
+        BorderStroke(
+            0.5.dp,
+            if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.055f)
+        )
+    }
+}
+
 /** 全局开关配色：开启 = 当前主题主色，未开启 = 可见的中性灰轨道。 */
 @Composable
 fun droidanceSwitchColors(): SwitchColors = SwitchDefaults.colors(
@@ -111,6 +135,42 @@ fun droidanceSwitchColors(): SwitchColors = SwitchDefaults.colors(
     uncheckedTrackColor = if (LocalAppIsDark.current) Color(0xFF464648) else Color(0xFF88888D),
     uncheckedBorderColor = if (LocalAppIsDark.current) Color(0xFF808084) else Color(0xFF79797E)
 )
+
+/** Uniformly scaled switch so toggles match size across every card and screen. */
+@Composable
+fun DroidanceSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    Switch(
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        modifier = modifier.scale(AppDimensions.SwitchScale),
+        enabled = enabled,
+        colors = droidanceSwitchColors()
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DroidanceBottomSheet(
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    dragHandle: @Composable (() -> Unit)? = { androidx.compose.material3.BottomSheetDefaults.DragHandle() },
+    content: @Composable ColumnScope.() -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        sheetState = sheetState,
+        containerColor = droidanceFloatingSurfaceColor(),
+        dragHandle = dragHandle,
+        content = content
+    )
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

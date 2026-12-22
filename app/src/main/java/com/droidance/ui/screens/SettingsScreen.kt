@@ -8,6 +8,7 @@ import androidx.compose.foundation.shape.CircleShape
 import com.droidance.settings.AppThemeMode
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,7 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -24,6 +25,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.droidance.ui.components.DroidanceSwitch
+import com.droidance.ui.components.droidanceCardBorder
 import com.droidance.ui.theme.*
 import com.droidance.R
 import com.droidance.BuildConfig
@@ -60,6 +63,7 @@ fun SettingsScreen(
                 title = {
                     Text(
                         stringResource(R.string.settings_title),
+                        style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
@@ -85,7 +89,7 @@ fun SettingsScreen(
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(innerPadding),
             contentPadding = PaddingValues(top = 12.dp, bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp)
+            verticalArrangement = Arrangement.spacedBy(AppDimensions.GroupSpacing)
         ) {
             item {
                 SettingsGroup(stringResource(R.string.settings_group_assistant)) {
@@ -104,9 +108,9 @@ fun SettingsScreen(
                     SettingsHomeDivider()
                     SettingsNavItem(
                         title = stringResource(R.string.settings_device_execution),
-                        subtitle = stringResource(if (overview.deviceConnected) R.string.connection_method_connected
-                            else R.string.connection_method_disconnected,
-                            stringResource(com.droidance.ui.connection.connectionMethodLabel(overview.connectionMethod))),
+                        value = stringResource(com.droidance.ui.connection.connectionMethodLabel(overview.connectionMethod)),
+                        valueLeadingDotColor = if (overview.deviceConnected) StatusSuccess
+                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                         icon = DroidanceIcons.Bolt,
                         onClick = onNavigateToDeviceExecution
                     )
@@ -184,14 +188,15 @@ internal fun SettingsGroupTitle(title: String) {
     Text(
         title,
         style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-        modifier = Modifier.padding(horizontal = 16.dp)
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = AppDimensions.SectionHeaderIndent)
     )
 }
 
 // ── 共用组件（internal，子页面共享）─────────────────────────────────────────
 
-/** 子页面小节标题；起始缩进 32dp = 卡片外边距 16 + 行内边距 16，与卡片内文字左对齐 */
+/** Section header aligned to a unified 28dp inset (16dp page margin + 12dp inner offset). */
 @Composable
 internal fun SettingsSectionHeader(title: String) {
     Text(
@@ -200,8 +205,8 @@ internal fun SettingsSectionHeader(title: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontWeight = FontWeight.Medium,
         modifier = Modifier
-            .padding(horizontal = 32.dp)
-            .padding(top = 20.dp, bottom = 8.dp)
+            .padding(horizontal = AppDimensions.SectionHeaderIndent)
+            .padding(top = AppDimensions.GroupSpacing, bottom = 8.dp)
     )
 }
 
@@ -224,6 +229,7 @@ internal fun SettingsCardGroup(
             containerColor = MaterialTheme.colorScheme.surface,
             contentColor = MaterialTheme.colorScheme.onSurface
         ),
+        border = droidanceCardBorder(),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(content = content)
@@ -241,13 +247,14 @@ internal fun SettingsInsetDivider(startIndent: Dp = 16.dp, endIndent: Dp = 16.dp
 }
 
 @Composable
-private fun SettingsHomeDivider() = SettingsInsetDivider(startIndent = 50.dp)
+private fun SettingsHomeDivider() = SettingsInsetDivider(startIndent = 48.dp)
 
 @Composable
 internal fun SettingsNavItem(
     title: String,
     subtitle: String? = null,
     value: String? = null,
+    valueLeadingDotColor: Color? = null,
     icon: ImageVector? = null,
     iconSize: Dp = AppIconSize.Leading,
     enabled: Boolean = true,
@@ -257,7 +264,7 @@ internal fun SettingsNavItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
-            .heightIn(min = 56.dp)
+            .heightIn(min = AppDimensions.RowMinHeight)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -289,14 +296,27 @@ internal fun SettingsNavItem(
             }
         }
         if (value != null) {
-            Text(
-                value,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 144.dp).padding(start = 12.dp, end = 8.dp)
-            )
+            Row(
+                modifier = Modifier.padding(start = 12.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (valueLeadingDotColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(valueLeadingDotColor, CircleShape)
+                    )
+                }
+                Text(
+                    value,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 144.dp)
+                )
+            }
         }
         Icon(
             DroidanceIcons.ChevronRight,
@@ -339,7 +359,7 @@ private fun SettingsPillLabelContent(text: String) {
         text,
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
     )
 }
 
@@ -357,7 +377,8 @@ internal fun SettingsActionItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .heightIn(min = AppDimensions.RowMinHeight)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -404,7 +425,8 @@ internal fun SettingsSwitchItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = toggle)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .heightIn(min = AppDimensions.RowMinHeight)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -423,17 +445,15 @@ internal fun SettingsSwitchItem(
             }
         }
         Spacer(Modifier.width(16.dp))
-        Switch(
+        DroidanceSwitch(
             checked = checked,
-            onCheckedChange = { toggle() },
-            modifier = Modifier.scale(SETTINGS_SWITCH_SCALE),
-            colors = com.droidance.ui.components.droidanceSwitchColors()
+            onCheckedChange = { toggle() }
         )
     }
 }
 
 /** 全应用开关统一缩放比例，避免各处开关大小不一 */
-internal const val SETTINGS_SWITCH_SCALE = 0.8f
+internal const val SETTINGS_SWITCH_SCALE = AppDimensions.SwitchScale
 
 /** 长下拉列表右侧的细滚动条；内容不超高时不绘制 */
 internal fun Modifier.settingsScrollbar(

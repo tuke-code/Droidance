@@ -46,7 +46,7 @@ internal fun PairingCodePad(pairing: AirModePairingManager, onDone: (() -> Unit)
             Icon(DroidanceIcons.CheckCircle, null, tint = StatusSuccess, modifier = Modifier.size(38.dp))
             Text(stringResource(R.string.settings_air_state_connected), style = MaterialTheme.typography.titleMedium)
             if (onDone != null) {
-                Button(onDone, Modifier.fillMaxWidth(), shape = AppShapes.Control) {
+                Button(onDone, Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = AppShapes.Control) {
                     Text(stringResource(R.string.air_pairing_code_done))
                 }
             }
@@ -92,7 +92,7 @@ internal fun PairingCodePad(pairing: AirModePairingManager, onDone: (() -> Unit)
                     if (paired) pairing.reconnect()
                     else pairing.startDiscovery(AirModePairingManager.PairingInput.APP)
                 },
-                modifier = Modifier.fillMaxWidth(), shape = AppShapes.Control
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = AppShapes.Control
             ) {
                 Text(stringResource(R.string.connection_retry))
             }

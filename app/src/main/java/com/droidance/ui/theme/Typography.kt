@@ -49,6 +49,12 @@ fun droidanceTypography(isDark: Boolean): Typography {
             lineHeight = 22.sp,
             letterSpacing = 0.sp
         ),
+        titleSmall = TextStyle(
+            fontWeight = medium,
+            fontSize = 14.sp,
+            lineHeight = 20.sp,
+            letterSpacing = 0.sp
+        ),
         bodyLarge = TextStyle(
             fontWeight = FontWeight.Normal,
             fontSize = 15.sp,

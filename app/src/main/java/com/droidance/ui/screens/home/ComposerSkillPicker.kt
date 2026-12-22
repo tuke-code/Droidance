@@ -52,10 +52,13 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import com.droidance.R
 import com.droidance.core.knowledge.skill.SkillInfo
+import com.droidance.ui.components.DroidanceBottomSheet
 import com.droidance.ui.components.droidanceFieldColors
 import com.droidance.ui.components.droidanceFloatingSurfaceColor
 import com.droidance.ui.icons.DroidanceIcons
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.ui.theme.AppShapes
+import androidx.compose.ui.text.font.FontWeight
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -66,7 +69,7 @@ internal fun ComposerSkillReferences(
     onRemove: (ComposerSkillReference) -> Unit
 ) {
     if (skills.isEmpty()) return
-    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = AppDimensions.PageMargin, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         skills.forEach { skill ->
             Surface(shape = AppShapes.Control, color = MaterialTheme.colorScheme.secondaryContainer,
@@ -194,10 +197,10 @@ internal fun ComposerSkillPicker(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ComposerSkillDetails(skill: ComposerSkillReference, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = droidanceFloatingSurfaceColor()) {
-        Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
+    DroidanceBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = AppDimensions.SheetHorizontalPadding).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(skill.title, style = MaterialTheme.typography.titleLarge)
+            Text(skill.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (skill.draft) Text(stringResource(R.string.composer_skill_draft), style = MaterialTheme.typography.labelMedium)
             Text(skill.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (skill.parameters.isNotEmpty()) {

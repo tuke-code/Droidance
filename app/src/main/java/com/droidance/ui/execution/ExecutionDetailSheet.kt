@@ -4,9 +4,8 @@
 package com.droidance.ui.execution
 
 import androidx.compose.foundation.layout.ColumnScope
-import com.droidance.ui.components.droidanceFloatingSurfaceColor
+import com.droidance.ui.components.DroidanceBottomSheet
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.runtime.Composable
@@ -43,8 +42,7 @@ internal fun ExecutionDetailSheet(
         // Hidden content still owns a fullscreen Dialog window until it leaves composition.
         dismissOnce()
     }
-    ModalBottomSheet(onDismissRequest = dismissOnce, sheetState = sheetState,
-        containerColor = droidanceFloatingSurfaceColor(), content = content)
+    DroidanceBottomSheet(onDismissRequest = dismissOnce, sheetState = sheetState, content = content)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

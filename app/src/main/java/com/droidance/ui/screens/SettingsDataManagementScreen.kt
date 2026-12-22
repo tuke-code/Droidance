@@ -293,24 +293,15 @@ fun SettingsDataManagementScreen(
 }
 
 @Composable
-private fun UsageSectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-        fontWeight = FontWeight.Medium,
-        modifier = Modifier
-            .padding(horizontal = 32.dp)
-            .padding(top = 28.dp, bottom = 8.dp)
-    )
-}
+private fun UsageSectionHeader(title: String) = SettingsSectionHeader(title)
 
 @Composable
 private fun UsageValueItem(label: String, value: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 15.dp),
+            .heightIn(min = com.droidance.ui.theme.AppDimensions.RowMinHeight)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -402,7 +393,7 @@ private fun DiagnosticsDialog(onDismiss: () -> Unit, onConfirm: (Boolean) -> Uni
             Switch(
                 checked = includeTaskContent,
                 onCheckedChange = null,
-                modifier = Modifier.scale(SETTINGS_SWITCH_SCALE),
+                modifier = Modifier.scale(com.droidance.ui.theme.AppDimensions.SwitchScale),
                 colors = com.droidance.ui.components.droidanceSwitchColors()
             )
         }

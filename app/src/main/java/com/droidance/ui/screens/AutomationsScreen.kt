@@ -105,7 +105,13 @@ fun AutomationsScreen(
     } else {
         Scaffold(topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.automation_title)) },
+                title = {
+                    Text(
+                        stringResource(R.string.automation_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
                 navigationIcon = { AutomationBackButton(onNavigateBack) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
             )
@@ -186,7 +192,11 @@ private fun AutomationComposer(
     prompt: String, generating: Boolean, error: AutomationDraftError?,
     onPromptChange: (String) -> Unit, onGenerate: () -> Unit, onManual: () -> Unit
 ) {
-    Surface(shape = AppShapes.Card, color = MaterialTheme.colorScheme.surface) {
+    Surface(
+        shape = AppShapes.Card,
+        color = MaterialTheme.colorScheme.surface,
+        border = com.droidance.ui.components.droidanceCardBorder()
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.automation_create_title), style = MaterialTheme.typography.titleSmall)
             OutlinedTextField(
@@ -200,6 +210,7 @@ private fun AutomationComposer(
                 TextButton(onClick = onManual, enabled = !generating) { Text(stringResource(R.string.automation_manual_setup)) }
                 Spacer(Modifier.width(8.dp))
                 Button(onClick = onGenerate, enabled = prompt.isNotBlank() && !generating,
+                    shape = AppShapes.Control,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                     if (generating) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
@@ -217,8 +228,11 @@ internal fun AutomationListRow(
     definition: AutomationDefinition, latest: AutomationOccurrence?, onOpen: () -> Unit,
     onEdit: () -> Unit, onRunNow: () -> Unit, onEnabledChange: (Boolean) -> Unit, onDelete: () -> Unit
 ) {
-    Surface(shape = AppShapes.Card, color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+    Surface(
+        shape = AppShapes.Card,
+        color = MaterialTheme.colorScheme.surface,
+        border = com.droidance.ui.components.droidanceCardBorder()
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickable(onClick = onOpen).padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(definition.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium,
@@ -275,12 +289,21 @@ internal fun AutomationDetail(
     failure: com.droidance.ui.viewmodel.UiOperationFailure? = null
 ) {
     Scaffold(topBar = {
-        TopAppBar(title = { Text(stringResource(R.string.automation_detail_title)) }, navigationIcon = { AutomationBackButton(onBack) },
+        TopAppBar(
+            title = {
+                Text(
+                    stringResource(R.string.automation_detail_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            navigationIcon = { AutomationBackButton(onBack) },
             actions = { AutomationActions(definition, onEdit, onRunNow, onEnabledChange, onDelete) },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background))
     }) { padding ->
-        LazyColumn(Modifier.fillMaxSize().padding(padding), contentPadding = PaddingValues(20.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        LazyColumn(Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(com.droidance.ui.theme.AppDimensions.PageMargin),
+            verticalArrangement = Arrangement.spacedBy(com.droidance.ui.theme.AppDimensions.GroupSpacing)) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(definition.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -400,7 +423,13 @@ internal fun AutomationEditor(
 
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text(stringResource(if (draft.editingAutomationId == null) R.string.automation_review_title else R.string.automation_edit_title)) },
+            title = {
+                Text(
+                    stringResource(if (draft.editingAutomationId == null) R.string.automation_review_title else R.string.automation_edit_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
             navigationIcon = { AutomationBackButton(leave) },
             actions = { TextButton(onClick = {
                 val savedSchedule = runCatching {

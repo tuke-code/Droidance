@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import com.droidance.config.AppLanguage
 import com.droidance.settings.AppThemeMode
 import com.droidance.ui.icons.DroidanceIcons
+import com.droidance.ui.theme.AppDimensions
 
 // ── 主题与语言 ────────────────────────────────────────────────────────────────
 
@@ -111,7 +112,8 @@ private fun SettingsSelectionOptionRow(
         modifier = Modifier
             .fillMaxWidth()
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .heightIn(min = AppDimensions.RowMinHeight)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(

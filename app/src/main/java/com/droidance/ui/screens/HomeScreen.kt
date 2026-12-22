@@ -232,24 +232,12 @@ internal fun HomeScreen(
                     )
                 },
                 actions = {
-                    Surface(
-                        onClick = {
-                            onNewConversation()
-                        },
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .size(ConversationActionControlSize),
-                        shape = AppShapes.Control,
-                        color = Color.Transparent,
-                        contentColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.82f)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            ConversationActionGlyph(
-                                imageVector = NewConversationIcon,
-                                contentDescription = stringResource(R.string.home_new_conversation),
-                                tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.82f)
-                            )
-                        }
+                    IconButton(onClick = { onNewConversation() }) {
+                        ConversationActionGlyph(
+                            imageVector = NewConversationIcon,
+                            contentDescription = stringResource(R.string.home_new_conversation),
+                            tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.82f)
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

@@ -33,8 +33,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.droidance.R
+import com.droidance.ui.components.DroidanceDialog
 import com.droidance.ui.icons.DroidanceIcons
 import com.droidance.ui.theme.AccentBlue
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.voice.*
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -150,10 +152,13 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
             IconButton(onClick = { info = true }) {
                 Icon(DroidanceIcons.Info, stringResource(R.string.voice_info))
             }
-            if (info) AlertDialog(onDismissRequest = { info = false },
-                title = { Text(stringResource(R.string.voice_info)) },
-                text = { Text(stringResource(R.string.combo_disclosure)) },
-                confirmButton = { TextButton(onClick = { info = false }) { Text(stringResource(R.string.common_confirm)) } })
+            if (info) DroidanceDialog(
+                onDismissRequest = { info = false },
+                title = stringResource(R.string.voice_info),
+                text = stringResource(R.string.combo_disclosure),
+                confirmLabel = stringResource(R.string.common_confirm),
+                onConfirm = { info = false }
+            )
         }
     }) { padding ->
         val kind = menu
@@ -190,7 +195,7 @@ private fun LiveOverview(settings: VoiceSettings, installed: Boolean,
     SettingsCardGroup {
         VoiceKind.entries.forEach { kind ->
             val input = kind == VoiceKind.INPUT
-            if (!input) SettingsInsetDivider(startIndent = 50.dp)
+            if (!input) SettingsInsetDivider(startIndent = 48.dp)
             val name = when (val id = settings.selected(kind)) {
                 SYSTEM_VOICE -> stringResource(when {
                     kind in systemServices -> R.string.voice_system
@@ -273,7 +278,7 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: B
         Row(Modifier.fillMaxWidth().clickable(enabled = systemAvailable || input) {
             if (systemAvailable) onSelect(SYSTEM_VOICE) else openRecognitionSettings(context)
         }
-            .heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            .heightIn(min = AppDimensions.RowMinHeight).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.voice_system), Modifier.weight(1f))
             if (input && !systemAvailable) Text(stringResource(R.string.voice_open_recognition_settings), color = AccentBlue)
             else if (!systemAvailable) Text(stringResource(R.string.voice_system_missing),
@@ -287,7 +292,7 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: B
             SettingsInsetDivider()
             Row(Modifier.fillMaxWidth().clickable {
                 if (installed) onSelect(LOCAL_VOICE) else onDownload()
-            }.heightIn(min = 60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            }.heightIn(min = AppDimensions.RowMinHeight).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.voice_local))
                     Text(stringResource(R.string.voice_offline), style = MaterialTheme.typography.bodySmall,
@@ -308,7 +313,7 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: B
             val name = settings.apiLabel(kind, id)
             Row(Modifier.fillMaxWidth().clickable {
                 if (settings.resolve(kind, id) != null) onSelect(id) else onEdit(id)
-            }.heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            }.heightIn(min = AppDimensions.RowMinHeight).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (id == settings.selected(kind)) Icon(DroidanceIcons.Check, null, tint = AccentBlue)
                 IconButton(onClick = { onEdit(id) }) {
@@ -318,7 +323,7 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: B
         }
         SettingsInsetDivider()
         Row(Modifier.fillMaxWidth().clickable { onEdit(UUID.randomUUID().toString()) }
-            .heightIn(min = 56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
+            .heightIn(min = AppDimensions.RowMinHeight).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(DroidanceIcons.Add, null, Modifier.size(20.dp), tint = AccentBlue)
             Text(stringResource(R.string.voice_add_api), color = AccentBlue)

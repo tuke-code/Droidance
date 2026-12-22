@@ -78,6 +78,8 @@ fun ProviderListScreen(
                 title = {
                     Text(
                         stringResource(R.string.provider_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                 },
@@ -195,7 +197,7 @@ private fun ProviderCard(
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
-        border = null,
+        border = com.droidance.ui.components.droidanceCardBorder(),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -207,8 +209,8 @@ private fun ProviderCard(
                 // 优先按 API 域名和 Provider 名称匹配本地品牌图标；未知服务保留首字母兜底。
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(AppShapes.Small)
+                        .size(com.droidance.ui.theme.AppDimensions.IconTileSize)
+                        .clip(AppShapes.Control)
                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -251,11 +253,9 @@ private fun ProviderCard(
                 }
 
                 // 启用/禁用开关
-                Switch(
+                com.droidance.ui.components.DroidanceSwitch(
                     checked = config.isEnabled,
-                    onCheckedChange = { onToggle() },
-                    modifier = Modifier.scale(SETTINGS_SWITCH_SCALE),
-                    colors = com.droidance.ui.components.droidanceSwitchColors()
+                    onCheckedChange = { onToggle() }
                 )
             }
 

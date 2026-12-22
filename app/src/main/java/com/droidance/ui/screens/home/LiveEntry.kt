@@ -8,14 +8,12 @@ import android.content.pm.PackageManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.droidance.R
+import com.droidance.ui.components.DroidanceDialog
 import com.droidance.voice.LiveService
 import com.droidance.voice.voiceProviders
 import com.droidance.ui.viewmodel.ComposerModelOption
@@ -100,27 +98,25 @@ internal fun LiveEntry(
 
     val fallback = unavailable
     if (missing || fallback != null) {
-        AlertDialog(
+        val replacement = fallback?.model
+        DroidanceDialog(
             onDismissRequest = close,
-            title = { Text(stringResource(R.string.speech_models_title)) },
-            text = {
-                val replacement = fallback?.model
-                Text(if (replacement == null) stringResource(R.string.live_model_required)
-                    else stringResource(R.string.live_model_switch, replacement.providerName, replacement.modelId))
+            title = stringResource(R.string.speech_models_title),
+            text = if (replacement == null) stringResource(R.string.live_model_required)
+                else stringResource(R.string.live_model_switch, replacement.providerName, replacement.modelId),
+            confirmLabel = stringResource(if (missing) R.string.provider_title else R.string.live_use_default),
+            onConfirm = {
+                if (fallback == null) {
+                    close()
+                    onConfigureAgent()
+                } else {
+                    unavailable = null
+                    onUseDefault()
+                    requestMicrophone(fallback)
+                }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (fallback == null) {
-                        close()
-                        onConfigureAgent()
-                    } else {
-                        unavailable = null
-                        onUseDefault()
-                        requestMicrophone(fallback)
-                    }
-                }) { Text(stringResource(if (missing) R.string.provider_title else R.string.live_use_default)) }
-            },
-            dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.common_cancel)) } }
+            dismissLabel = stringResource(R.string.common_cancel),
+            onDismiss = close
         )
     }
 }

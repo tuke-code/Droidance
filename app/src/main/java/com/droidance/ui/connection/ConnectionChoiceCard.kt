@@ -28,6 +28,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.droidance.ui.components.droidanceCardBorder
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.ui.theme.AppShapes
 import com.droidance.ui.theme.StatusSuccess
 
@@ -43,20 +45,27 @@ internal fun ConnectionChoiceCard(
     onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val border by animateColorAsState(if (selected) scheme.onSurface else Color.Transparent, label = "selection")
+    val fallbackBorder = droidanceCardBorder(selected = selected)
+    val borderColor by animateColorAsState(
+        if (selected) scheme.onSurface else fallbackBorder.brush.let {
+            if (com.droidance.ui.theme.LocalAppIsDark.current) Color.White.copy(alpha = 0.07f)
+            else Color.Black.copy(alpha = 0.055f)
+        },
+        label = "selection"
+    )
     Surface(
         modifier = modifier.fillMaxWidth().clip(AppShapes.Card)
             .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
         shape = AppShapes.Card,
         color = scheme.surface,
-        border = BorderStroke(1.5.dp, border)
+        border = BorderStroke(if (selected) 1.dp else 0.5.dp, borderColor)
     ) {
         Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(40.dp).background(scheme.surfaceVariant, AppShapes.Control),
+            Box(Modifier.size(AppDimensions.IconTileSize).background(scheme.surfaceVariant, AppShapes.Control),
                 contentAlignment = Alignment.Center) {
                 Icon(icon, null, modifier = Modifier.size(21.dp))
             }

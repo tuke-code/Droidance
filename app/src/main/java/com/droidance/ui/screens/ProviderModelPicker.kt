@@ -44,10 +44,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.droidance.R
+import com.droidance.ui.components.DroidanceBottomSheet
 import com.droidance.ui.components.droidanceFieldColors
-import com.droidance.ui.components.droidanceFloatingSurfaceColor
 import com.droidance.ui.icons.DroidanceIcons
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.ui.theme.AppShapes
+import androidx.compose.ui.text.font.FontWeight
 import com.droidance.ui.viewmodel.ModelCatalogError
 import com.droidance.ui.viewmodel.ProviderModelCatalogState
 import com.droidance.ui.viewmodel.providerModelOptions
@@ -72,20 +74,20 @@ internal fun ProviderModelPicker(
     }
     val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.88f).dp
 
-    ModalBottomSheet(
+    DroidanceBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = droidanceFloatingSurfaceColor(),
         dragHandle = null
     ) {
         Column(
             Modifier.fillMaxWidth().heightIn(max = maxHeight).imePadding().navigationBarsPadding()
         ) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp),
+                Modifier.fillMaxWidth().padding(start = AppDimensions.SheetHorizontalPadding, end = 12.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(stringResource(R.string.provider_models_select), style = MaterialTheme.typography.titleLarge,
+                Text(stringResource(R.string.provider_models_select),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f))
                 IconButton(onClick = {
                     search = ""

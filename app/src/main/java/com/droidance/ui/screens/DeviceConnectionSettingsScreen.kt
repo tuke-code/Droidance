@@ -25,6 +25,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.droidance.R
 import com.droidance.core.device.agent.device.DeviceConnectionMethod
+import com.droidance.ui.components.droidanceFieldColors
+import com.droidance.ui.theme.AppDimensions
 import com.droidance.ui.theme.AppShapes
 import com.droidance.ui.viewmodel.DeviceConnectionSettingsViewModel
 import com.droidance.ui.connection.ConnectionChoiceCard
@@ -147,6 +149,8 @@ fun DeviceConnectionSettingsScreen(
                     },
                     enabled = canEdit,
                     singleLine = true,
+                    shape = AppShapes.Control,
+                    colors = droidanceFieldColors(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
                 )
@@ -180,14 +184,14 @@ fun DeviceConnectionSettingsScreen(
                     !state.shizuku.running -> R.string.connection_shizuku_start_hint
                     else -> null
                 }
-                hint?.let { Text(stringResource(it), modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
+                hint?.let { Text(stringResource(it), modifier = Modifier.padding(horizontal = AppDimensions.SectionHeaderIndent, vertical = 12.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
             if (state.taskRunning) Text(stringResource(R.string.connection_switch_task_running),
-                modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = AppDimensions.SectionHeaderIndent, vertical = 12.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             state.message?.let { message ->
-                Text(stringResource(message), modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
+                Text(stringResource(message), modifier = Modifier.padding(horizontal = AppDimensions.SectionHeaderIndent, vertical = 16.dp),
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
             Spacer(Modifier.height(24.dp))
@@ -197,7 +201,7 @@ fun DeviceConnectionSettingsScreen(
 
 @Composable
 private fun ShizukuStatusRow(label: Int, value: Int) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = AppDimensions.RowMinHeight).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(label), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Text(stringResource(value), style = MaterialTheme.typography.bodySmall,
