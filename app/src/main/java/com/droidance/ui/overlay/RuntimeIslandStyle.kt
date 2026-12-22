@@ -4,102 +4,210 @@
 package com.droidance.ui.overlay
 
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 
 /**
- * 灵动岛视觉令牌。主屏运行岛（sidecar 合成位图）、接管镜像控制岛、虚拟空间查看页控制岛共用
- * 同一套配色与圆角，三处不再各写一遍十六进制。
- *
- * 语汇是 iOS 灵动岛式的克制：一体式深色胶囊 + 白字，角色直接融入岛体，操作按钮统一采用等尺寸中性圆圈底座。
- * 暂停/接管与停止按钮保持统一的半透明中性底色与纯白图标，不随接管状态变黄。
+ * Shared obsidian capsule tokens and lightweight Canvas painters used across all
+ * Droidance floating islands: Live voice island, main-screen progress island,
+ * external virtual-space island, and virtual-space viewer control island.
  */
 object RuntimeIslandStyle {
-    const val PILL_FILL = "#0D0E10"
-    const val HAIRLINE = "#343840"
-    const val LABEL = "#FFFFFF"
-    const val LABEL_SECONDARY = "#8E8E93"
-    const val PAUSED_TINT = "#FFFFFF"
-    const val STOP_TINT = "#FFFFFF"
-    const val NEUTRAL_CHIP_FILL = "#1FFFFFFF"
-    const val PAUSED_CHIP_FILL = "#1FFFFFFF"
+    const val PILL_FILL = "#111216"
+    const val HAIRLINE = "#26FFFFFF"
+    const val LABEL = "#F5F7FA"
+    const val LABEL_SECONDARY = "#B8FFFFFF"
+    const val PAUSED_TINT = "#0B0C0E"
+    const val STOP_TINT = "#FF4D42"
+    const val NEUTRAL_CHIP_FILL = "#18FFFFFF"
+    const val PAUSED_CHIP_FILL = "#FFFFFFFF"
 
-    // ── 岛的几何：主屏与虚拟空间共用同一套，任何状态下都不伸缩 ──────────────
-    // Scale the whole composition together, including text, mascot, controls and their glyphs.
-    const val SCALE = 1.25f
-    const val WIDTH_DP = 172f * SCALE
-    const val HEIGHT_DP = 32f * SCALE
-    // The expanded viewer reserves room for Back and non-overlapping touch targets.
-    const val VIEWER_WIDTH_DP = 268f
-    const val VIEWER_HEIGHT_DP = 48f
+    // ── Obsidian capsule palette ──────────────────────────────────────────
+    const val OBSIDIAN_TOP = 0xFF1B1D23.toInt()
+    const val OBSIDIAN_MID = 0xFF111216.toInt()
+    const val OBSIDIAN_BOTTOM = 0xFF0B0C0E.toInt()
+    const val RIM_TOP = 0x33FFFFFF
+    const val RIM_MID = 0x16FFFFFF
+    const val RIM_BOTTOM = 0x0AFFFFFF
+    const val MASCOT_DISC = 0x10FFFFFF
+    const val ORBIT_CYAN = 0x665AC8FA
+    const val AMBER = 0xFFFFB340.toInt()
+    const val AMBER_RING = 0xB3FFB340.toInt()
+    const val MUTED_RING = 0x2EFFFFFF
+    const val TEXT_PRIMARY = 0xFFF5F7FA.toInt()
+    const val TEXT_SUBTITLE = 0xE6FFFFFF.toInt()
+    const val TEXT_SECONDARY = 0xB8FFFFFF.toInt()
+    const val TEXT_PROGRESS = 0xC2FFFFFF.toInt()
+    const val TEXT_MUTED = 0x99FFFFFF.toInt()
+    const val DIVIDER = 0x17FFFFFF
+    const val CHIP_NEUTRAL = 0x18FFFFFF
+    const val CHIP_MUTED = 0x0CFFFFFF
+    const val ICON_ACTIVE = 0xEBFFFFFF.toInt()
+    const val ICON_MUTED = 0x6BFFFFFF
+    const val RIPPLE_LIGHT = 0x33FFFFFF
+    const val RIPPLE_DARK = 0x26000000
+    const val STOP_FILL = 0x2EFF453A
+    const val STOP_STROKE = 0x47FF453A
+    const val STOP_GLYPH = 0xFFFF4D42.toInt()
+
+    // ── Shared obsidian capsule geometry ──────────────────────────────────
+    const val SCALE = 1f
+    const val WIDTH_DP = 304f
+    const val HEIGHT_DP = 82f
+    const val HEADER_HEIGHT_DP = 48f
+    const val PROGRESS_ROW_HEIGHT_DP = 33.5f
+    const val CAPSULE_RADIUS_DP = 24f
+    const val VIEWER_WIDTH_DP = 304f
+    const val VIEWER_HEIGHT_DP = 82f
     const val VIEWER_CONTROL_TARGET_DP = 44f
-    const val CHIP_SIZE_DP = 20f * SCALE
-    const val STOP_GLYPH_SIZE_DP = 8f * SCALE
-    const val STOP_GLYPH_RADIUS_DP = 2f * SCALE
-    const val CHIP_GAP_DP = 4f * SCALE
-    const val EDGE_PADDING_DP = 6f * SCALE
-    const val SPACE_TOGGLE_WIDTH_DP = 8f * SCALE
-    const val SPACE_TOGGLE_ARROW_OFFSET_DP = 12f * SCALE
-    const val MASCOT_LEFT_DP = 8f * SCALE
-    const val MASCOT_SIZE_DP = 20f * SCALE
-    const val MASCOT_LABEL_GAP_DP = 4f * SCALE
+    const val CHIP_SIZE_DP = 36f
+    const val STOP_GLYPH_SIZE_DP = 11f
+    const val STOP_GLYPH_RADIUS_DP = 2.8f
+    const val CHIP_GAP_DP = 8f
+    const val EDGE_PADDING_DP = 6f
+    const val SPACE_TOGGLE_WIDTH_DP = 0f
+    const val SPACE_TOGGLE_ARROW_OFFSET_DP = 12f
+    const val MASCOT_LEFT_DP = 6f
+    const val MASCOT_SIZE_DP = 36f
+    const val MASCOT_LABEL_GAP_DP = 9f
     const val LABEL_INSET_DP = MASCOT_LEFT_DP + MASCOT_SIZE_DP + MASCOT_LABEL_GAP_DP
-    const val LABEL_TEXT_SP = 11f * SCALE
-    /** 窄屏上左右各至少留这么多，否则岛会贴死在屏幕边上。 */
+    const val LABEL_TEXT_SP = 13f
+    const val PROGRESS_TEXT_SP = 12.5f
+    const val PROGRESS_HORIZONTAL_PADDING_DP = 14f
+    const val STATUS_DOT_DP = 6f
+    const val STATUS_DOT_GAP_DP = 5f
     const val SIDE_MIN_MARGIN_DP = 16f
-    /** The default island center sits one fifth of the screen height above the bottom. */
     const val BOTTOM_POSITION_FRACTION = .2f
 
-    /** Same small stop glyph in the bitmap island and the native viewer; hit target is separate. */
+    /** Coral-red rounded square glyph inside the translucent wine-red stop chip. */
     fun stopIcon(density: Float): GradientDrawable = GradientDrawable().apply {
-        setColor(Color.parseColor(STOP_TINT))
+        shape = GradientDrawable.RECTANGLE
+        setColor(STOP_GLYPH)
         cornerRadius = STOP_GLYPH_RADIUS_DP * density
         val size = (STOP_GLYPH_SIZE_DP * density).toInt()
         setSize(size, size)
     }
 
-    /** Each rendering owner retains its paths, avoiding shared mutable drawing state. */
+    /** Translucent wine-red circular backdrop with a soft border for the stop button. */
+    fun stopChip(density: Float): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(STOP_FILL)
+        setStroke(maxOf(1, (0.6f * density).toInt()), STOP_STROKE)
+    }
+
+    /** Direct Canvas painter for the obsidian gradient body and machined specular rim. */
+    class ObsidianSurfacePainter(private val density: Float, private val radiusDp: Float = CAPSULE_RADIUS_DP) {
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 0.8f * density
+        }
+        private val boundsF = RectF()
+        private var lastW = -1f
+        private var lastH = -1f
+
+        fun draw(canvas: Canvas, left: Float, top: Float, right: Float, bottom: Float) {
+            val w = right - left
+            val h = bottom - top
+            if (w <= 0f || h <= 0f) return
+            if (w != lastW || h != lastH) {
+                lastW = w
+                lastH = h
+                fillPaint.shader = LinearGradient(
+                    0f, top, 0f, bottom,
+                    intArrayOf(OBSIDIAN_TOP, OBSIDIAN_MID, OBSIDIAN_BOTTOM),
+                    floatArrayOf(0f, 0.54f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                rimPaint.shader = LinearGradient(
+                    0f, top, 0f, bottom,
+                    intArrayOf(RIM_TOP, RIM_MID, RIM_BOTTOM),
+                    floatArrayOf(0f, 0.48f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+            }
+            val radius = minOf(radiusDp * density, minOf(w, h) / 2f)
+            boundsF.set(left, top, right, bottom)
+            canvas.drawRoundRect(boundsF, radius, radius, fillPaint)
+            val inset = rimPaint.strokeWidth / 2f
+            boundsF.inset(inset, inset)
+            canvas.drawRoundRect(boundsF, (radius - inset).coerceAtLeast(0f), (radius - inset).coerceAtLeast(0f), rimPaint)
+        }
+
+        fun setAlpha(alpha: Int) {
+            fillPaint.alpha = alpha
+            rimPaint.alpha = alpha
+        }
+
+        fun setColorFilter(colorFilter: ColorFilter?) {
+            fillPaint.colorFilter = colorFilter
+            rimPaint.colorFilter = colorFilter
+        }
+    }
+
+    /** Drawable wrapper over [ObsidianSurfacePainter] for native Android Views. */
+    class ObsidianSurfaceDrawable(density: Float, radiusDp: Float = CAPSULE_RADIUS_DP) : Drawable() {
+        private val painter = ObsidianSurfacePainter(density, radiusDp)
+
+        override fun draw(canvas: Canvas) {
+            painter.draw(canvas, bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat())
+        }
+
+        override fun setAlpha(alpha: Int) = painter.setAlpha(alpha)
+        override fun setColorFilter(colorFilter: ColorFilter?) = painter.setColorFilter(colorFilter)
+
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+    }
+
+    /** Subtle directional indicator kept tiny and clear inside the viewer collapse zone. */
     class SpaceTogglePainter {
         private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor(LABEL_SECONDARY)
+            color = TEXT_MUTED
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
-        private val arrows = Path()
+        private val chevron = Path()
         private var previousDensity = Float.NaN
+        private var previousCenterX = Float.NaN
         private var previousCenterY = Float.NaN
         private var previousExpanded = false
 
-        fun draw(canvas: Canvas, density: Float, centerY: Float, expanded: Boolean) {
-            if (density != previousDensity || centerY != previousCenterY || expanded != previousExpanded) {
+        fun draw(canvas: Canvas, density: Float, centerX: Float, centerY: Float, expanded: Boolean) {
+            if (density != previousDensity || centerX != previousCenterX ||
+                centerY != previousCenterY || expanded != previousExpanded) {
                 previousDensity = density
+                previousCenterX = centerX
                 previousCenterY = centerY
                 previousExpanded = expanded
-                stroke.strokeWidth = 1.2f * SCALE * density
-                arrows.rewind()
-                val centerX = (MASCOT_LEFT_DP + (MASCOT_SIZE_DP + SPACE_TOGGLE_WIDTH_DP) / 2f) * density
-                for (side in -1..1 step 2) {
-                    val arrowX = centerX + side * SPACE_TOGGLE_ARROW_OFFSET_DP * density
-                    val direction = side * if (expanded) -1f else 1f
-                    val tipX = arrowX + direction * 1.6f * SCALE * density
-                    val tailX = arrowX - direction * 1.6f * SCALE * density
-                    arrows.moveTo(tailX, centerY - 2.5f * SCALE * density)
-                    arrows.lineTo(tipX, centerY)
-                    arrows.lineTo(tailX, centerY + 2.5f * SCALE * density)
-                }
+                stroke.strokeWidth = 1.4f * density
+                chevron.rewind()
+                val dir = if (expanded) -1f else 1f
+                val w = 2.6f * density
+                val h = 3.2f * density
+                chevron.moveTo(centerX - dir * w * 0.5f, centerY - h)
+                chevron.lineTo(centerX + dir * w * 0.5f, centerY)
+                chevron.lineTo(centerX - dir * w * 0.5f, centerY + h)
             }
-            canvas.drawPath(arrows, stroke)
+            canvas.drawPath(chevron, stroke)
         }
     }
 
-    fun fillColor(): Int = Color.parseColor(PILL_FILL)
+    fun fillColor(): Int = OBSIDIAN_MID
 
-    /** 岛内按钮：全圆角中性胶囊。 */
-    fun chip(density: Float, fill: String, radiusDp: Float = 13f): GradientDrawable =
+    /** Neutral circular chip for island controls. */
+    fun chip(density: Float, fill: String, radiusDp: Float = CHIP_SIZE_DP / 2f): GradientDrawable =
         GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
             setColor(Color.parseColor(fill))
             cornerRadius = density * radiusDp
         }
@@ -107,5 +215,5 @@ object RuntimeIslandStyle {
     fun chipFill(paused: Boolean): String = if (paused) PAUSED_CHIP_FILL else NEUTRAL_CHIP_FILL
 
     fun chipTint(paused: Boolean): Int =
-        Color.parseColor(if (paused) PAUSED_TINT else LABEL)
+        if (paused) OBSIDIAN_BOTTOM else ICON_ACTIVE
 }

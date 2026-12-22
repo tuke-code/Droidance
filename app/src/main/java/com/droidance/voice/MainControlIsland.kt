@@ -44,6 +44,7 @@ internal class MainControlIsland(
     var dismissVoice: (() -> Unit)? = null
     private var voiceActive = false
     private var title = ""
+    private var actionText = ""
     fun voiceVisible(visible: Boolean) {
         voiceActive = visible
         resumeButton.isEnabled = !visible
@@ -81,7 +82,7 @@ internal class MainControlIsland(
                     .onFailure { toast(R.string.voice_failed) }
             }
         }
-        resumeButton.setOnClickListener { change(true) }
+        resumeButton.setOnClickListener { change(paused) }
         row.end.setOnClickListener { stop() }
         current = this
         island.show(scope)
@@ -89,6 +90,9 @@ internal class MainControlIsland(
         render()
         scope.launch {
             client.currentTaskTitle.collect { title = it; render() }
+        }
+        scope.launch {
+            client.currentAction.collect { actionText = it; render() }
         }
         scope.launch {
             client.isPaused.collect { if (!pending) { paused = it; render() } }
@@ -102,6 +106,7 @@ internal class MainControlIsland(
 
     private fun render() {
         row.caption.text = title.ifBlank { context.getString(R.string.voice_main) }
+        row.setProgress(actionText)
         row.render(voiceActive, speech, paused, if (paused) R.string.voice_paused else R.string.island_working)
         island.paused = paused
         island.resize()

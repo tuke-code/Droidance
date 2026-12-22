@@ -224,8 +224,13 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
                     }
                 }
                 launch {
-                    combine(agentRuntime.currentTaskTitle, agentRuntime.state,
-                        agentRuntime.manualTakeoverAvailable, agentRuntime.isMobileUseTaskActive) { _, _, _, _ -> Unit }
+                    combine(
+                        agentRuntime.currentTaskTitle,
+                        agentRuntime.currentAction,
+                        agentRuntime.state,
+                        agentRuntime.manualTakeoverAvailable,
+                        agentRuntime.isMobileUseTaskActive
+                    ) { _, _, _, _, _ -> Unit }
                         .collect {
                             refreshControlState()
                             markIslandActive()
@@ -607,7 +612,8 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
         }
         islandView.render(
             label = RuntimeIslandPresentation.label(this, presentationState, agentRuntime.currentTaskTitle.value),
-            manual = manual, teaching = teaching, state = presentationState
+            manual = manual, teaching = teaching, state = presentationState,
+            progressText = agentRuntime.currentAction.value
         )
         islandView.post { applyIslandOffset(islandDragOffsetPx) }
         // 暂停条 = 交给我操作，播放三角 = 把控制交回 agent，与主屏运行岛的 drawActionGlyph 同义。

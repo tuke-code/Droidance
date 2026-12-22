@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import com.droidance.R
 import com.droidance.ui.mascot.*
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.ByteArrayOutputStream
@@ -17,12 +18,12 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.max
 
-/** App 进程负责排版，sidecar 只合成像素，避免 raw app_process 依赖字体运行时。 */
+/** Renders the shared obsidian capsule for the external virtual-space overlay. */
 @Singleton
 class RuntimeSurfaceBitmapRenderer @Inject constructor(
     @ApplicationContext private val context: Context
 ) {
-    /** 岛内主按钮的语义：决定画哪个图标（打开镜像 / 接管主屏 / 把控制交回 agent）。 */
+    /** Action slot semantics: OPEN opens viewer / pauses, TAKEOVER pauses, RESUME returns control. */
     enum class IslandAction { OPEN, TAKEOVER, RESUME, NONE }
 
     data class IslandBitmap(
@@ -46,33 +47,55 @@ class RuntimeSurfaceBitmapRenderer @Inject constructor(
         renderPointerBitmap()
     }
     private val mascotPainter by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { MascotPainter(context) }
-    private val textPainter = RuntimeIslandTextPainter(context)
+    private val titlePainter = RuntimeIslandTextPainter(
+        context,
+        textSizeSp = RuntimeIslandStyle.LABEL_TEXT_SP,
+        mediumWeight = true,
+        textColor = RuntimeIslandStyle.TEXT_PRIMARY
+    )
+    private val progressPainter = RuntimeIslandTextPainter(
+        context,
+        textSizeSp = RuntimeIslandStyle.PROGRESS_TEXT_SP,
+        mediumWeight = false,
+        textColor = RuntimeIslandStyle.TEXT_PROGRESS
+    )
     private val activityPainter = RuntimeIslandActivityPainter()
-    private val spaceTogglePainter = RuntimeIslandStyle.SpaceTogglePainter()
-    private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = RuntimeIslandStyle.fillColor() }
-    private val hairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor(RuntimeIslandStyle.HAIRLINE)
+    private val surfacePainter = RuntimeIslandStyle.ObsidianSurfacePainter(density)
+    private val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = RuntimeIslandStyle.MASCOT_DISC }
+    private val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = RuntimeIslandStyle.DIVIDER }
+    private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = RuntimeIslandStyle.AMBER }
+    private val stopStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = RuntimeIslandStyle.STOP_STROKE
         style = Paint.Style.STROKE
-        strokeWidth = dpFloat(0.7f)
+        strokeWidth = dpFloat(0.6f)
     }
-    private val pillBounds = RectF()
-    private val hairlineBounds = RectF()
+    private val chipFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val glyphStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val glyphFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val labelBounds = RectF()
+    private val progressBounds = RectF()
     private val mascotBounds = RectF()
+    private val chipBounds = RectF()
+    private val glyphPath = Path()
 
     internal fun islandLayout(collapsed: Boolean = false): IslandLayout {
         val padding = dp(ISLAND_SHADOW_PADDING_DP)
-        val height = max(dp(RuntimeIslandStyle.HEIGHT_DP), textPainter.heightPx())
+        val height = if (collapsed) dp(RuntimeIslandStyle.HEADER_HEIGHT_DP)
+        else max(dp(RuntimeIslandStyle.HEIGHT_DP), titlePainter.heightPx() + dp(RuntimeIslandStyle.PROGRESS_ROW_HEIGHT_DP))
         val width = if (collapsed) height else islandWidthPx()
         val stopLeft = width - dp(RuntimeIslandStyle.EDGE_PADDING_DP) - dp(RuntimeIslandStyle.CHIP_SIZE_DP)
-        return IslandLayout(width + padding * 2, height + padding * 2, padding,
-            stopButtonLeftPx = stopLeft + padding)
+        return IslandLayout(
+            width + padding * 2,
+            height + padding * 2,
+            padding,
+            stopButtonLeftPx = stopLeft + padding
+        )
     }
 
-    /**
-     * A static, single-line task label, ellipsized to its available width.
-     * The label is clipped inside its slot so buttons and mascot never move or overlap it.
-     */
     @Synchronized
     fun renderIsland(
         currentActionText: String,
@@ -80,17 +103,24 @@ class RuntimeSurfaceBitmapRenderer @Inject constructor(
         paused: Boolean,
         state: RuntimeIslandPresentation.State,
         phase: Float,
-        collapsed: Boolean = false
+        collapsed: Boolean = false,
+        progressText: String = ""
     ): IslandBitmap {
         val layout = islandLayout(collapsed)
         val bitmap = Bitmap.createBitmap(layout.widthPx, layout.heightPx, Bitmap.Config.ARGB_8888)
         if (collapsed) {
             val canvas = Canvas(bitmap)
             drawCollapsedStatic(canvas, layout)
-            drawCollapsedActivity(canvas, layout,
+            drawCollapsedActivity(
+                canvas, layout,
                 state == RuntimeIslandPresentation.State.EXECUTING && !paused,
-                RuntimeIslandAnimations.areEnabled(context), (phase * MascotMotion.CYCLE_MS).toLong())
-        } else drawIsland(Canvas(bitmap), layout, currentActionText, action, paused, state, phase)
+                paused || state != RuntimeIslandPresentation.State.EXECUTING,
+                RuntimeIslandAnimations.areEnabled(context),
+                (phase * MascotMotion.CYCLE_MS).toLong()
+            )
+        } else {
+            drawIsland(Canvas(bitmap), layout, currentActionText, action, paused, state, phase, progressText)
+        }
         return IslandBitmap(
             png = bitmap.toPng().also { bitmap.recycle() },
             topOffsetPx = RuntimeIslandPosition.defaultTopPx(screenHeightPx(), layout.heightPx),
@@ -102,26 +132,43 @@ class RuntimeSurfaceBitmapRenderer @Inject constructor(
 
     internal fun drawCollapsedStatic(canvas: Canvas, layout: IslandLayout) {
         val padding = layout.paddingPx.toFloat()
-        pillBounds.set(padding, padding, layout.widthPx - padding, layout.heightPx - padding)
-        val radius = pillBounds.height() / 2f
-        canvas.drawRoundRect(pillBounds, radius, radius, pillPaint)
-        hairlineBounds.set(pillBounds)
-        hairlineBounds.inset(hairlinePaint.strokeWidth / 2f, hairlinePaint.strokeWidth / 2f)
-        canvas.drawRoundRect(hairlineBounds, radius, radius, hairlinePaint)
+        surfacePainter.draw(canvas, padding, padding, layout.widthPx - padding, layout.heightPx - padding)
+        val cx = layout.widthPx / 2f
+        val cy = layout.heightPx / 2f
+        val discRadius = dpFloat(RuntimeIslandStyle.MASCOT_SIZE_DP / 2f - 1f)
+        canvas.drawCircle(cx, cy, discRadius, discPaint)
     }
 
-    internal fun drawCollapsedActivity(canvas: Canvas, layout: IslandLayout, executing: Boolean,
-        motionEnabled: Boolean, elapsedMs: Long) {
-        val size = dpFloat(RuntimeIslandStyle.MASCOT_SIZE_DP)
-        val centerX = layout.widthPx / 2f
-        val centerY = layout.heightPx / 2f
-        mascotBounds.set(centerX - size / 2f, centerY - size / 2f,
-            centerX + size / 2f, centerY + size / 2f)
-        mascotPainter.draw(canvas, mascotBounds, MascotFraming.FULL,
-            if (executing) MascotMotion.loopingDancePose(elapsedMs, !motionEnabled) else MascotPose())
+    internal fun drawCollapsedActivity(
+        canvas: Canvas,
+        layout: IslandLayout,
+        executing: Boolean,
+        amberRing: Boolean,
+        motionEnabled: Boolean,
+        elapsedMs: Long
+    ) {
+        val cx = layout.widthPx / 2f
+        val cy = layout.heightPx / 2f
+        val ringRadius = dpFloat(RuntimeIslandStyle.MASCOT_SIZE_DP / 2f - 1f)
+        if (executing) {
+            activityPainter.drawOrbit(
+                canvas, cx, cy, ringRadius, density, elapsedMs,
+                degreesOverride = if (motionEnabled) null else 280f
+            )
+        } else {
+            activityPainter.drawStaticRing(
+                canvas, cx, cy, ringRadius, density,
+                if (amberRing) RuntimeIslandStyle.AMBER_RING else RuntimeIslandStyle.MUTED_RING
+            )
+        }
+        val size = dpFloat(RuntimeIslandStyle.MASCOT_SIZE_DP - 5f)
+        mascotBounds.set(cx - size / 2f, cy - size / 2f, cx + size / 2f, cy + size / 2f)
+        mascotPainter.draw(
+            canvas, mascotBounds, MascotFraming.FULL,
+            if (executing) MascotMotion.loopingDancePose(elapsedMs, !motionEnabled) else MascotPose()
+        )
     }
 
-    /** Bitmap exports and the live host share exactly the same static and animated layers. */
     @Synchronized
     internal fun drawIsland(
         canvas: Canvas,
@@ -130,128 +177,172 @@ class RuntimeSurfaceBitmapRenderer @Inject constructor(
         action: IslandAction,
         paused: Boolean,
         state: RuntimeIslandPresentation.State,
-        phase: Float
+        phase: Float,
+        progressText: String = ""
     ) {
         val executing = state == RuntimeIslandPresentation.State.EXECUTING && !paused
         val motionEnabled = RuntimeIslandAnimations.areEnabled(context)
-        drawIslandStatic(canvas, layout, currentActionText, action, paused)
-        drawIslandActivity(canvas, layout, action, executing, motionEnabled,
-            if (motionEnabled) (phase * MascotMotion.CYCLE_MS).toLong() else 0L)
+        drawIslandStatic(canvas, layout, currentActionText, action, paused, state, progressText)
+        drawIslandActivity(
+            canvas, layout, action, executing,
+            paused || state != RuntimeIslandPresentation.State.EXECUTING,
+            motionEnabled,
+            if (motionEnabled) (phase * MascotMotion.CYCLE_MS).toLong() else 0L
+        )
     }
 
-    /** Re-record only when the layout, label or controls change. */
     @Synchronized
     internal fun drawIslandStatic(
         canvas: Canvas,
         layout: IslandLayout,
         currentActionText: String,
         action: IslandAction,
-        paused: Boolean
+        paused: Boolean,
+        state: RuntimeIslandPresentation.State = if (paused) RuntimeIslandPresentation.State.USER_CONTROL else RuntimeIslandPresentation.State.EXECUTING,
+        progressText: String = ""
     ) {
         val padding = layout.paddingPx
-        val height = layout.heightPx - padding * 2
-        val chipHeight = dp(RuntimeIslandStyle.CHIP_SIZE_DP)
+        val totalHeight = layout.heightPx - padding * 2
+        val headerHeight = dp(RuntimeIslandStyle.HEADER_HEIGHT_DP)
+        val headerCenterY = headerHeight / 2f
+        val chipSize = dp(RuntimeIslandStyle.CHIP_SIZE_DP)
         val gap = dp(RuntimeIslandStyle.CHIP_GAP_DP)
         val pillWidth = layout.widthPx - padding * 2
         val stopLeft = layout.stopButtonLeftPx - padding
         val hasActionChip = action != IslandAction.NONE
-        val actionLeft = if (hasActionChip) stopLeft - gap - chipHeight else stopLeft
-        val spaceToggleWidth = if (action == IslandAction.OPEN) RuntimeIslandStyle.SPACE_TOGGLE_WIDTH_DP else 0f
-        val labelLeft = dp(RuntimeIslandStyle.LABEL_INSET_DP + spaceToggleWidth)
+        val actionLeft = if (hasActionChip) stopLeft - gap - chipSize else stopLeft
+        val waiting = paused || state == RuntimeIslandPresentation.State.WAITING_FOR_USER ||
+            state == RuntimeIslandPresentation.State.USER_CONTROL ||
+            state == RuntimeIslandPresentation.State.WAITING_PERMISSION
+
         val save = canvas.save()
         canvas.translate(padding.toFloat(), padding.toFloat())
-        pillBounds.set(0f, 0f, pillWidth.toFloat(), height.toFloat())
-        val radius = height / 2f
-        canvas.drawRoundRect(pillBounds, radius, radius, pillPaint)
-        if (action == IslandAction.OPEN) {
-            spaceTogglePainter.draw(canvas, density, height / 2f, expanded = false)
+
+        // Obsidian vertical gradient + specular rim stroke
+        surfacePainter.draw(canvas, 0f, 0f, pillWidth.toFloat(), totalHeight.toFloat())
+
+        // Left mascot bay backing disc
+        val mascotCenterX = dpFloat(RuntimeIslandStyle.MASCOT_LEFT_DP + RuntimeIslandStyle.MASCOT_SIZE_DP / 2f)
+        val ringRadius = dpFloat(RuntimeIslandStyle.MASCOT_SIZE_DP / 2f - 1f)
+        canvas.drawCircle(mascotCenterX, headerCenterY, ringRadius, discPaint)
+
+        // Header text (task title or amber waiting/paused status)
+        var labelLeft = dpFloat(RuntimeIslandStyle.LABEL_INSET_DP)
+        if (waiting) {
+            val dotRadius = dpFloat(RuntimeIslandStyle.STATUS_DOT_DP / 2f)
+            canvas.drawCircle(labelLeft + dotRadius, headerCenterY, dotRadius, dotPaint)
+            labelLeft += dpFloat(RuntimeIslandStyle.STATUS_DOT_DP + RuntimeIslandStyle.STATUS_DOT_GAP_DP)
         }
-        hairlineBounds.set(pillBounds)
-        hairlineBounds.inset(hairlinePaint.strokeWidth / 2f, hairlinePaint.strokeWidth / 2f)
-        canvas.drawRoundRect(hairlineBounds, radius, radius, hairlinePaint)
-        labelBounds.set(labelLeft.toFloat(), 0f, (actionLeft - gap).toFloat(), height.toFloat())
-        textPainter.draw(canvas, labelBounds, currentActionText)
-        val centerY = height / 2f
+        val labelRight = (actionLeft - gap).toFloat()
+        labelBounds.set(labelLeft, 0f, labelRight, headerHeight.toFloat())
+        titlePainter.draw(
+            canvas, labelBounds, currentActionText,
+            colorOverride = if (waiting) RuntimeIslandStyle.AMBER else RuntimeIslandStyle.TEXT_PRIMARY
+        )
+
+        // Right control chips
         if (hasActionChip) {
-            drawIconChip(canvas, actionLeft, centerY, chipHeight, RuntimeIslandStyle.chipFill(paused)) { cx, cy, unit ->
-                val glyph = if (action == IslandAction.OPEN)
-                    if (paused) IslandAction.RESUME else IslandAction.TAKEOVER else action
+            val glyph = if (action == IslandAction.OPEN)
+                if (paused) IslandAction.RESUME else IslandAction.TAKEOVER else action
+            drawChip(
+                canvas, actionLeft, headerCenterY, chipSize,
+                fill = if (paused) Color.WHITE else RuntimeIslandStyle.CHIP_NEUTRAL,
+                stroke = false
+            ) { cx, cy, unit ->
                 drawActionGlyph(canvas, cx, cy, unit, glyph, RuntimeIslandStyle.chipTint(paused))
             }
         }
-        drawIconChip(canvas, stopLeft, centerY, chipHeight, RuntimeIslandStyle.NEUTRAL_CHIP_FILL) { cx, cy, unit ->
+        drawChip(canvas, stopLeft, headerCenterY, chipSize, RuntimeIslandStyle.STOP_FILL, stroke = true) { cx, cy, unit ->
             drawStopGlyph(canvas, cx, cy, unit)
         }
+
+        // Hairline divider + bottom operation progress row
+        val dividerPad = dpFloat(RuntimeIslandStyle.PROGRESS_HORIZONTAL_PADDING_DP)
+        val dividerTop = headerHeight.toFloat()
+        val dividerH = max(1f, dpFloat(0.5f))
+        canvas.drawRect(dividerPad, dividerTop, pillWidth - dividerPad, dividerTop + dividerH, dividerPaint)
+
+        val progressTop = dividerTop + dividerH
+        val progressTextToDraw = progressText.trim().ifBlank {
+            if (state == RuntimeIslandPresentation.State.EXECUTING && !paused) {
+                context.getString(R.string.runtime_island_executing)
+            } else {
+                RuntimeIslandPresentation.label(context, state)
+            }
+        }
+        progressBounds.set(dividerPad, progressTop, pillWidth - dividerPad, totalHeight.toFloat() - dpFloat(2f))
+        progressPainter.draw(canvas, progressBounds, progressTextToDraw)
+
         canvas.restoreToCount(save)
     }
 
-    /** The hot path contains only the mascot and orbit, using resources owned by this painter. */
     @Synchronized
     internal fun drawIslandActivity(
         canvas: Canvas,
         layout: IslandLayout,
         action: IslandAction,
         executing: Boolean,
+        amberRing: Boolean,
         motionEnabled: Boolean,
         elapsedMs: Long
     ) {
         val padding = layout.paddingPx
-        val height = layout.heightPx - padding * 2
-        val centerY = height / 2f
+        val headerCenterY = dp(RuntimeIslandStyle.HEADER_HEIGHT_DP) / 2f
+        val mascotCenterX = dpFloat(RuntimeIslandStyle.MASCOT_LEFT_DP + RuntimeIslandStyle.MASCOT_SIZE_DP / 2f)
+        val ringRadius = dpFloat(RuntimeIslandStyle.MASCOT_SIZE_DP / 2f - 1f)
         val save = canvas.save()
         canvas.translate(padding.toFloat(), padding.toFloat())
-        val toggleOffset = if (action == IslandAction.OPEN) RuntimeIslandStyle.SPACE_TOGGLE_WIDTH_DP / 2f else 0f
-        drawMascot(canvas, centerY, elapsedMs, executing, motionEnabled, toggleOffset)
-        if (executing && motionEnabled && action != IslandAction.NONE) {
-            val chipHeight = dp(RuntimeIslandStyle.CHIP_SIZE_DP)
-            val actionLeft = layout.stopButtonLeftPx - padding - dp(RuntimeIslandStyle.CHIP_GAP_DP) - chipHeight
-            activityPainter.drawOrbit(canvas, actionLeft + chipHeight / 2f, centerY, density, elapsedMs)
+        if (executing) {
+            activityPainter.drawOrbit(
+                canvas, mascotCenterX, headerCenterY, ringRadius, density, elapsedMs,
+                degreesOverride = if (motionEnabled) null else 280f
+            )
+        } else {
+            activityPainter.drawStaticRing(
+                canvas, mascotCenterX, headerCenterY, ringRadius, density,
+                if (amberRing) RuntimeIslandStyle.AMBER_RING else RuntimeIslandStyle.MUTED_RING
+            )
         }
+        val mascotSize = dpFloat(RuntimeIslandStyle.MASCOT_SIZE_DP - 5f)
+        mascotBounds.set(
+            mascotCenterX - mascotSize / 2f,
+            headerCenterY - mascotSize / 2f,
+            mascotCenterX + mascotSize / 2f,
+            headerCenterY + mascotSize / 2f
+        )
+        mascotPainter.draw(
+            canvas, mascotBounds, MascotFraming.FULL,
+            if (executing) MascotMotion.loopingDancePose(elapsedMs, !motionEnabled) else MascotPose()
+        )
         canvas.restoreToCount(save)
     }
 
-    private fun drawMascot(canvas: Canvas, centerY: Float, elapsedMs: Long, executing: Boolean,
-            motionEnabled: Boolean, leftOffsetDp: Float) {
-        val size = dpFloat(RuntimeIslandStyle.MASCOT_SIZE_DP)
-        val left = dpFloat(RuntimeIslandStyle.MASCOT_LEFT_DP + leftOffsetDp)
-        mascotBounds.set(left, centerY - size / 2f, left + size, centerY + size / 2f)
-        mascotPainter.draw(canvas, mascotBounds, MascotFraming.FULL,
-            if (executing) MascotMotion.loopingDancePose(elapsedMs, !motionEnabled) else MascotPose())
-    }
-
-    /** 岛宽定死，只有窄屏才收：左右各留 [RuntimeIslandStyle.SIDE_MIN_MARGIN_DP]。 */
     private fun islandWidthPx(): Int {
         val maxWidth = screenWidthPx() - dp(RuntimeIslandStyle.SIDE_MIN_MARGIN_DP) * 2
         return dp(RuntimeIslandStyle.WIDTH_DP).coerceAtMost(maxWidth)
     }
 
-    /** 圆形图标按钮底座；glyph 拿到中心点与 1dp 单位，自己画线条。 */
-    private fun drawIconChip(
+    private fun drawChip(
         canvas: Canvas,
         left: Int,
         centerY: Float,
         size: Int,
-        fill: String,
+        fill: Int,
+        stroke: Boolean,
         glyph: (Float, Float, Float) -> Unit
     ) {
-        val bounds = RectF(
-            left.toFloat(),
-            centerY - size / 2f,
-            (left + size).toFloat(),
-            centerY + size / 2f
-        )
-        val background = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor(fill)
-            style = Paint.Style.FILL
+        chipBounds.set(left.toFloat(), centerY - size / 2f, (left + size).toFloat(), centerY + size / 2f)
+        chipFillPaint.color = fill
+        val r = size / 2f
+        canvas.drawRoundRect(chipBounds, r, r, chipFillPaint)
+        if (stroke) {
+            val inset = stopStrokePaint.strokeWidth / 2f
+            chipBounds.inset(inset, inset)
+            canvas.drawRoundRect(chipBounds, r - inset, r - inset, stopStrokePaint)
         }
-        canvas.drawRoundRect(bounds, size / 2f, size / 2f, background)
-        glyph(bounds.centerX(), bounds.centerY(), density)
+        glyph(left + r, centerY, density)
     }
 
-    /**
-     * 主按钮图标：OPEN = 对角展开箭头（打开镜像），TAKEOVER = 暂停条（我来操作），
-     * RESUME = 播放三角（把控制交回 agent）。语义靠形状表达，不再依赖文案长度。
-     */
     private fun drawActionGlyph(
         canvas: Canvas,
         cx: Float,
@@ -260,77 +351,58 @@ class RuntimeSurfaceBitmapRenderer @Inject constructor(
         action: IslandAction,
         tint: Int
     ) {
-        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            style = Paint.Style.STROKE
-            strokeWidth = unit * 1.3f * RuntimeIslandStyle.SCALE
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-        }
+        glyphStrokePaint.color = tint
+        glyphStrokePaint.strokeWidth = unit * 1.7f
         when (action) {
-            IslandAction.NONE -> {
-                // 驻留态：主按钮无动作，只保留停止按钮。
-            }
+            IslandAction.NONE -> Unit
             IslandAction.OPEN -> {
-                val arm = unit * 4.4f * RuntimeIslandStyle.SCALE
-                val tip = unit * 2.2f * RuntimeIslandStyle.SCALE
-                canvas.drawLine(cx - arm, cy + arm, cx + arm, cy - arm, stroke)
-                val upper = Path()
-                upper.moveTo(cx + arm - tip, cy - arm)
-                upper.lineTo(cx + arm, cy - arm)
-                upper.lineTo(cx + arm, cy - arm + tip)
-                canvas.drawPath(upper, stroke)
-                val lower = Path()
-                lower.moveTo(cx - arm + tip, cy + arm)
-                lower.lineTo(cx - arm, cy + arm)
-                lower.lineTo(cx - arm, cy + arm - tip)
-                canvas.drawPath(lower, stroke)
+                val arm = unit * 4.8f
+                val tip = unit * 2.4f
+                canvas.drawLine(cx - arm, cy + arm, cx + arm, cy - arm, glyphStrokePaint)
+                glyphPath.rewind()
+                glyphPath.moveTo(cx + arm - tip, cy - arm)
+                glyphPath.lineTo(cx + arm, cy - arm)
+                glyphPath.lineTo(cx + arm, cy - arm + tip)
+                canvas.drawPath(glyphPath, glyphStrokePaint)
+                glyphPath.rewind()
+                glyphPath.moveTo(cx - arm + tip, cy + arm)
+                glyphPath.lineTo(cx - arm, cy + arm)
+                glyphPath.lineTo(cx - arm, cy + arm - tip)
+                canvas.drawPath(glyphPath, glyphStrokePaint)
             }
             IslandAction.TAKEOVER -> {
-                val half = unit * RuntimeIslandStyle.STOP_GLYPH_SIZE_DP / 2f
-                val gap = unit * 1.6f * RuntimeIslandStyle.SCALE
-                stroke.strokeWidth = unit * 1.8f * RuntimeIslandStyle.SCALE
-                canvas.drawLine(cx - gap, cy - half, cx - gap, cy + half, stroke)
-                canvas.drawLine(cx + gap, cy - half, cx + gap, cy + half, stroke)
+                val half = unit * 5.2f
+                val gap = unit * 2.5f
+                glyphStrokePaint.strokeWidth = unit * 2.2f
+                canvas.drawLine(cx - gap, cy - half, cx - gap, cy + half, glyphStrokePaint)
+                canvas.drawLine(cx + gap, cy - half, cx + gap, cy + half, glyphStrokePaint)
             }
             IslandAction.RESUME -> {
-                val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = tint
-                    style = Paint.Style.FILL
-                }
-                val half = unit * 3.6f * RuntimeIslandStyle.SCALE
-                val triangle = Path()
-                triangle.moveTo(cx - half * 0.62f, cy - half)
-                triangle.lineTo(cx + half * 0.9f, cy)
-                triangle.lineTo(cx - half * 0.62f, cy + half)
-                triangle.close()
-                canvas.drawPath(triangle, fill)
+                glyphFillPaint.color = tint
+                val half = unit * 5.2f
+                glyphPath.rewind()
+                glyphPath.moveTo(cx - half * 0.58f, cy - half)
+                glyphPath.lineTo(cx + half * 0.92f, cy)
+                glyphPath.lineTo(cx - half * 0.58f, cy + half)
+                glyphPath.close()
+                canvas.drawPath(glyphPath, glyphFillPaint)
             }
         }
     }
 
-    /** 停止图标：iOS 那种圆角方块。 */
     private fun drawStopGlyph(canvas: Canvas, cx: Float, cy: Float, unit: Float) {
         val half = unit * RuntimeIslandStyle.STOP_GLYPH_SIZE_DP / 2f
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor(RuntimeIslandStyle.STOP_TINT)
-            style = Paint.Style.FILL
-        }
-        canvas.drawRoundRect(
-            RectF(cx - half, cy - half, cx + half, cy + half),
-            unit * RuntimeIslandStyle.STOP_GLYPH_RADIUS_DP,
-            unit * RuntimeIslandStyle.STOP_GLYPH_RADIUS_DP,
-            paint
-        )
+        glyphFillPaint.color = RuntimeIslandStyle.STOP_GLYPH
+        chipBounds.set(cx - half, cy - half, cx + half, cy + half)
+        val r = unit * RuntimeIslandStyle.STOP_GLYPH_RADIUS_DP
+        canvas.drawRoundRect(chipBounds, r, r, glyphFillPaint)
     }
 
     fun pointerBitmapPng(): ByteArray = pointerPng
 
-    /** 主屏小手位图：与虚拟屏预览层共用 [HandCursorBitmap] 的同一张 PNG 素材。 */
     private fun renderPointerBitmap(): ByteArray =
         HandCursorBitmap.of(context, dp(POINTER_SIZE_DP)).toPng()
 
-    // sidecar 贴图用的是物理屏幕坐标，所以取整块屏幕而不是应用可用区域。
     internal fun screenBounds(): android.graphics.Rect {
         val display = context.getSystemService(android.hardware.display.DisplayManager::class.java)
             .getDisplay(android.view.Display.DEFAULT_DISPLAY)
@@ -340,7 +412,6 @@ class RuntimeSurfaceBitmapRenderer @Inject constructor(
     }
 
     private fun screenWidthPx(): Int = screenBounds().width()
-
     private fun screenHeightPx(): Int = screenBounds().height()
 
     private fun Bitmap.toPng(): ByteArray = ByteArrayOutputStream().use { output ->
@@ -352,9 +423,7 @@ class RuntimeSurfaceBitmapRenderer @Inject constructor(
     private fun dpFloat(value: Float): Float = value * density
 
     private companion object {
-        /** 主屏小手位图边长；sidecar 按 (0.28w, 0.20h) 当指尖热点贴到落点上。 */
         const val POINTER_SIZE_DP = 36f
-
         const val ISLAND_SHADOW_PADDING_DP = 12f
     }
 }

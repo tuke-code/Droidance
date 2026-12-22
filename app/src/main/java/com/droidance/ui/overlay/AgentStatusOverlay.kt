@@ -110,6 +110,13 @@ class AgentStatusOverlay @Inject constructor(
                 }
             }
             appScope.launch {
+                agentRuntime.currentAction.collect {
+                    mainHandler.post {
+                        if (shouldShowExternalTaskOverlay()) showRuntimeSurfaceIndicator()
+                    }
+                }
+            }
+            appScope.launch {
                 agentRuntime.isPaused.collect { paused ->
                     mainHandler.post {
                         // 接管 = 暂停 agent，让用户手动操作；再点「继续」交还给 agent
@@ -183,7 +190,8 @@ class AgentStatusOverlay @Inject constructor(
             currentActionText = runtimeTaskTitleText(),
             action = runtimeIslandActionKind(),
             paused = agentRuntime.isPaused.value,
-            state = runtimeIslandState()
+            state = runtimeIslandState(),
+            progressText = agentRuntime.currentAction.value
         )
     }
 

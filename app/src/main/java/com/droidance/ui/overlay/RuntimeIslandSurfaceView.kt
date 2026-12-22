@@ -14,10 +14,10 @@ import android.view.View
 
 /** Draws on the windowless host's UI thread, independently of sidecar commands and Activity state. */
 internal open class RuntimeIslandSurfaceView(context: Context) : View(context) {
-    // Each host owns its painter: bitmap exports cannot contend with live drawing for its lock.
     private val painter = RuntimeSurfaceBitmapRenderer(context)
     private var islandLayout = painter.islandLayout()
     private var label = ""
+    private var progressText = ""
     private var action = RuntimeSurfaceBitmapRenderer.IslandAction.NONE
     private var paused = false
     private var collapsed = false
@@ -34,12 +34,15 @@ internal open class RuntimeIslandSurfaceView(context: Context) : View(context) {
         action: RuntimeSurfaceBitmapRenderer.IslandAction,
         paused: Boolean,
         state: RuntimeIslandPresentation.State,
-        collapsed: Boolean = false
+        collapsed: Boolean = false,
+        progressText: String = ""
     ) {
         val wasExecuting = isExecuting()
-        val staticChanged = this.label != label || this.action != action || this.paused != paused ||
-            this.collapsed != collapsed
+        val staticChanged = this.label != label || this.progressText != progressText ||
+            this.action != action || this.paused != paused ||
+            this.state != state || this.collapsed != collapsed
         this.label = label
+        this.progressText = progressText
         this.action = action
         this.paused = paused
         this.state = state
@@ -61,8 +64,10 @@ internal open class RuntimeIslandSurfaceView(context: Context) : View(context) {
 
     private fun updateFrameRatePreference() {
         if (Build.VERSION.SDK_INT >= 35) {
-            setRequestedFrameRate(if (interactionActive || (isExecuting() && motionEnabled))
-                REQUESTED_FRAME_RATE_CATEGORY_HIGH else REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE)
+            setRequestedFrameRate(
+                if (interactionActive || (isExecuting() && motionEnabled))
+                    REQUESTED_FRAME_RATE_CATEGORY_HIGH else REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE
+            )
         }
     }
 
@@ -73,8 +78,7 @@ internal open class RuntimeIslandSurfaceView(context: Context) : View(context) {
             val image = Bitmap.createBitmap(islandLayout.widthPx, islandLayout.heightPx, Bitmap.Config.ARGB_8888)
             image.density = Bitmap.DENSITY_NONE
             if (collapsed) painter.drawCollapsedStatic(Canvas(image), islandLayout)
-            else painter.drawIslandStatic(Canvas(image), islandLayout, label, action, paused)
-            // RenderThread may still reference the previous bitmap; let it retain that buffer safely.
+            else painter.drawIslandStatic(Canvas(image), islandLayout, label, action, paused, state, progressText)
             staticLayer = image
         } finally {
             Trace.endSection()
@@ -84,8 +88,10 @@ internal open class RuntimeIslandSurfaceView(context: Context) : View(context) {
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         val measured = painter.islandLayout(collapsed)
-        islandLayout = measured.copy(widthPx = w, heightPx = h,
-            stopButtonLeftPx = measured.stopButtonLeftPx + w - measured.widthPx)
+        islandLayout = measured.copy(
+            widthPx = w, heightPx = h,
+            stopButtonLeftPx = measured.stopButtonLeftPx + w - measured.widthPx
+        )
         rebuildStaticLayer()
     }
 
@@ -99,16 +105,16 @@ internal open class RuntimeIslandSurfaceView(context: Context) : View(context) {
         }
         val animated = isExecuting() && motionEnabled
         val elapsedMs = if (animated) now - animationStartedAtMs else 0L
+        val amberRing = paused || state != RuntimeIslandPresentation.State.EXECUTING
         Trace.beginSection("DroidanceIsland.draw")
         try {
             staticLayer?.let { canvas.drawBitmap(it, 0f, 0f, bitmapPaint) }
-            if (collapsed) painter.drawCollapsedActivity(canvas, islandLayout, isExecuting(), motionEnabled, elapsedMs)
-            else painter.drawIslandActivity(canvas, islandLayout, action, isExecuting(), motionEnabled, elapsedMs)
+            if (collapsed) painter.drawCollapsedActivity(canvas, islandLayout, isExecuting(), amberRing, motionEnabled, elapsedMs)
+            else painter.drawIslandActivity(canvas, islandLayout, action, isExecuting(), amberRing, motionEnabled, elapsedMs)
         } finally {
             Trace.endSection()
         }
         if (isExecuting() && isAttachedToWindow && isShown && windowVisibility == VISIBLE) {
-            // Poll reduced-motion changes quietly; never park execution permanently on a still frame.
             if (animated) postInvalidateOnAnimation() else postInvalidateDelayed(MOTION_POLL_INTERVAL_MS)
         }
     }

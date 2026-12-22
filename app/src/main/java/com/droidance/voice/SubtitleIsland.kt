@@ -16,10 +16,15 @@ import android.widget.*
 import androidx.core.view.ViewCompat
 import com.droidance.R
 import com.droidance.ui.mascot.*
+import com.droidance.ui.overlay.RuntimeIslandActivityPainter
+import com.droidance.ui.overlay.RuntimeIslandStyle
 import kotlin.math.abs
 import kotlin.math.sin
 
-/** One obsidian shell surface for both ordinary main-screen turns and continuous Live. */
+/**
+ * Shared obsidian capsule for both continuous Live voice (`live = true`) and
+ * non-voice main-screen task progress (`live = false`).
+ */
 internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayout(context) {
     private val density = resources.displayMetrics.density
     private fun dp(value: Int) = (value * density).toInt()
@@ -43,15 +48,18 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
     private var currentPaused = false
     private var currentListening = false
     private var currentStateRes = R.string.island_working
+    private var taskTitle = ""
+    private var progressText = ""
+    private var updatingCaption = false
 
     init {
         orientation = VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        background = ObsidianSurfaceDrawable(density)
+        background = RuntimeIslandStyle.ObsidianSurfaceDrawable(density)
         clipToOutline = true
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
-                outline.setRoundRect(0, 0, view.width, view.height, dpF(PILL_RADIUS_DP))
+                outline.setRoundRect(0, 0, view.width, view.height, dpF(RuntimeIslandStyle.CAPSULE_RADIUS_DP))
             }
         }
 
@@ -65,19 +73,19 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         header.filterTouchesWhenObscured = true
         header.setPadding(dp(9), 0, dp(4), 0)
         header.setOnClickListener {
-            if (!live) caption.performClick()
+            if (!live || caption.visibility != VISIBLE) caption.performClick()
         }
 
         statusDot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(COLOR_AMBER)
+            setColor(RuntimeIslandStyle.AMBER)
         }
         statusDot.visibility = GONE
         header.addView(statusDot, LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(5) })
 
-        status.setTextColor(COLOR_TEXT_PRIMARY)
+        status.setTextColor(RuntimeIslandStyle.TEXT_PRIMARY)
         status.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        status.textSize = 13f
+        status.textSize = RuntimeIslandStyle.LABEL_TEXT_SP
         status.setSingleLine()
         status.ellipsize = TextUtils.TruncateAt.END
         status.letterSpacing = -0.01f
@@ -88,34 +96,41 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
 
         actions.addView(header, LayoutParams(0, -1, 1f))
 
-        resume.visibility = GONE
         buttons.forEach { button ->
             button.filterTouchesWhenObscured = true
             button.scaleType = ImageView.ScaleType.FIT_CENTER
             actions.addView(button, LayoutParams(dp(BUTTON_TOUCH_WIDTH_DP), dp(ROW_HEIGHT_DP)))
-            styleButton(button, muted = false, isResume = button === resume)
+            styleButton(button, muted = false, highlightWhite = false)
+        }
+        if (!live) {
+            mic.visibility = GONE
+            sound.visibility = GONE
+            resume.visibility = VISIBLE
+        } else {
+            resume.visibility = GONE
         }
 
-        end.setImageDrawable(stopSquareDrawable())
+        end.setImageDrawable(RuntimeIslandStyle.stopIcon(density))
         end.scaleType = ImageView.ScaleType.CENTER
         end.contentDescription = context.getString(if (live) R.string.live_stop else R.string.voice_stop)
 
-        divider.setBackgroundColor(COLOR_DIVIDER)
+        divider.setBackgroundColor(RuntimeIslandStyle.DIVIDER)
         divider.visibility = GONE
 
-        caption.textSize = 13f
-        caption.setTextColor(COLOR_TEXT_SECONDARY)
+        caption.textSize = if (live) 13f else RuntimeIslandStyle.PROGRESS_TEXT_SP
+        caption.setTextColor(if (live) RuntimeIslandStyle.TEXT_SUBTITLE else RuntimeIslandStyle.TEXT_PROGRESS)
         caption.setLineSpacing(dpF(2f), 1f)
         caption.maxLines = 2
         caption.ellipsize = TextUtils.TruncateAt.END
-        caption.setPadding(dp(13), dp(7), dp(13), dp(10))
+        caption.setPadding(dp(14), dp(if (live) 9 else 8), dp(14), dp(if (live) 12 else 10))
         caption.filterTouchesWhenObscured = true
         caption.visibility = GONE
         caption.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
             override fun afterTextChanged(s: Editable?) {
-                if (!live) {
+                if (!live && !updatingCaption) {
+                    taskTitle = s?.toString().orEmpty()
                     syncHeaderText()
                     syncCaptionVisibility()
                 }
@@ -124,8 +139,8 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
 
         addView(actions, LayoutParams(-1, dp(ROW_HEIGHT_DP)))
         addView(divider, LayoutParams(-1, maxOf(1, (0.5f * density).toInt())).apply {
-            marginStart = dp(12)
-            marginEnd = dp(12)
+            marginStart = dp(14)
+            marginEnd = dp(14)
         })
         addView(caption, LayoutParams(-1, -2))
     }
@@ -136,30 +151,44 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         changed()
     }
 
+    /** Updates the bottom progress line on the non-voice main-screen capsule. */
+    fun setProgress(text: String) {
+        if (live) return
+        val trimmed = text.trim()
+        if (progressText == trimmed) return
+        progressText = trimmed
+        syncHeaderText()
+        syncCaptionVisibility()
+        changed()
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val max = (resources.displayMetrics.widthPixels - dp(32)).coerceAtLeast(dp(240))
         val width = resolveSize(minOf(dp(304), max), widthMeasureSpec)
         super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightMeasureSpec)
     }
 
-    private fun styleButton(button: ImageButton, muted: Boolean, isResume: Boolean) {
-        val chip = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            when {
-                button === end -> {
-                    setColor(COLOR_STOP_FILL)
-                    setStroke(maxOf(1, (0.6f * density).toInt()), COLOR_STOP_STROKE)
-                }
-                isResume -> setColor(Color.WHITE)
-                muted -> setColor(COLOR_CHIP_MUTED)
-                else -> setColor(COLOR_CHIP_NEUTRAL)
+    private fun styleButton(button: ImageButton, muted: Boolean, highlightWhite: Boolean) {
+        val chip = when {
+            button === end -> RuntimeIslandStyle.stopChip(density)
+            highlightWhite -> GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+            muted -> GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(RuntimeIslandStyle.CHIP_MUTED)
+            }
+            else -> GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(RuntimeIslandStyle.CHIP_NEUTRAL)
             }
         }
         val mask = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(Color.WHITE)
         }
-        val rippleColor = if (isResume) COLOR_RIPPLE_DARK else COLOR_RIPPLE_LIGHT
+        val rippleColor = if (highlightWhite) RuntimeIslandStyle.RIPPLE_DARK else RuntimeIslandStyle.RIPPLE_LIGHT
         button.background = InsetDrawable(
             RippleDrawable(ColorStateList.valueOf(rippleColor), chip, mask),
             dp(BUTTON_INSET_H_DP), dp(BUTTON_INSET_V_DP),
@@ -170,23 +199,19 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
                 button.clearColorFilter()
                 button.setPadding(0, 0, 0, 0)
             }
-            isResume -> {
-                button.setColorFilter(COLOR_OBSIDIAN_BOTTOM)
+            highlightWhite -> {
+                button.setColorFilter(RuntimeIslandStyle.OBSIDIAN_BOTTOM)
                 button.setPadding(dp(14), dp(16), dp(13), dp(16))
             }
+            button === resume -> {
+                button.setColorFilter(RuntimeIslandStyle.ICON_ACTIVE)
+                button.setPadding(dp(13), dp(15), dp(13), dp(15))
+            }
             else -> {
-                button.setColorFilter(if (muted) COLOR_ICON_MUTED else COLOR_ICON_ACTIVE)
+                button.setColorFilter(if (muted) RuntimeIslandStyle.ICON_MUTED else RuntimeIslandStyle.ICON_ACTIVE)
                 button.setPadding(dp(13), dp(15), dp(13), dp(15))
             }
         }
-    }
-
-    private fun stopSquareDrawable(): GradientDrawable = GradientDrawable().apply {
-        shape = GradientDrawable.RECTANGLE
-        setColor(COLOR_STOP_GLYPH)
-        cornerRadius = dpF(2.6f)
-        val size = dp(10)
-        setSize(size, size)
     }
 
     fun render(listening: Boolean, reading: Boolean, paused: Boolean, state: Int) {
@@ -194,6 +219,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         currentListening = listening
         currentStateRes = state
         ViewCompat.setStateDescription(header, context.getString(state))
+        updateHeaderSpacing(paused)
         syncHeaderText()
         syncCaptionVisibility()
 
@@ -207,53 +233,85 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         )
         equalizer.setActive(activeVoice)
 
-        resume.visibility = if (!live && paused) VISIBLE else GONE
-        fun icon(button: ImageButton, off: Boolean, drawable: Int, description: Int) {
+        fun icon(button: ImageButton, off: Boolean, drawable: Int, description: Int, highlightWhite: Boolean = false) {
             button.isSelected = off
             button.setImageResource(drawable)
             button.contentDescription = context.getString(description)
-            styleButton(button, muted = off, isResume = button === resume)
+            styleButton(button, muted = off, highlightWhite = highlightWhite)
         }
-        icon(
-            mic,
-            live && !listening,
-            if (live && !listening) R.drawable.ic_island_mic_off else R.drawable.ic_live_mic,
-            if (!live) R.string.voice_input else if (listening) R.string.island_mic_off else R.string.island_mic_on
-        )
-        icon(
-            sound,
-            !reading,
-            if (reading) R.drawable.ic_live_sound else R.drawable.ic_live_mute,
-            if (reading) R.string.voice_read_off else R.string.voice_read_on
-        )
-        if (!live && paused) {
-            icon(resume, false, R.drawable.ic_overlay_play, R.string.voice_continue)
+        if (live) {
+            mic.visibility = VISIBLE
+            sound.visibility = VISIBLE
+            resume.visibility = GONE
+            icon(
+                mic,
+                !listening,
+                if (!listening) R.drawable.ic_island_mic_off else R.drawable.ic_live_mic,
+                if (listening) R.string.island_mic_off else R.string.island_mic_on
+            )
+            icon(
+                sound,
+                !reading,
+                if (reading) R.drawable.ic_live_sound else R.drawable.ic_live_mute,
+                if (reading) R.string.voice_read_off else R.string.voice_read_on
+            )
+        } else {
+            mic.visibility = GONE
+            sound.visibility = GONE
+            resume.visibility = VISIBLE
+            icon(
+                resume,
+                false,
+                if (paused) R.drawable.ic_overlay_play else R.drawable.ic_overlay_pause,
+                if (paused) R.string.voice_continue else R.string.takeover_start_control,
+                highlightWhite = paused
+            )
+        }
+    }
+
+    private fun updateHeaderSpacing(paused: Boolean) {
+        val stageSize = dp(if (paused) MASCOT_STAGE_COMPACT_DP else MASCOT_STAGE_DP)
+        val stageLp = mascotStage.layoutParams
+        if (stageLp.width != stageSize || stageLp.height != stageSize) {
+            stageLp.width = stageSize
+            stageLp.height = stageSize
+            mascotStage.layoutParams = stageLp
+        }
+        val startPad = dp(if (paused) 7 else 9)
+        val endPad = dp(if (paused) 2 else 4)
+        if (header.paddingStart != startPad || header.paddingEnd != endPad) {
+            header.setPadding(startPad, 0, endPad, 0)
+        }
+        val targetSize = if (paused) 12.5f else RuntimeIslandStyle.LABEL_TEXT_SP
+        if (status.textSize / resources.displayMetrics.scaledDensity != targetSize) {
+            status.textSize = targetSize
         }
     }
 
     private fun syncHeaderText() {
-        val showPausedDot = currentPaused
-        statusDot.visibility = if (showPausedDot) VISIBLE else GONE
+        statusDot.visibility = if (currentPaused) VISIBLE else GONE
         val showEq = live && !currentPaused && currentListening && currentStateRes == R.string.island_listening
         val targetWidth: Int
         val targetWeight: Float
         when {
             currentPaused -> {
                 status.text = context.getString(currentStateRes)
-                status.setTextColor(COLOR_AMBER)
+                status.setTextColor(RuntimeIslandStyle.AMBER)
                 targetWidth = 0
                 targetWeight = 1f
             }
             live -> {
                 status.text = context.getString(currentStateRes)
-                status.setTextColor(if (!currentListening) COLOR_TEXT_MUTED else COLOR_TEXT_PRIMARY)
+                status.setTextColor(
+                    if (!currentListening) RuntimeIslandStyle.TEXT_MUTED else RuntimeIslandStyle.TEXT_PRIMARY
+                )
                 targetWidth = if (showEq) LayoutParams.WRAP_CONTENT else 0
                 targetWeight = if (showEq) 0f else 1f
             }
             else -> {
-                val title = caption.text?.toString().orEmpty().trim()
+                val title = taskTitle.trim().ifBlank { caption.text?.toString().orEmpty().trim() }
                 status.text = title.ifBlank { context.getString(R.string.voice_main) }
-                status.setTextColor(COLOR_TEXT_PRIMARY)
+                status.setTextColor(RuntimeIslandStyle.TEXT_PRIMARY)
                 targetWidth = 0
                 targetWeight = 1f
             }
@@ -267,88 +325,39 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
     }
 
     private fun syncCaptionVisibility() {
-        val hasText = !caption.text.isNullOrBlank()
-        val showDrawer = hasText && (live || currentPaused)
+        if (live) {
+            val hasText = !caption.text.isNullOrBlank()
+            caption.visibility = if (hasText) VISIBLE else GONE
+            divider.visibility = if (hasText) VISIBLE else GONE
+            caption.setTextColor(RuntimeIslandStyle.TEXT_SUBTITLE)
+            return
+        }
+        val bottomText = when {
+            progressText.isNotBlank() -> progressText
+            currentPaused -> taskTitle.trim()
+            else -> ""
+        }
+        if (caption.text?.toString() != bottomText) {
+            updatingCaption = true
+            try { caption.text = bottomText } finally { updatingCaption = false }
+        }
+        val showDrawer = bottomText.isNotBlank()
         caption.visibility = if (showDrawer) VISIBLE else GONE
         divider.visibility = if (showDrawer) VISIBLE else GONE
-        caption.setTextColor(if (live) COLOR_TEXT_SUBTITLE else COLOR_TEXT_SECONDARY)
+        caption.setTextColor(
+            if (currentPaused && progressText.isBlank()) RuntimeIslandStyle.TEXT_SECONDARY
+            else RuntimeIslandStyle.TEXT_PROGRESS
+        )
     }
 
     private enum class MascotRingMode { ACTIVE, PAUSED, MUTED }
 
-    /** Obsidian vertical gradient + machined top-to-bottom specular hairline rim. */
-    private class ObsidianSurfaceDrawable(private val density: Float) : Drawable() {
-        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 0.8f * density
-        }
-        private val boundsF = RectF()
-        private var lastW = -1
-        private var lastH = -1
-
-        override fun draw(canvas: Canvas) {
-            val w = bounds.width()
-            val h = bounds.height()
-            if (w <= 0 || h <= 0) return
-            if (w != lastW || h != lastH) {
-                lastW = w
-                lastH = h
-                fillPaint.shader = LinearGradient(
-                    0f, 0f, 0f, h.toFloat(),
-                    intArrayOf(COLOR_OBSIDIAN_TOP, COLOR_OBSIDIAN_MID, COLOR_OBSIDIAN_BOTTOM),
-                    floatArrayOf(0f, 0.54f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                rimPaint.shader = LinearGradient(
-                    0f, 0f, 0f, h.toFloat(),
-                    intArrayOf(COLOR_RIM_TOP, COLOR_RIM_MID, COLOR_RIM_BOTTOM),
-                    floatArrayOf(0f, 0.48f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-            }
-            val radius = PILL_RADIUS_DP * density
-            boundsF.set(bounds)
-            canvas.drawRoundRect(boundsF, radius, radius, fillPaint)
-            val inset = rimPaint.strokeWidth / 2f
-            boundsF.inset(inset, inset)
-            canvas.drawRoundRect(boundsF, radius - inset, radius - inset, rimPaint)
-        }
-
-        override fun setAlpha(alpha: Int) {
-            fillPaint.alpha = alpha
-            rimPaint.alpha = alpha
-        }
-
-        override fun setColorFilter(colorFilter: ColorFilter?) {
-            fillPaint.colorFilter = colorFilter
-            rimPaint.colorFilter = colorFilter
-        }
-
-        @Deprecated("Deprecated in Java")
-        override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-    }
-
-    /** Left-anchored circular mascot bay with rotating cyan-to-white execution orbit. */
+    /** Left-anchored circular mascot bay sharing [RuntimeIslandActivityPainter]. */
     private class MascotStage(context: Context) : View(context) {
         private val density = resources.displayMetrics.density
         private val painter = MascotPainter(context)
-        private val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = COLOR_MASCOT_DISC }
-        private val staticRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.4f * density
-        }
-        private val orbitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 1.6f * density
-            strokeCap = Paint.Cap.ROUND
-        }
-        private val orbitShader = SweepGradient(
-            0f, 0f,
-            intArrayOf(Color.TRANSPARENT, Color.TRANSPARENT, COLOR_ORBIT_CYAN, Color.WHITE, Color.TRANSPARENT),
-            floatArrayOf(0f, 0.56f, 0.78f, 0.95f, 1f)
-        )
-        private val matrix = Matrix()
+        private val activityPainter = RuntimeIslandActivityPainter()
+        private val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = RuntimeIslandStyle.MASCOT_DISC }
         private val frame = RectF()
         private var mode = MascotRingMode.ACTIVE
         private var startedAtMs = SystemClock.uptimeMillis()
@@ -366,8 +375,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
             if (w <= 0f || h <= 0f) return
             val cx = w / 2f
             val cy = h / 2f
-            val radius = minOf(w, h) / 2f
-            val ringRadius = radius - 1f * density
+            val ringRadius = minOf(w, h) / 2f - 1f * density
             canvas.drawCircle(cx, cy, ringRadius, discPaint)
 
             val motionEnabled = ValueAnimator.areAnimatorsEnabled()
@@ -375,22 +383,16 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
             val elapsedMs = if (active && motionEnabled) SystemClock.uptimeMillis() - startedAtMs else 0L
 
             when (mode) {
-                MascotRingMode.ACTIVE -> {
-                    val degrees = if (motionEnabled) (elapsedMs % ORBIT_PERIOD_MS) * 360f / ORBIT_PERIOD_MS else 280f
-                    matrix.setRotate(degrees)
-                    matrix.postTranslate(cx, cy)
-                    orbitShader.setLocalMatrix(matrix)
-                    orbitPaint.shader = orbitShader
-                    canvas.drawCircle(cx, cy, ringRadius, orbitPaint)
-                }
-                MascotRingMode.PAUSED -> {
-                    staticRingPaint.color = COLOR_AMBER_RING
-                    canvas.drawCircle(cx, cy, ringRadius, staticRingPaint)
-                }
-                MascotRingMode.MUTED -> {
-                    staticRingPaint.color = COLOR_MUTED_RING
-                    canvas.drawCircle(cx, cy, ringRadius, staticRingPaint)
-                }
+                MascotRingMode.ACTIVE -> activityPainter.drawOrbit(
+                    canvas, cx, cy, ringRadius, density, elapsedMs,
+                    degreesOverride = if (motionEnabled) null else 280f
+                )
+                MascotRingMode.PAUSED -> activityPainter.drawStaticRing(
+                    canvas, cx, cy, ringRadius, density, RuntimeIslandStyle.AMBER_RING
+                )
+                MascotRingMode.MUTED -> activityPainter.drawStaticRing(
+                    canvas, cx, cy, ringRadius, density, RuntimeIslandStyle.MUTED_RING
+                )
             }
 
             val inset = 2.5f * density
@@ -457,40 +459,14 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
 
     private companion object {
         const val ROW_HEIGHT_DP = 48
-        const val PILL_RADIUS_DP = 24f
         const val OUTER_INSET_DP = 6
         const val MASCOT_STAGE_DP = 36
+        const val MASCOT_STAGE_COMPACT_DP = 34
         const val BUTTON_TOUCH_WIDTH_DP = 44
         const val BUTTON_INSET_H_DP = 4
         const val BUTTON_INSET_V_DP = 6
         const val BUTTON_END_PADDING_DP = 2
-        const val ORBIT_PERIOD_MS = 2_000L
 
-        const val COLOR_OBSIDIAN_TOP = 0xFF1B1D23.toInt()
-        const val COLOR_OBSIDIAN_MID = 0xFF111216.toInt()
-        const val COLOR_OBSIDIAN_BOTTOM = 0xFF0B0C0E.toInt()
-        const val COLOR_RIM_TOP = 0x33FFFFFF
-        const val COLOR_RIM_MID = 0x16FFFFFF
-        const val COLOR_RIM_BOTTOM = 0x0AFFFFFF
-        const val COLOR_MASCOT_DISC = 0x10FFFFFF
-        const val COLOR_ORBIT_CYAN = 0x665AC8FA
-        const val COLOR_AMBER = 0xFFFFB340.toInt()
-        const val COLOR_AMBER_RING = 0xB3FFB340.toInt()
-        const val COLOR_MUTED_RING = 0x2EFFFFFF
-        const val COLOR_TEXT_PRIMARY = 0xFFF5F7FA.toInt()
-        const val COLOR_TEXT_SUBTITLE = 0xE6FFFFFF.toInt()
-        const val COLOR_TEXT_SECONDARY = 0xB8FFFFFF.toInt()
-        const val COLOR_TEXT_MUTED = 0x99FFFFFF.toInt()
-        const val COLOR_DIVIDER = 0x17FFFFFF
-        const val COLOR_CHIP_NEUTRAL = 0x18FFFFFF
-        const val COLOR_CHIP_MUTED = 0x0CFFFFFF
-        const val COLOR_ICON_ACTIVE = 0xEBFFFFFF.toInt()
-        const val COLOR_ICON_MUTED = 0x6BFFFFFF
-        const val COLOR_RIPPLE_LIGHT = 0x33FFFFFF
-        const val COLOR_RIPPLE_DARK = 0x26000000
-        const val COLOR_STOP_FILL = 0x2EFF453A
-        const val COLOR_STOP_STROKE = 0x59FF453A
-        const val COLOR_STOP_GLYPH = 0xFFFF4D42.toInt()
         const val COLOR_EQ_CYAN = 0xFF5AC8FA.toInt()
         const val COLOR_EQ_VIOLET = 0xFF9A8CFF.toInt()
         const val COLOR_EQ_PINK = 0xFFFF7EB6.toInt()

@@ -3,30 +3,31 @@
 
 package com.droidance.agent.device
 
-import com.droidance.core.agent.device.*
-import com.droidance.core.knowledge.agent.device.*
-import com.droidance.core.device.agent.device.*
-
-import com.droidance.agent.device.*
-
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
-import android.os.SystemClock
+import android.graphics.drawable.RippleDrawable
 import android.os.Build
+import android.os.SystemClock
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.TextView
 import com.droidance.R
 import com.droidance.ui.mascot.MascotFraming
 import com.droidance.ui.mascot.MascotMotion
@@ -39,8 +40,8 @@ import com.droidance.ui.overlay.RuntimeIslandPresentation
 import com.droidance.ui.overlay.RuntimeIslandStyle
 import kotlin.math.abs
 
-/** Draws and controls the viewer island without owning an Agent or virtual-display session. */
-@SuppressLint("ViewConstructor") // Programmatic view: host callbacks are required.
+/** Shared obsidian capsule control island inside the virtual-space viewer activity. */
+@SuppressLint("ViewConstructor")
 internal class ViewerControlIslandView(
     context: Context,
     private val onClose: () -> Unit,
@@ -52,69 +53,145 @@ internal class ViewerControlIslandView(
     private val onDragMove: (Float, Float) -> Unit,
     private val onDragEnd: () -> Unit
 ) : LinearLayout(context) {
+    private val headerRow = LinearLayout(context)
+    private val mascotStage: MascotStageView
+    private val statusDot = View(context)
     private lateinit var statusView: RuntimeIslandLabelView
     private lateinit var backView: ImageButton
     private lateinit var textInputView: ImageButton
     private lateinit var controlView: ImageButton
     private lateinit var stopView: ImageButton
+    private val divider = View(context)
+    private val progressView = TextView(context)
+
     private var dragStartRawX = 0f
     private var dragStartRawY = 0f
     private var dragging = false
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var executing = false
+    private var waiting = false
     private val density: Float get() = resources.displayMetrics.density
     private val chipSizePx: Int get() = dp(RuntimeIslandStyle.CHIP_SIZE_DP)
     private val controlTargetPx: Int get() = dp(RuntimeIslandStyle.VIEWER_CONTROL_TARGET_DP)
     private fun dp(value: Float): Int = (value * density).toInt()
 
-    private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val hairlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = density * 0.7f
-        color = Color.parseColor(RuntimeIslandStyle.HAIRLINE)
-    }
-    private val pillBounds = RectF()
-    private val mascotBounds = RectF()
-    private val mascotPainter = MascotPainter(context)
-    private val activityPainter = RuntimeIslandActivityPainter()
-    private val spaceTogglePainter = RuntimeIslandStyle.SpaceTogglePainter()
-    private var animationStartedAtMs = SystemClock.uptimeMillis()
+    private val surfacePainter = RuntimeIslandStyle.ObsidianSurfacePainter(resources.displayMetrics.density)
 
     init {
+        orientation = VERTICAL
         setWillNotDraw(false)
+        clipToOutline = true
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, RuntimeIslandStyle.CAPSULE_RADIUS_DP * density)
+            }
+        }
+
+        headerRow.orientation = HORIZONTAL
+        headerRow.gravity = Gravity.CENTER_VERTICAL
+        headerRow.setPadding(dp(RuntimeIslandStyle.MASCOT_LEFT_DP), 0, dp(2f), 0)
+
+        // Left-anchored mascot bay closes the viewer when tapped.
+        mascotStage = MascotStageView(context).apply {
+            contentDescription = context.getString(R.string.takeover_close_viewer)
+            isFocusable = true
+            setOnClickListener { onClose() }
+        }
+        headerRow.addView(
+            mascotStage,
+            LayoutParams(dp(RuntimeIslandStyle.MASCOT_SIZE_DP), dp(RuntimeIslandStyle.MASCOT_SIZE_DP))
+        )
+
+        statusDot.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(RuntimeIslandStyle.AMBER)
+        }
+        statusDot.visibility = GONE
+        headerRow.addView(
+            statusDot,
+            LayoutParams(dp(RuntimeIslandStyle.STATUS_DOT_DP), dp(RuntimeIslandStyle.STATUS_DOT_DP)).apply {
+                marginStart = dp(RuntimeIslandStyle.MASCOT_LABEL_GAP_DP)
+            }
+        )
+
+        statusView = RuntimeIslandLabelView(context).apply {
+            setLabel("", executing = false)
+        }
+        headerRow.addView(
+            statusView,
+            LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                marginStart = dp(RuntimeIslandStyle.MASCOT_LABEL_GAP_DP)
+                marginEnd = dp(4f)
+            }
+        )
+
+        headerRow.addView(
+            controlIconChip(R.drawable.ic_overlay_arrow_back, R.string.common_back) { onBack() }
+                .also {
+                    backView = it
+                    it.visibility = GONE
+                }
+        )
+        headerRow.addView(
+            controlIconChip(R.drawable.ic_overlay_keyboard, R.string.takeover_text_input) { onTextInput() }
+                .also {
+                    textInputView = it
+                    it.visibility = GONE
+                }
+        )
+        headerRow.addView(
+            controlIconChip(R.drawable.ic_overlay_pause, R.string.takeover_start_control) { onToggle() }
+                .also { controlView = it }
+        )
+        headerRow.addView(
+            controlIconChip(R.drawable.ic_overlay_stop, R.string.common_stop) { onStop() }
+                .also {
+                    stopView = it
+                    it.setImageDrawable(RuntimeIslandStyle.stopIcon(density))
+                    it.clearColorFilter()
+                    it.imageTintList = null
+                    it.setPadding(0, 0, 0, 0)
+                    it.scaleType = ImageView.ScaleType.CENTER
+                    it.background = stopBackground()
+                }
+        )
+
+        divider.setBackgroundColor(RuntimeIslandStyle.DIVIDER)
+
+        progressView.textSize = RuntimeIslandStyle.PROGRESS_TEXT_SP
+        progressView.setTextColor(RuntimeIslandStyle.TEXT_PROGRESS)
+        progressView.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+        progressView.setSingleLine()
+        progressView.ellipsize = TextUtils.TruncateAt.END
+        progressView.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        val hPad = dp(RuntimeIslandStyle.PROGRESS_HORIZONTAL_PADDING_DP)
+        progressView.setPadding(hPad, 0, hPad, dp(2f))
+
+        addView(headerRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(RuntimeIslandStyle.HEADER_HEIGHT_DP)))
+        addView(
+            divider,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(0.5f))).apply {
+                marginStart = hPad
+                marginEnd = hPad
+            }
+        )
+        addView(
+            progressView,
+            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
     }
 
     override fun onDraw(canvas: Canvas) {
-        val now = SystemClock.uptimeMillis()
-        val animated = executing && RuntimeIslandAnimations.areEnabled(context)
         if (Build.VERSION.SDK_INT >= 35) {
-            setRequestedFrameRate(if (animated || dragging) REQUESTED_FRAME_RATE_CATEGORY_HIGH
-                else REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE)
+            val animated = executing && RuntimeIslandAnimations.areEnabled(context)
+            setRequestedFrameRate(
+                if (animated || dragging) REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                else REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE
+            )
         }
-        val elapsedMs = if (animated) now - animationStartedAtMs else 0L
-        val radius = height / 2f
-        pillBounds.set(0f, 0f, width.toFloat(), height.toFloat())
-        pillPaint.color = RuntimeIslandStyle.fillColor()
-        canvas.drawRoundRect(pillBounds, radius, radius, pillPaint)
-        spaceTogglePainter.draw(canvas, density, height / 2f, expanded = true)
-        val mascotSize = dp(RuntimeIslandStyle.MASCOT_SIZE_DP).toFloat()
-        val mascotLeft = dp(RuntimeIslandStyle.MASCOT_LEFT_DP + RuntimeIslandStyle.SPACE_TOGGLE_WIDTH_DP / 2f).toFloat()
-        mascotBounds.set(mascotLeft, (height - mascotSize) / 2f, mascotLeft + mascotSize, (height + mascotSize) / 2f)
-        mascotPainter.draw(canvas, mascotBounds,
-            MascotFraming.FULL, if (executing) MascotMotion.loopingDancePose(elapsedMs, !animated) else MascotPose())
-        pillBounds.inset(hairlinePaint.strokeWidth / 2f, hairlinePaint.strokeWidth / 2f)
-        canvas.drawRoundRect(pillBounds, radius, radius, hairlinePaint)
-
-        if (animated && controlView.visibility == View.VISIBLE) {
-            activityPainter.drawOrbit(canvas, controlView.left + controlView.width / 2f,
-                controlView.top + controlView.height / 2f, density, elapsedMs)
-        }
-        if (animated && isAttachedToWindow && isShown && windowVisibility == View.VISIBLE) {
-            postInvalidateOnAnimation()
-        }
+        surfacePainter.draw(canvas, 0f, 0f, width.toFloat(), height.toFloat())
     }
 
-    // Let buttons receive taps; once either axis crosses touch slop the parent owns the gesture.
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             dragStartRawX = ev.rawX
@@ -129,7 +206,7 @@ internal class ViewerControlIslandView(
         return dragging
     }
 
-    @SuppressLint("ClickableViewAccessibility") // This surface only drags; its child controls expose the clickable actions.
+    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
@@ -147,100 +224,93 @@ internal class ViewerControlIslandView(
         return true
     }
 
-    init {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(0, 0, dp(RuntimeIslandStyle.EDGE_PADDING_DP), 0)
+    private fun controlIconChip(drawableRes: Int, description: Int, onClick: () -> Unit): ImageButton =
+        ImageButton(context).apply {
+            setImageResource(drawableRes)
+            contentDescription = context.getString(description)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(13f), dp(15f), dp(13f), dp(15f))
+            setOnClickListener { onClick() }
+            background = chipBackground(highlightWhite = false)
+            imageTintList = ColorStateList.valueOf(RuntimeIslandStyle.ICON_ACTIVE)
+            layoutParams = LayoutParams(controlTargetPx, dp(RuntimeIslandStyle.HEADER_HEIGHT_DP))
+        }
 
-        // 透明点击区覆盖收起标识和吉祥物；拖动仍由父容器在超过阈值后接管。
-        addView(View(context).apply {
-            contentDescription = context.getString(R.string.takeover_close_viewer)
-            isFocusable = true
-            setOnClickListener { onClose() }
-        }, LinearLayout.LayoutParams(
-            dp(RuntimeIslandStyle.LABEL_INSET_DP + RuntimeIslandStyle.SPACE_TOGGLE_WIDTH_DP),
-            ViewGroup.LayoutParams.MATCH_PARENT
-        ))
-        // The label absorbs spare width; controls keep separate touch targets.
-        addView(RuntimeIslandLabelView(context).apply {
-            setLabel("", executing = false)
-        }.also { statusView = it }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        addView(
-            controlIconChip(R.drawable.ic_overlay_arrow_back, R.string.common_back) {
-                onBack()
-            }.also {
-                backView = it
-                it.visibility = View.GONE
-            }
-        )
-        addView(
-            controlIconChip(R.drawable.ic_overlay_keyboard, R.string.takeover_text_input) {
-                onTextInput()
-            }.also {
-                textInputView = it
-                it.visibility = View.GONE
-            }
-        )
-        addView(
-            controlIconChip(R.drawable.ic_overlay_pause, R.string.takeover_start_control) {
-                onToggle()
-            }.also { controlView = it }
-        )
-        addView(
-            controlIconChip(R.drawable.ic_overlay_stop, R.string.common_stop) {
-                onStop()
-            }.also {
-                stopView = it
-                it.setImageDrawable(RuntimeIslandStyle.stopIcon(density))
-                it.imageTintList =
-                    ColorStateList.valueOf(Color.parseColor(RuntimeIslandStyle.STOP_TINT))
-            }
+    private fun chipBackground(highlightWhite: Boolean): InsetDrawable {
+        val chip = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (highlightWhite) Color.WHITE else RuntimeIslandStyle.CHIP_NEUTRAL)
+        }
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.WHITE)
+        }
+        val ripple = if (highlightWhite) RuntimeIslandStyle.RIPPLE_DARK else RuntimeIslandStyle.RIPPLE_LIGHT
+        val insetH = (controlTargetPx - chipSizePx) / 2
+        val insetV = (dp(RuntimeIslandStyle.HEADER_HEIGHT_DP) - chipSizePx) / 2
+        return InsetDrawable(RippleDrawable(ColorStateList.valueOf(ripple), chip, mask), insetH, insetV, insetH, insetV)
+    }
+
+    private fun stopBackground(): InsetDrawable {
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.WHITE)
+        }
+        val insetH = (controlTargetPx - chipSizePx) / 2
+        val insetV = (dp(RuntimeIslandStyle.HEADER_HEIGHT_DP) - chipSizePx) / 2
+        return InsetDrawable(
+            RippleDrawable(ColorStateList.valueOf(RuntimeIslandStyle.RIPPLE_LIGHT), RuntimeIslandStyle.stopChip(density), mask),
+            insetH, insetV, insetH, insetV
         )
     }
 
-    private fun controlIconChip(
-        drawableRes: Int,
-        description: Int,
-        onClick: () -> Unit
-    ): ImageButton = ImageButton(context).apply {
-        setImageResource(drawableRes)
-        contentDescription = context.getString(description)
-        scaleType = ImageView.ScaleType.CENTER_INSIDE
-        // The vectors include viewport insets; leave enough room for their visible glyphs to match stop.
-        val padding = (controlTargetPx - chipSizePx) / 2 + dp(2f * RuntimeIslandStyle.SCALE)
-        setPadding(padding, padding, padding, padding)
-        setOnClickListener { onClick() }
-        background = controlBackground()
-        imageTintList = ColorStateList.valueOf(Color.parseColor(RuntimeIslandStyle.LABEL))
-        layoutParams = LinearLayout.LayoutParams(controlTargetPx, controlTargetPx)
-    }
-
-    private fun controlBackground(): InsetDrawable = InsetDrawable(
-        RuntimeIslandStyle.chip(
-            density, RuntimeIslandStyle.NEUTRAL_CHIP_FILL,
-            radiusDp = RuntimeIslandStyle.CHIP_SIZE_DP / 2f
-        ),
-        (controlTargetPx - chipSizePx) / 2
-    )
-
-    fun render(label: String, manual: Boolean, teaching: Boolean, state: RuntimeIslandPresentation.State) {
-        val wasExecuting = executing
+    fun render(
+        label: String,
+        manual: Boolean,
+        teaching: Boolean,
+        state: RuntimeIslandPresentation.State,
+        progressText: String = ""
+    ) {
         executing = state == RuntimeIslandPresentation.State.EXECUTING && !manual && !teaching
-        if (executing && !wasExecuting) animationStartedAtMs = SystemClock.uptimeMillis()
-        statusView.setLabel(label, executing)
+        waiting = manual || teaching ||
+            state == RuntimeIslandPresentation.State.WAITING_FOR_USER ||
+            state == RuntimeIslandPresentation.State.USER_CONTROL ||
+            state == RuntimeIslandPresentation.State.WAITING_PERMISSION
+
+        statusDot.visibility = if (waiting) VISIBLE else GONE
+        val labelMarginStart = dp(if (waiting) RuntimeIslandStyle.STATUS_DOT_GAP_DP else RuntimeIslandStyle.MASCOT_LABEL_GAP_DP)
+        (statusView.layoutParams as LayoutParams).let { lp ->
+            if (lp.marginStart != labelMarginStart) {
+                lp.marginStart = labelMarginStart
+                statusView.layoutParams = lp
+            }
+        }
+        statusView.setLabel(
+            label, executing,
+            textColor = if (waiting) RuntimeIslandStyle.AMBER else RuntimeIslandStyle.TEXT_PRIMARY
+        )
+
+        val fallback = if (executing) context.getString(R.string.runtime_island_executing)
+        else RuntimeIslandPresentation.label(context, state)
+        progressView.text = progressText.trim().ifBlank { fallback }
+
+        mascotStage.setState(executing, amberRing = waiting)
+
         val idle = state == RuntimeIslandPresentation.State.READY
         val userControl = manual || teaching || idle
-        backView.visibility = if (userControl) View.VISIBLE else View.GONE
+        backView.visibility = if (userControl) VISIBLE else GONE
         textInputView.visibility = if (userControl && Build.VERSION.SDK_INT >=
-            Build.VERSION_CODES.UPSIDE_DOWN_CAKE) View.VISIBLE else View.GONE
-        controlView.visibility = if (teaching || idle) View.GONE else View.VISIBLE
-        controlView.setImageResource(
-            if (manual) R.drawable.ic_overlay_play else R.drawable.ic_overlay_pause
-        )
+            Build.VERSION_CODES.UPSIDE_DOWN_CAKE) VISIBLE else GONE
+        controlView.visibility = if (teaching || idle) GONE else VISIBLE
+        controlView.setImageResource(if (manual) R.drawable.ic_overlay_play else R.drawable.ic_overlay_pause)
         controlView.contentDescription = context.getString(
             if (manual) R.string.takeover_return_control else R.string.takeover_start_control
         )
+        controlView.background = chipBackground(highlightWhite = manual)
         controlView.imageTintList = ColorStateList.valueOf(RuntimeIslandStyle.chipTint(manual))
+        if (manual) controlView.setPadding(dp(14f), dp(16f), dp(13f), dp(16f))
+        else controlView.setPadding(dp(13f), dp(15f), dp(13f), dp(15f))
+
         if (Build.VERSION.SDK_INT >= 35 && !executing) {
             setRequestedFrameRate(REQUESTED_FRAME_RATE_CATEGORY_NO_PREFERENCE)
         }
@@ -249,10 +319,66 @@ internal class ViewerControlIslandView(
 
     fun markActive() {
         invalidate()
+        mascotStage.invalidate()
     }
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         super.onWindowVisibilityChanged(visibility)
-        if (visibility == View.VISIBLE) invalidate()
+        if (visibility == VISIBLE) {
+            invalidate()
+            mascotStage.invalidate()
+        }
+    }
+
+    private class MascotStageView(context: Context) : View(context) {
+        private val density = resources.displayMetrics.density
+        private val mascotPainter = MascotPainter(context)
+        private val activityPainter = RuntimeIslandActivityPainter()
+        private val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = RuntimeIslandStyle.MASCOT_DISC }
+        private val frame = RectF()
+        private var executing = false
+        private var amberRing = false
+        private var startedAtMs = SystemClock.uptimeMillis()
+
+        fun setState(executing: Boolean, amberRing: Boolean) {
+            val changed = this.executing != executing || this.amberRing != amberRing
+            if (executing && !this.executing) startedAtMs = SystemClock.uptimeMillis()
+            this.executing = executing
+            this.amberRing = amberRing
+            if (changed) invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val cx = w / 2f
+            val cy = h / 2f
+            val ringRadius = minOf(w, h) / 2f - 1f * density
+            canvas.drawCircle(cx, cy, ringRadius, discPaint)
+
+            val animated = executing && RuntimeIslandAnimations.areEnabled(context)
+            val elapsedMs = if (animated) SystemClock.uptimeMillis() - startedAtMs else 0L
+            if (executing) {
+                activityPainter.drawOrbit(
+                    canvas, cx, cy, ringRadius, density, elapsedMs,
+                    degreesOverride = if (animated) null else 280f
+                )
+            } else {
+                activityPainter.drawStaticRing(
+                    canvas, cx, cy, ringRadius, density,
+                    if (amberRing) RuntimeIslandStyle.AMBER_RING else RuntimeIslandStyle.MUTED_RING
+                )
+            }
+            val inset = 2.5f * density
+            frame.set(inset, inset, w - inset, h - inset)
+            mascotPainter.draw(
+                canvas, frame, MascotFraming.FULL,
+                if (executing) MascotMotion.loopingDancePose(elapsedMs, !animated) else MascotPose()
+            )
+            if (animated && isAttachedToWindow && isShown && windowVisibility == VISIBLE) {
+                postInvalidateOnAnimation()
+            }
+        }
     }
 }

@@ -135,7 +135,8 @@ class RuntimeSurfaceController @Inject constructor(
         val action: RuntimeSurfaceBitmapRenderer.IslandAction,
         val paused: Boolean,
         val state: RuntimeIslandPresentation.State,
-        val collapsed: Boolean
+        val collapsed: Boolean,
+        val progressText: String = ""
     )
 
     // This windowless hierarchy owns its own Looper, independent of Activity
@@ -255,7 +256,8 @@ class RuntimeSurfaceController @Inject constructor(
         currentActionText: String,
         action: RuntimeSurfaceBitmapRenderer.IslandAction,
         paused: Boolean,
-        state: RuntimeIslandPresentation.State
+        state: RuntimeIslandPresentation.State,
+        progressText: String = ""
     ) {
         if (viewerExpanded || foregroundState.isInForeground) return
         val binding = currentBinding() ?: return
@@ -265,7 +267,7 @@ class RuntimeSurfaceController @Inject constructor(
             islandDragOffsetY = RuntimeIslandPosition.read(appContext)
         }
         runtimeVisible = true
-        val spec = IslandSpec(currentActionText, action, paused, state, collapsed)
+        val spec = IslandSpec(currentActionText, action, paused, state, collapsed, progressText)
         if (spec == currentSpec && inputSurface != null) return
         currentSpec = spec
         // Status changes stay on the windowless UI thread even if a sidecar command is busy.
@@ -297,7 +299,7 @@ class RuntimeSurfaceController @Inject constructor(
         renderJob?.cancel()
         renderJob = appScope.launch(Dispatchers.Default) {
             val first = bitmapRenderer.renderIsland(spec.currentActionText, spec.action, spec.paused,
-                spec.state, phase = 0f, collapsed = spec.collapsed)
+                spec.state, phase = 0f, collapsed = spec.collapsed, progressText = spec.progressText)
             if (!isActive || currentSpec != spec || !runtimeVisible || lastBinding != binding) return@launch
             commands.trySend(Command.Frame(binding, true, first.png, first.topOffsetPx,
                 first.widthPx, first.heightPx, first.stopButtonLeftPx, spec))
@@ -305,7 +307,7 @@ class RuntimeSurfaceController @Inject constructor(
     }
 
     private fun presentIsland(spec: IslandSpec) {
-        inputIslandView?.present(spec.currentActionText, spec.action, spec.paused, spec.state, spec.collapsed)
+        inputIslandView?.present(spec.currentActionText, spec.action, spec.paused, spec.state, spec.collapsed, spec.progressText)
     }
 
     fun ensureVirtualSpaceCursor(displayId: Int) {
