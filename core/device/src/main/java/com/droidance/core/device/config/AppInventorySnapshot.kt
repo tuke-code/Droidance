@@ -116,7 +116,7 @@ data class AppInventorySnapshot(
         }
     }
 
-    fun context(maxChars: Int, packageName: String?, query: String?, now: Long): String {
+    fun context(maxChars: Int, packageName: String?, query: String?, now: Long, rankQuery: String = ""): String {
         val explicitSearch = !packageName.isNullOrBlank() || !query.isNullOrBlank()
         val selected = selectedApps(query.orEmpty(), packageName.orEmpty())
             .filter { explicitSearch || !it.isSystemApp }
@@ -138,7 +138,27 @@ data class AppInventorySnapshot(
                 "has_more" to JsonPrimitive(selected.isNotEmpty()))).toString().length > maxChars) {
             return "{\"source_kind\":\"device_application_inventory\",\"context_omitted\":true}"
         }
-        for (app in selected.sortedBy { it.packageName }) {
+        val loweredRank = rankQuery.trim().lowercase()
+        val rankTokens = loweredRank.split(Regex("[\\s\\p{Punct}]+")).filter { it.length >= 2 }.distinct()
+        val ordered = if (loweredRank.isEmpty()) {
+            selected.sortedBy { it.packageName }
+        } else {
+            selected.sortedWith(
+                compareByDescending<AppInfo> { app ->
+                    val label = app.label.lowercase()
+                    val pkg = app.packageName.lowercase()
+                    var score = 0
+                    if (label.isNotEmpty() && label in loweredRank) score += 10
+                    if (pkg in loweredRank) score += 10
+                    for (token in rankTokens) {
+                        if (token in label) score += 3
+                        else if (token in pkg) score += 2
+                    }
+                    score
+                }.thenBy { it.packageName }
+            )
+        }
+        for (app in ordered) {
             val row = buildJsonArray {
                 add(app.label); add(app.packageName); add(app.launcherVerified); add(app.labelVerified)
             }

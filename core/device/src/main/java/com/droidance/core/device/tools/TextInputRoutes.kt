@@ -16,7 +16,7 @@ object TextInputRoutes {
     ): DeviceInputResult {
         val select = selectAll()
         if (select.success) {
-            delay(50)
+            delay(25)
             val delete = forwardDelete()
             if (delete.success) return DeviceInputResult(true, "Input field cleared [key-combo]")
         }

@@ -514,7 +514,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 (capabilityTarget?.get("app_name") as? JsonPrimitive)?.contentOrNull,
                 inventoryPackageName,
                 inventoryQuery,
-                capabilityContextLimit)
+                capabilityContextLimit,
+                memoryQuery.take(256))
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (failure: Exception) {
             debugLogManager.appendEvent("Capability context unavailable: ${failure.javaClass.simpleName}")

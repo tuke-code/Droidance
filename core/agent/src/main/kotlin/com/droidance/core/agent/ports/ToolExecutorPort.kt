@@ -14,12 +14,13 @@ import com.droidance.core.agent.tools.ObservationEnvelope
 import com.droidance.core.agent.tools.OperatorToolProfile
 import com.droidance.core.agent.tools.ResultCard
 import com.droidance.core.agent.tools.Tool
+import com.droidance.core.agent.tools.TapDetail
 
 /** Execution, observation and completion receipts used by the production task coordinator. */
 interface ToolExecutorPort {
     fun canOpenPublicLink(link: String): Boolean
     suspend fun capabilityContext(packageName: String?, appName: String?, inventoryPackageName: String?,
-                                  inventoryQuery: String?, maxChars: Int): String
+                                  inventoryQuery: String?, maxChars: Int, rankQuery: String = ""): String
     suspend fun execute(toolCall: ToolCall): ToolExecutionResult
     suspend fun executeTurnLocal(toolCall: ToolCall): ToolExecutionResult
     /** Return the settled result, or null to dispatch this exact call once after approval. */

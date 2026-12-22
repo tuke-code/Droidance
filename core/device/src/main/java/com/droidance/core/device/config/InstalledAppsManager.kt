@@ -192,8 +192,8 @@ class InstalledAppsManager @Inject constructor(
         return com.droidance.core.agent.tools.ToolProtocolResult.success(snapshot.page(
             query, packageName, offset, limit, System.currentTimeMillis()).toString())
     }
-    fun modelContext(packageName: String?, query: String?, maxChars: Int): String = snapshot.context(
-        minOf(maxChars, policy.contextMaxChars), packageName, query, System.currentTimeMillis())
+    fun modelContext(packageName: String?, query: String?, maxChars: Int, rankQuery: String = ""): String = snapshot.context(
+        minOf(maxChars, policy.contextMaxChars), packageName, query, System.currentTimeMillis(), rankQuery)
     private fun ApplicationInfo.isSystemApp(): Boolean = flags and
         (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
 }

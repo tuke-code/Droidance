@@ -859,6 +859,19 @@ class AgentRuntime @Inject constructor(
         runCatching { llmRouter.warmupConnection(plan) }
     }
 
+    /** Warms local memory/skills SQLite caches in parallel with ASR while user speaks. */
+    internal suspend fun prewarmLiveContext(query: String) {
+        runCatching {
+            val policy = ruleConfigManager.harnessPolicy().memoryContext
+            knowledge.progressiveMemoryContextProjector.project(
+                query = query,
+                policy = policy,
+                foregroundPackage = null
+            )
+            knowledge.skillEngine.catalogContext(emptySet(), minOf(policy.skillCatalogMaxChars, 1500), query, compact = true)
+        }
+    }
+
     /** One disposable observation on the foreground lane. No tools or conversation history. */
     internal suspend fun previewLocation(
         plan: com.droidance.core.model.llm.ModelStreamPlan, text: String, jpeg: String

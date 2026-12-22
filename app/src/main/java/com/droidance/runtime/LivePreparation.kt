@@ -30,12 +30,18 @@ internal class LivePreparation(
         try {
             LiveCapture.start(id, entry, scope)
             expiry = scope.launch(Dispatchers.IO) {
-                // Parse static configuration off the submission path on a cold start.
+                // Warm static rules and skill catalog off the submission path.
                 try {
                     entry.rules().apply {
                         harnessPrompts()
                         readDocument("tool_context.md")
+                        readDocument("live_capture.md")
+                        readDocument("device_tools.md")
+                        readDocument("agent_core.md")
+                        readDocument("skills.md")
+                        readDocument("utility_prompts.md")
                     }
+                    entry.skills().catalogContext(emptySet(), 1500, "", compact = true)
                 } catch (cancel: CancellationException) {
                     throw cancel
                 } catch (_: Exception) {
@@ -57,6 +63,9 @@ internal class LivePreparation(
         provisional = text
         selection = plan
         entry.runtime().warmupConnection(plan)
+        scope.launch(Dispatchers.IO) {
+            runCatching { entry.runtime().prewarmLiveContext(text) }
+        }
         work = scope.launch(Dispatchers.IO) {
             try {
                 val jpeg = LiveCapture.peek(id) ?: return@launch

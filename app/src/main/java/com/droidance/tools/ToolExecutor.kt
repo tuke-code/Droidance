@@ -762,8 +762,8 @@ class ToolExecutor @Inject constructor(
     }
 
     override suspend fun capabilityContext(packageName: String?, appName: String?, inventoryPackageName: String?,
-                                           inventoryQuery: String?, maxChars: Int): String =
-        capabilityDiscovery.context(packageName, appName, inventoryPackageName, inventoryQuery, maxChars)
+                                           inventoryQuery: String?, maxChars: Int, rankQuery: String): String =
+        capabilityDiscovery.context(packageName, appName, inventoryPackageName, inventoryQuery, maxChars, rankQuery)
 
     override fun screenVisualFingerprint(imagePng: ByteArray): Long? = com.droidance.core.device.agent.ScreenVisualFingerprint.fromBytes(imagePng)
 
@@ -1084,7 +1084,22 @@ class ToolExecutor @Inject constructor(
             deviceBackend = deviceBackend,
             deepLinkKnowledgeStore = deepLinkKnowledgeStore,
             appendLocalValidation = ::appendLocalValidation,
-            isDeepLinkEnabled = { executionSettingsRepository.isDeepLinkEnabled() }
+            isDeepLinkEnabled = { executionSettingsRepository.isDeepLinkEnabled() },
+            launchSettlePolicy = { live ->
+                val cfg = runCatching {
+                    Json.parseToJsonElement(ruleConfigManager.readMarkdownSection("live_capture.md", "launch")).jsonObject
+                }.getOrNull()
+                if (cfg == null) LaunchSettlePolicy()
+                else if (live) LaunchSettlePolicy(
+                    sampleIntervalMs = (cfg["liveSampleIntervalMs"]?.jsonPrimitive?.longOrNull ?: 50L).coerceIn(25L, 300L),
+                    stableSamples = (cfg["liveStableSamples"]?.jsonPrimitive?.intOrNull ?: 2).coerceIn(2, 5),
+                    handoffRenderMs = (cfg["liveHandoffRenderMs"]?.jsonPrimitive?.longOrNull ?: 500L).coerceIn(100L, 2000L)
+                ) else LaunchSettlePolicy(
+                    sampleIntervalMs = (cfg["normalSampleIntervalMs"]?.jsonPrimitive?.longOrNull ?: 80L).coerceIn(25L, 300L),
+                    stableSamples = (cfg["normalStableSamples"]?.jsonPrimitive?.intOrNull ?: 2).coerceIn(2, 5),
+                    handoffRenderMs = (cfg["normalHandoffRenderMs"]?.jsonPrimitive?.longOrNull ?: 800L).coerceIn(100L, 2000L)
+                )
+            }
         )
         NotificationToolRegistrar(
             ::register,
@@ -1584,7 +1599,7 @@ class ToolExecutor @Inject constructor(
                             previousOperation in setOf(ScreenBatchOperation.CLICK, ScreenBatchOperation.TYPE_TEXT)) {
                             // Give the target app's UI thread a brief handoff gap so consecutive clicks
                             // or click-after-type on one page do not coalesce or race focus/layout updates.
-                            kotlinx.coroutines.delay(80L)
+                            kotlinx.coroutines.delay(observationSession.interClickDelayMs())
                         }
                         val click = if (operation == ScreenBatchOperation.CLICK) groundClick(payload, mappedAction.targetPixels) else null
                         val coordinateFailure = if (operation == ScreenBatchOperation.CLICK && click == null)

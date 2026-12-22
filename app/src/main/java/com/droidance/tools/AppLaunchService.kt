@@ -34,6 +34,12 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+data class LaunchSettlePolicy(
+    val sampleIntervalMs: Long = 150L,
+    val stableSamples: Int = 3,
+    val handoffRenderMs: Long = 1500L
+)
+
 class AppLaunchService(
     private val context: Context,
     private val adbShell: AdbShellExecutor,
@@ -43,17 +49,15 @@ class AppLaunchService(
     private val deviceBackend: DeviceBackend,
     private val deepLinkKnowledgeStore: DeepLinkKnowledgeStore,
     private val appendLocalValidation: (ToolExecutionResult, LocalActionEvidence.ValidationResult?) -> ToolExecutionResult,
-    private val isDeepLinkEnabled: () -> Boolean = { false }
+    private val isDeepLinkEnabled: () -> Boolean = { false },
+    private val launchSettlePolicy: (live: Boolean) -> LaunchSettlePolicy = { LaunchSettlePolicy() }
 ) {
     private var openedExecutionId: String? = null
     private val openedPackages = mutableSetOf<String>()
 
     companion object {
-        private const val LAUNCH_SAMPLE_INTERVAL_MS = 150L
-        private const val LAUNCH_STABLE_SAMPLES = 3
         private const val LAUNCH_PIXEL_DELTA = 8
         private const val LAUNCH_CHANGED_FRACTION = 0.005
-        private const val LAUNCH_HANDOFF_RENDER_MS = 1500L
         private const val LAUNCH_HANDOFF_LOCALIZED_MOTION = 0.15
         private val STANDARD_INTENT_SCHEMES = setOf(
             "http", "https", "content", "file", "tel", "sms", "smsto", "mailto", "geo", "package"
@@ -379,12 +383,14 @@ class AppLaunchService(
         val started = android.os.SystemClock.elapsedRealtime()
         val timeoutMs = localActionVerifier.appLaunchSettleTimeoutMs()
         if (timeoutMs <= 0) return@coroutineScope LaunchSettle("disabled", null, 0)
+        val live = kotlin.coroutines.coroutineContext[com.droidance.core.agent.LiveInput] != null
+        val policy = launchSettlePolicy(live)
         val launcher = AppEntryLanding.launcherComponent(context, packageName)
         fun stillness(budgetMs: Long, localizedMotion: Double) = async {
             com.droidance.core.device.tools.VisualFrameSampler(
                 capture = { deviceBackend.sampleScreen() },
                 elapsedMillis = { android.os.SystemClock.elapsedRealtime() }
-            ).sample(budgetMs.coerceAtLeast(1), LAUNCH_SAMPLE_INTERVAL_MS, LAUNCH_STABLE_SAMPLES, LAUNCH_PIXEL_DELTA,
+            ).sample(budgetMs.coerceAtLeast(1), policy.sampleIntervalMs, policy.stableSamples, LAUNCH_PIXEL_DELTA,
                 LAUNCH_CHANGED_FRACTION, localizedMotion).let { it.stable || it.localizedMotion }
         }
         val still = stillness(timeoutMs, 0.0)
@@ -403,7 +409,7 @@ class AppLaunchService(
         still.cancel(); handOff?.cancel()
         if (outcome == "handoff") {
             val remaining = timeoutMs - (android.os.SystemClock.elapsedRealtime() - started)
-            stillness(minOf(remaining, LAUNCH_HANDOFF_RENDER_MS), LAUNCH_HANDOFF_LOCALIZED_MOTION).await()
+            stillness(minOf(remaining, policy.handoffRenderMs), LAUNCH_HANDOFF_LOCALIZED_MOTION).await()
         }
         LaunchSettle(outcome, if (handOff == null) null else outcome == "handoff",
             android.os.SystemClock.elapsedRealtime() - started)

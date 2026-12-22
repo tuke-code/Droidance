@@ -755,17 +755,17 @@ internal class ToolObservationSession(
         "action_capture_policy", waitBeforeFrameMs, onCapture, actionEndedAtElapsedMs = actionEndedAtElapsedMs)
 
     suspend fun captureGestureObservation(): LocalActionEvidence.ObservationLite =
-        captureBoundedObservation("gesture_capture_policy")
+        captureBoundedObservation("gesture_capture_policy", priorFrame = decisionObservation)
 
     suspend fun captureTextInputObservation(): LocalActionEvidence.ObservationLite =
-        captureBoundedObservation("text_input_capture_policy")
+        captureBoundedObservation("text_input_capture_policy", priorFrame = decisionObservation)
 
     /**
      * Waits with light samples until rendering is quiet, without capturing evidence. Used before
      * typing into an editor that a tap just opened, so page initialization cannot race the input.
      */
     suspend fun awaitRenderingSettled(section: String): VisualFrameSampler.Result {
-        val policy = capturePolicy(section)
+        val policy = capturePolicy(section, live = coroutineContext[com.droidance.core.agent.LiveInput] != null)
         if (policy.initialWaitMs > 0) kotlinx.coroutines.delay(policy.initialWaitMs)
         return com.droidance.core.device.tools.VisualFrameSampler(
             capture = { deviceBackend.sampleScreen() }, elapsedMillis = { SystemClock.elapsedRealtime() })
@@ -773,10 +773,18 @@ internal class ToolObservationSession(
                 policy.changedFraction, policy.localizedMotionMaxFraction, policy.localizedMotionSamples, policy.minStableMs)
     }
 
-    internal fun capturePolicy(section: String): com.droidance.core.device.tools.PostActionFrameCapture.Policy {
+    suspend fun interClickDelayMs(): Long {
+        if (coroutineContext[com.droidance.core.agent.LiveInput] == null) return 80L
+        return runCatching {
+            Json.parseToJsonElement(ruleConfigManager.readMarkdownSection("live_capture.md", "live_action"))
+                .jsonObject["interClickDelayMs"]?.jsonPrimitive?.longOrNull?.coerceIn(0L, 200L)
+        }.getOrNull() ?: 80L
+    }
+
+    internal fun capturePolicy(section: String, live: Boolean = false): com.droidance.core.device.tools.PostActionFrameCapture.Policy {
         val config = Json.parseToJsonElement(ruleConfigManager.readMarkdownSection(
             "observation_recovery.md", section)).jsonObject
-        return com.droidance.core.device.tools.PostActionFrameCapture.Policy(
+        val base = com.droidance.core.device.tools.PostActionFrameCapture.Policy(
             initialWaitMs = checkNotNull(config["initialWaitMs"]?.jsonPrimitive?.longOrNull),
             timeoutMs = checkNotNull(config["timeoutMs"]?.jsonPrimitive?.longOrNull),
             intervalMs = checkNotNull(config["intervalMs"]?.jsonPrimitive?.longOrNull),
@@ -791,17 +799,32 @@ internal class ToolObservationSession(
             quietViewChangedFraction = checkNotNull(config["quietViewChangedFraction"]?.jsonPrimitive?.doubleOrNull),
             minStableMs = checkNotNull(config["minStableMs"]?.jsonPrimitive?.longOrNull)
         )
+        if (!live) return base
+        val overrides = runCatching {
+            Json.parseToJsonElement(ruleConfigManager.readMarkdownSection("live_capture.md", "live_action")).jsonObject
+        }.getOrNull() ?: return base
+        return base.copy(
+            initialWaitMs = overrides["initialWaitMs"]?.jsonPrimitive?.longOrNull?.let { minOf(base.initialWaitMs, it) } ?: base.initialWaitMs,
+            intervalMs = overrides["intervalMs"]?.jsonPrimitive?.longOrNull?.let { minOf(base.intervalMs, it) } ?: base.intervalMs,
+            minStableMs = overrides["minStableMs"]?.jsonPrimitive?.longOrNull?.let { minOf(base.minStableMs, it) } ?: base.minStableMs,
+            lateChangeProbeMs = overrides["lateChangeProbeMs"]?.jsonPrimitive?.longOrNull?.let { minOf(base.lateChangeProbeMs, it) } ?: base.lateChangeProbeMs,
+            settleExtensionMs = overrides["settleExtensionMs"]?.jsonPrimitive?.longOrNull?.let { minOf(base.settleExtensionMs, it) } ?: base.settleExtensionMs
+        )
     }
 
     suspend fun captureBoundedObservation(section: String, waitBeforeFrameMs: Long = 0,
         onCapture: () -> Unit = {}, onReadiness: (VisualFrameSampler.Result) -> Unit = {},
         actionEndedAtElapsedMs: Long? = lastActionEndedAtElapsedMs,
         priorFrame: ObservationEnvelope? = null,
+        overlapTapCheck: Boolean = false,
         onNativeFrame: (DeviceScreenFrame) -> Unit = {}): LocalActionEvidence.ObservationLite {
-        val base = capturePolicy(section)
-        val live = coroutineContext[com.droidance.core.agent.LiveInput] != null &&
-            priorFrame?.imageBase64 != null && priorFrame.displayId == 0 && waitBeforeFrameMs == 0L
-        val policy = if (live && !verifyNextViewLocally) {
+        val liveInput = coroutineContext[com.droidance.core.agent.LiveInput] != null
+        val base = capturePolicy(section, live = liveInput)
+        // A lone tap on either display can start inference during the quiet-screen probe.
+        // Explicit waits and recovery after a discarded prediction still verify locally.
+        val liveMain = liveInput && priorFrame?.displayId == 0
+        val policy = if ((liveMain || overlapTapCheck) && priorFrame?.imageBase64 != null &&
+            waitBeforeFrameMs == 0L && !verifyNextViewLocally) {
             val limits = Json.parseToJsonElement(ruleConfigManager.readMarkdownSection(
                 "live_capture.md", "feedback")).jsonObject
             base.copy(firstSampleMs = limits.getValue("firstSampleMs").jsonPrimitive.long,

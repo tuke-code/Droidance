@@ -35,19 +35,19 @@ class AndroidCapabilityDiscovery @Inject constructor(
 ) {
     /** Local knowledge only: no package scan, device activation, task inference or launch. */
     suspend fun context(packageName: String?, appName: String?, inventoryPackageName: String?,
-                        inventoryQuery: String?, maxChars: Int): String =
+                        inventoryQuery: String?, maxChars: Int, rankQuery: String = ""): String =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             val catalog = if (executionSettingsRepository.isDeepLinkEnabled()) routes.allRoutes() else emptyList()
             installedApps.getAllAwait()
             val targetedRoutes = !packageName.isNullOrBlank() || !appName.isNullOrBlank()
             val inventory = installedApps.modelContext(inventoryPackageName, inventoryQuery,
-                if (targetedRoutes) maxOf(1024, maxChars / 3) else maxChars / 2)
+                if (targetedRoutes) maxOf(1024, maxChars / 3) else maxChars / 2, rankQuery)
             val remaining = maxChars - inventory.length - 64
             val unavailable = routes.unavailableRouteIds(executionContextStore.current()?.backendSessionId)
             val usableCatalog = catalog.filterNot { it.id in unavailable }
             val methods = if (remaining < 1024) "" else if (targetedRoutes) projectContext(
                 usableCatalog, routes.latestLaunchResults(), packageName, appName, remaining)
-            else projectEntryContext(usableCatalog, installedApps.currentSnapshot().packages, remaining)
+            else projectEntryContext(usableCatalog, installedApps.currentSnapshot().packages, remaining, rankQuery)
             buildJsonObject {
                 put("deeplink_enabled", executionSettingsRepository.isDeepLinkEnabled())
                 put("device_inventory", Json.parseToJsonElement(inventory))
@@ -56,12 +56,45 @@ class AndroidCapabilityDiscovery @Inject constructor(
         }
 
     companion object {
+        private fun entryRelevance(
+            pkg: String,
+            entries: List<DeepLinkKnowledgeStore.DeepLinkRoute>,
+            loweredQuery: String,
+            tokens: List<String>
+        ): Int {
+            if (loweredQuery.isEmpty()) return 0
+            val appNames = (entries.map { it.appName } + entries.flatMap { it.appAliases })
+                .map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+            val actionNames = (entries.map { it.action } + entries.flatMap { it.actionAliases })
+                .map { it.trim().lowercase() }.filter { it.isNotEmpty() }.distinct()
+            var score = 0
+            if (appNames.any { it in loweredQuery } || pkg.lowercase() in loweredQuery) score += 10
+            if (actionNames.any { it.length >= 2 && it in loweredQuery }) score += 4
+            for (token in tokens) {
+                if (appNames.any { token in it } || token in pkg.lowercase()) score += 3
+                if (actionNames.any { token in it }) score += 2
+            }
+            return score
+        }
+
         /** A bounded installed-app action index is available before the first device call. */
         internal fun projectEntryContext(
-            catalog: List<DeepLinkKnowledgeStore.DeepLinkRoute>, installedPackages: Set<String>, maxChars: Int
+            catalog: List<DeepLinkKnowledgeStore.DeepLinkRoute>, installedPackages: Set<String>, maxChars: Int,
+            rankQuery: String = ""
         ): String {
-            val rows = catalog.filter { it.packageName in installedPackages }.groupBy { it.packageName }
-                .toSortedMap().map { (pkg, entries) -> buildJsonArray {
+            val loweredQuery = rankQuery.trim().lowercase()
+            val tokens = loweredQuery.split(Regex("[\\s\\p{Punct}]+")).filter { it.length >= 2 }.distinct()
+            val grouped = catalog.filter { it.packageName in installedPackages }.groupBy { it.packageName }
+            val ordered = if (loweredQuery.isEmpty()) {
+                grouped.entries.sortedBy { it.key }
+            } else {
+                grouped.entries.sortedWith(
+                    compareByDescending<Map.Entry<String, List<DeepLinkKnowledgeStore.DeepLinkRoute>>> { (pkg, entries) ->
+                        entryRelevance(pkg, entries, loweredQuery, tokens)
+                    }.thenBy { it.key }
+                )
+            }
+            val rows = ordered.map { (pkg, entries) -> buildJsonArray {
                     add(entries.first().appName); add(pkg)
                     add(buildJsonArray { entries.sortedBy { it.id }.distinctBy { it.action }.forEach { route ->
                         add(buildJsonArray { add(route.action); add(buildJsonArray {
