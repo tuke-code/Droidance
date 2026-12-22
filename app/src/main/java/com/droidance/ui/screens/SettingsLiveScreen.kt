@@ -35,7 +35,6 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.droidance.R
 import com.droidance.ui.components.DroidanceDialog
 import com.droidance.ui.icons.DroidanceIcons
-import com.droidance.ui.theme.AccentBlue
 import com.droidance.ui.theme.AppDimensions
 import com.droidance.voice.*
 import java.util.UUID
@@ -197,11 +196,11 @@ private fun LiveOverview(settings: VoiceSettings, installed: Boolean,
             val input = kind == VoiceKind.INPUT
             if (!input) SettingsInsetDivider(startIndent = 48.dp)
             val name = when (val id = settings.selected(kind)) {
-                SYSTEM_VOICE -> stringResource(when {
-                    kind in systemServices -> R.string.voice_system
-                    input && installed -> R.string.voice_local
-                    else -> R.string.voice_system_missing
-                })
+                SYSTEM_VOICE -> if (input) {
+                    stringResource(if (installed) R.string.voice_local else R.string.voice_not_downloaded)
+                } else {
+                    stringResource(if (kind in systemServices) R.string.voice_system else R.string.voice_system_missing)
+                }
                 LOCAL_VOICE -> stringResource(if (installed) R.string.voice_local else R.string.voice_not_downloaded)
                 else -> settings.apiLabel(kind, id)
             }
@@ -223,16 +222,14 @@ private fun LiveOverview(settings: VoiceSettings, installed: Boolean,
             }
         }
     }
-    MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(primary = AccentBlue, onPrimary = Color.White)) {
-        SettingsCardGroup {
-            SettingsSwitchItem(stringResource(R.string.voice_interrupt), checked = settings.allowInterrupt) {
-                save(settings.copy(allowInterrupt = !settings.allowInterrupt))
-            }
-            SettingsInsetDivider()
-            SettingsSwitchItem(stringResource(R.string.voice_read_replies), checked = settings.readReplies) {
-                if (ready || settings.readReplies) save(settings.copy(readReplies = !settings.readReplies))
-                else open(VoiceKind.OUTPUT)
-            }
+    SettingsCardGroup {
+        SettingsSwitchItem(stringResource(R.string.voice_interrupt), checked = settings.allowInterrupt) {
+            save(settings.copy(allowInterrupt = !settings.allowInterrupt))
+        }
+        SettingsInsetDivider()
+        SettingsSwitchItem(stringResource(R.string.voice_read_replies), checked = settings.readReplies) {
+            if (ready || settings.readReplies) save(settings.copy(readReplies = !settings.readReplies))
+            else open(VoiceKind.OUTPUT)
         }
     }
 }
@@ -251,7 +248,7 @@ internal fun SpeedControl(speed: Float, save: (Float) -> Unit) {
             },
             track = {
                 Box(Modifier.fillMaxWidth().height(4.dp).background(MaterialTheme.colorScheme.outlineVariant, CircleShape)) {
-                    Box(Modifier.fillMaxWidth((value - 0.5f) / 1.5f).fillMaxHeight().background(AccentBlue, CircleShape))
+                    Box(Modifier.fillMaxWidth((value - 0.5f) / 1.5f).fillMaxHeight().background(MaterialTheme.colorScheme.onSurface, CircleShape))
                 }
             }, modifier = Modifier.weight(1f))
         Text(stringResource(R.string.voice_rate, value), style = MaterialTheme.typography.bodyMedium,
@@ -272,24 +269,9 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: B
                           downloading: Boolean, percent: Int, onDownload: () -> Unit,
                           onSelect: (String) -> Unit, onEdit: (String) -> Unit) {
     val input = kind == VoiceKind.INPUT
-    val fallback = input && !systemAvailable && installed && settings.inputSource == SYSTEM_VOICE
-    val context = LocalContext.current
+    val accent = MaterialTheme.colorScheme.onSurface
     SettingsCardGroup {
-        Row(Modifier.fillMaxWidth().clickable(enabled = systemAvailable || input) {
-            if (systemAvailable) onSelect(SYSTEM_VOICE) else openRecognitionSettings(context)
-        }
-            .heightIn(min = AppDimensions.RowMinHeight).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.voice_system), Modifier.weight(1f))
-            if (input && !systemAvailable) Text(stringResource(R.string.voice_open_recognition_settings), color = AccentBlue)
-            else if (!systemAvailable) Text(stringResource(R.string.voice_system_missing),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            else if (settings.selected(kind) == SYSTEM_VOICE) Icon(DroidanceIcons.Check, null, tint = AccentBlue)
-        }
         if (input) {
-            if (!systemAvailable) Text(stringResource(if (fallback) R.string.voice_recognition_fallback else R.string.voice_recognition_missing),
-                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            SettingsInsetDivider()
             Row(Modifier.fillMaxWidth().clickable {
                 if (installed) onSelect(LOCAL_VOICE) else onDownload()
             }.heightIn(min = AppDimensions.RowMinHeight).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -299,12 +281,28 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: B
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 when {
-                    downloading -> Text(stringResource(R.string.voice_downloading, percent), color = AccentBlue)
-                    !installed -> Text(stringResource(R.string.voice_download, 240), color = AccentBlue)
-                    settings.inputSource == LOCAL_VOICE -> Icon(DroidanceIcons.Check, null, tint = AccentBlue)
+                    downloading -> Text(stringResource(R.string.voice_downloading, percent), color = accent)
+                    !installed -> Text(stringResource(R.string.voice_download, 240), color = accent)
+                    settings.inputSource == LOCAL_VOICE || settings.inputSource == SYSTEM_VOICE ->
+                        Icon(DroidanceIcons.Check, null, tint = accent)
                 }
             }
-            if (downloading) LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+            if (downloading) LinearProgressIndicator(
+                progress = { percent / 100f },
+                modifier = Modifier.fillMaxWidth(),
+                color = accent,
+                trackColor = MaterialTheme.colorScheme.outlineVariant
+            )
+        } else {
+            Row(Modifier.fillMaxWidth().clickable(enabled = systemAvailable) {
+                onSelect(SYSTEM_VOICE)
+            }
+                .heightIn(min = AppDimensions.RowMinHeight).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.voice_system), Modifier.weight(1f))
+                if (!systemAvailable) Text(stringResource(R.string.voice_system_missing),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else if (settings.selected(kind) == SYSTEM_VOICE) Icon(DroidanceIcons.Check, null, tint = accent)
+            }
         }
         val ids = settings.profiles(kind).keys + settings.selected(kind)
         for (id in ids) {
@@ -315,7 +313,7 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: B
                 if (settings.resolve(kind, id) != null) onSelect(id) else onEdit(id)
             }.heightIn(min = AppDimensions.RowMinHeight).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (id == settings.selected(kind)) Icon(DroidanceIcons.Check, null, tint = AccentBlue)
+                if (id == settings.selected(kind)) Icon(DroidanceIcons.Check, null, tint = accent)
                 IconButton(onClick = { onEdit(id) }) {
                     Icon(DroidanceIcons.Pencil, stringResource(R.string.voice_edit, name), Modifier.size(18.dp))
                 }
@@ -325,17 +323,17 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: B
         Row(Modifier.fillMaxWidth().clickable { onEdit(UUID.randomUUID().toString()) }
             .heightIn(min = AppDimensions.RowMinHeight).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(DroidanceIcons.Add, null, Modifier.size(20.dp), tint = AccentBlue)
-            Text(stringResource(R.string.voice_add_api), color = AccentBlue)
+            Icon(DroidanceIcons.Add, null, Modifier.size(20.dp), tint = accent)
+            Text(stringResource(R.string.voice_add_api), color = accent)
         }
     }
     val ready = when (settings.selected(kind)) {
-        SYSTEM_VOICE -> systemAvailable || fallback
+        SYSTEM_VOICE -> if (input) installed else systemAvailable
         LOCAL_VOICE -> installed
         else -> settings.resolve(kind) != null
     }
-    if (ready && input) key(settings, fallback) {
-        RecognitionTrial(if (fallback) settings.select(kind, LOCAL_VOICE) else settings)
+    if (ready && input) key(settings) {
+        RecognitionTrial(if (settings.inputSource == SYSTEM_VOICE) settings.select(kind, LOCAL_VOICE) else settings)
     }
 }
 
@@ -346,7 +344,7 @@ internal fun PreviewButton(settings: VoiceSettings?, onMissing: (() -> Unit)? = 
     val scope = rememberCoroutineScope()
     var job by remember { mutableStateOf<Job?>(null) }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { job?.cancel() }
-    TextButton(colors = ButtonDefaults.textButtonColors(contentColor = AccentBlue),
+    TextButton(colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary),
         enabled = settings != null || onMissing != null, onClick = {
         if (job != null) job?.cancel()
         else if (settings == null) onMissing?.invoke()
@@ -394,16 +392,11 @@ private fun RecognitionTrial(settings: VoiceSettings) {
         FilledIconButton(onClick = {
             if (job != null) job?.cancel() else permission.launch(Manifest.permission.RECORD_AUDIO)
         }, modifier = Modifier.size(60.dp), colors = IconButtonDefaults.filledIconButtonColors(
-            containerColor = if (job != null) AccentBlue else MaterialTheme.colorScheme.primary)) {
+            containerColor = if (job != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary)) {
             Icon(if (job == null) ImageVector.vectorResource(R.drawable.ic_live_wave) else DroidanceIcons.Close,
                 stringResource(if (job == null) R.string.voice_try else R.string.voice_cancel))
         }
         Text(stringResource(if (job == null) R.string.voice_try else R.string.voice_listen))
         if (result.isNotEmpty()) Text(result)
-        if (settings.inputSource == SYSTEM_VOICE) {
-            TextButton(onClick = { openRecognitionSettings(context) }) {
-                Text(stringResource(R.string.voice_open_recognition_settings))
-            }
-        }
     }
 }

@@ -70,7 +70,7 @@ internal fun PairingGuideAnimation(guide: PairingGuide, modifier: Modifier = Mod
         ink = ink,
         line = ink.copy(alpha = 0.16f),
         faint = ink.copy(alpha = 0.08f),
-        accent = AccentBlue,
+        accent = ink,
         success = StatusSuccess
     )
     val tileIcon = rememberVectorPainter(ImageVector.vectorResource(R.drawable.ic_air_pairing_tile))

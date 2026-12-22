@@ -32,10 +32,10 @@ private val DarkColorScheme = darkColorScheme(
     onSecondary = Neutral900,
     secondaryContainer = Neutral800,
     onSecondaryContainer = Neutral300,
-    tertiary = AccentBlue,        // 功能强调蓝
-    onTertiary = Neutral0,
-    tertiaryContainer = AccentBlueContainerDark,
-    onTertiaryContainer = AccentBlue,
+    tertiary = Neutral50,         // 克制黑白灰：不再引入蓝色强调
+    onTertiary = Neutral950,
+    tertiaryContainer = Neutral800,
+    onTertiaryContainer = Neutral50,
     background = DroidanceBackground,
     surface = DroidanceSurface,
     surfaceVariant = Neutral800,
@@ -68,10 +68,10 @@ private val LightColorScheme = lightColorScheme(
     onSecondary = Neutral0,
     secondaryContainer = Neutral100,
     onSecondaryContainer = Neutral700,
-    tertiary = AccentBlue,        // 功能强调蓝
+    tertiary = Neutral900,        // 克制黑白灰：不再引入蓝色强调
     onTertiary = Neutral0,
-    tertiaryContainer = AccentBlueContainerLight,
-    onTertiaryContainer = AccentBlueVariant,
+    tertiaryContainer = Neutral200,
+    onTertiaryContainer = Neutral900,
     // 画布 < 卡片 < 浮层逐级只亮一小步；浮层 LightFloating 见 droidanceFloatingSurfaceColor。
     background = LightCanvas,
     surface = LightCard,
@@ -130,8 +130,8 @@ fun DroidanceTheme(
     // (见上方 LightColorScheme)，选中文字会像被涂了一块深黑色，又深又难看。选中本就是 AccentBlue
     // 注释里写明的用途之一，这里显式覆盖成蓝色半透明高亮，深浅主题都统一好看。
     val selectionColors = TextSelectionColors(
-        handleColor = AccentBlue,
-        backgroundColor = AccentBlue.copy(alpha = 0.35f)
+        handleColor = colorScheme.onSurface,
+        backgroundColor = colorScheme.onSurface.copy(alpha = 0.22f)
     )
 
     CompositionLocalProvider(

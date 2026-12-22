@@ -82,10 +82,10 @@ internal fun TaskPlanStepper(
                             Box(Modifier.size(14.dp).border(1.dp, colors.outline, CircleShape))
                         TaskPlanStepStatus.IN_PROGRESS -> {
                             if (animateActive && LocalAppMotionEnabled.current) {
-                                CircularProgressIndicator(Modifier.size(15.dp), color = AccentBlue, strokeWidth = 2.dp)
+                                CircularProgressIndicator(Modifier.size(15.dp), color = colors.onSurface, strokeWidth = 2.dp)
                             } else {
-                                Box(Modifier.size(14.dp).border(1.dp, AccentBlue, CircleShape))
-                                Box(Modifier.size(6.dp).background(AccentBlue, CircleShape))
+                                Box(Modifier.size(14.dp).border(1.dp, colors.onSurface, CircleShape))
+                                Box(Modifier.size(6.dp).background(colors.onSurface, CircleShape))
                             }
                         }
                     }

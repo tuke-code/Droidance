@@ -434,7 +434,7 @@ private fun PermissionRow(
             }
         } else {
             TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp)) {
-                Text(actionLabel, style = MaterialTheme.typography.labelLarge, color = DroidancePrimary)
+                Text(actionLabel, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             }
         }
     }

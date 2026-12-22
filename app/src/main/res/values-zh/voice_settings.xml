@@ -1,5 +1,5 @@
 <resources>
-    <string name="speech_models_title">Live 模式</string>
+    <string name="speech_models_title">Live</string>
     <string name="speech_models_live">Live</string>
     <string name="speech_models_none">未配置</string>
     <string name="speech_models_key">API 密钥</string>
@@ -51,7 +51,7 @@
     <string name="voice_cherry">芊悦</string>
     <string name="voice_serena">苏瑶</string>
     <string name="voice_ethan">晨煦</string>
-    <string name="voice_info">关于 Live 模式</string>
+    <string name="voice_info">关于 Live</string>
     <string name="voice_system">安卓系统</string>
     <string name="voice_system_missing">系统服务不可用</string>
     <string name="voice_open_recognition_settings">语音输入设置</string>

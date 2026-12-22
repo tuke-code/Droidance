@@ -157,14 +157,11 @@ data class VoiceSettings(
     }
     internal val recognition get() = resolve(VoiceKind.INPUT)
     internal val playback get() = resolve(VoiceKind.OUTPUT)
-    // Resolve per session. Keep the saved system preference so it recovers when
-    // the service is enabled, and never choose a network profile as a fallback.
-    internal fun effectiveInput(context: Context): String =
-        if (inputSource == SYSTEM_VOICE && !systemSpeechAvailable(context, VoiceKind.INPUT)) LOCAL_VOICE
-        else inputSource
+    // Android system speech recognition has been removed; default to downloadable SenseVoice (LOCAL_VOICE).
+    internal fun effectiveInput(@Suppress("UNUSED_PARAMETER") context: Context): String =
+        if (inputSource == SYSTEM_VOICE) LOCAL_VOICE else inputSource
 
     internal fun inputReady(context: Context) = when (effectiveInput(context)) {
-        SYSTEM_VOICE -> true
         LOCAL_VOICE -> LocalModel.installed(context)
         else -> recognition != null
     }
@@ -198,8 +195,9 @@ data class VoiceSettings(
             cipher.init(Cipher.DECRYPT_MODE, checkNotNull(key()), GCMParameterSpec(128, bytes, 0, 12))
             val data = cipher.doFinal(bytes, 12, bytes.size - 12)
             val saved = format.decodeFromString<VoiceSettings>(data.decodeToString()).also { require(it.valid()) }
-            val settings = if (!saved.systemPlayback && saved.profile(VoiceKind.OUTPUT) == null)
-                saved.select(VoiceKind.OUTPUT, SYSTEM_VOICE) else saved
+            val normalizedInput = if (saved.inputSource == SYSTEM_VOICE) saved.select(VoiceKind.INPUT, LOCAL_VOICE) else saved
+            val settings = if (!normalizedInput.systemPlayback && normalizedInput.profile(VoiceKind.OUTPUT) == null)
+                normalizedInput.select(VoiceKind.OUTPUT, SYSTEM_VOICE) else normalizedInput
             return settings.withProviders(providers)
         }
 

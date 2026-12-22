@@ -1,5 +1,5 @@
 <resources>
-    <string name="speech_models_title">Live mode</string>
+    <string name="speech_models_title">Live</string>
     <string name="speech_models_live">Live</string>
     <string name="speech_models_none">Not configured</string>
     <string name="speech_models_key">API key</string>
@@ -51,7 +51,7 @@
     <string name="voice_cherry">Cherry</string>
     <string name="voice_serena">Serena</string>
     <string name="voice_ethan">Ethan</string>
-    <string name="voice_info">About Live mode</string>
+    <string name="voice_info">About Live</string>
     <string name="voice_system">Android system</string>
     <string name="voice_system_missing">System service unavailable</string>
     <string name="voice_open_recognition_settings">Voice input settings</string>

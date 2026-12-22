@@ -26,10 +26,6 @@ internal suspend fun listenSpeech(
     onEmpty: () -> Unit = {}
 ): Unit = withContext(Dispatchers.IO) {
     val source = settings.effectiveInput(context)
-    if (source == SYSTEM_VOICE) {
-        recognizeSystem(context, visible, onQuiet, ready, onSpeech, partial, finalText, onEmpty)
-        return@withContext
-    }
     val audio = LiveAudio()
     if (source == LOCAL_VOICE) {
         val draft = if (live) { text: String -> if (visible()) partial(text) } else null
