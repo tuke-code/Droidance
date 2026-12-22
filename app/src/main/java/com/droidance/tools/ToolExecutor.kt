@@ -1314,11 +1314,13 @@ class ToolExecutor @Inject constructor(
         val id = checkNotNull(ToolObservationReference.forGroundedCall(
             ToolProtocolResult.success("Retained crop"), true, scope.turnId, callId).observationId)
         val retained = programBlobs.put(cropped.bytes)
+        val modelImage = cropped.modelJpegBytes?.let { programBlobs.put(it) }
         val attachment = com.droidance.core.agent.event.DetailAttachmentAddedEventPayload(
             com.droidance.core.agent.event.AGENT_READ_EVENT_CONTRACT_VERSION, id,
             com.droidance.core.agent.event.DetailAttachmentRole.RESULT, retained.contentRef,
             retained.contentHash, retained.sizeBytes, "image/png", cropped.width, cropped.height, id,
-            source.observationId ?: source.contentRef, source.contentRef, cropped.sourceRegion)
+            source.observationId ?: source.contentRef, source.contentRef, cropped.sourceRegion,
+            modelContentRef = modelImage?.contentRef, modelSizeBytes = modelImage?.sizeBytes)
         return ToolProtocolResult.success(buildJsonObject {
             put("source_ref", source.observationId ?: source.contentRef)
             put("source_content_ref", source.contentRef); put("crop_ref", id)

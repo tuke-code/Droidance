@@ -15,8 +15,13 @@ object RetainedImageCrop {
         val result = ToolProtocolResult.invalidArgument(parameter, reason)
     }
 
-    data class Image(val bytes: ByteArray, val width: Int, val height: Int,
-                     val sourceRegion: com.droidance.core.agent.event.ImageSourceRegion)
+    data class Image(
+        val bytes: ByteArray,
+        val width: Int,
+        val height: Int,
+        val sourceRegion: com.droidance.core.agent.event.ImageSourceRegion,
+        val modelJpegBytes: ByteArray? = null
+    )
 
     fun crop(
         arguments: String,
@@ -55,8 +60,17 @@ object RetainedImageCrop {
             try {
                 val output = ByteArrayOutputStream()
                 zoomed.compress(Bitmap.CompressFormat.PNG, 100, output)
-                return Image(output.toByteArray(), zoomed.width, zoomed.height,
-                    com.droidance.core.agent.event.ImageSourceRegion(x, y, width, height, bitmap.width, bitmap.height))
+                val retained = output.toByteArray()
+                // Both encodings use exactly the same pixels for the coordinate transform.
+                // Keep small PNGs as-is and retain every original losslessly for later reads.
+                val modelJpeg = if (retained.size > 100_000) {
+                    output.reset()
+                    if (zoomed.compress(Bitmap.CompressFormat.JPEG, 85, output) && output.size() < retained.size)
+                        output.toByteArray() else null
+                } else null
+                return Image(retained, zoomed.width, zoomed.height,
+                    com.droidance.core.agent.event.ImageSourceRegion(x, y, width, height, bitmap.width, bitmap.height),
+                    modelJpeg)
             } finally { if (zoomed !== cropped) zoomed.recycle(); cropped.recycle() }
         } finally { bitmap.recycle() }
     }

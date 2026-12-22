@@ -92,6 +92,9 @@ internal class TaskTurnSession(
     internal val onExecutionStarted get() = host.onExecutionStarted
     internal val onStreamContent get() = host.onStreamContent
     internal val onActionUpdate get() = host.onActionUpdate
+    internal val onTaskPlan get() = host.onTaskPlan
+    internal val inputIssueReported = mutableSetOf<String>()
+    internal val formatActionLabel get() = host.formatActionLabel
     internal val onTaskTitle get() = host.onTaskTitle
     internal val onTaskDeadline get() = host.onTaskDeadline
     internal val checkTaskDeadline get() = host.checkTaskDeadline

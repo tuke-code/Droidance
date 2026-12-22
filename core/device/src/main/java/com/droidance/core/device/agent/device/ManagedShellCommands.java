@@ -55,7 +55,7 @@ public final class ManagedShellCommands {
         return execute(id, request.getCommand(), timeoutMs, request.getLineFilter(), request.getContextLines(), null);
     }
     public Result executeInputFocus(String id, long timeoutMs) {
-        return execute(id, "dumpsys input", timeoutMs, null, 0, InputWindowFocusParser::requiredLine);
+        return execute(id, "dumpsys input", timeoutMs, null, 0, InputWindowFocusParser.liveFocusLines());
     }
     private Result execute(String id, String command, long timeoutMs, String filter, int context,
                            java.util.function.Predicate<String> selector) {

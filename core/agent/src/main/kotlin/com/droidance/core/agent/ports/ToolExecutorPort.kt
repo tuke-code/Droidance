@@ -14,7 +14,6 @@ import com.droidance.core.agent.tools.ObservationEnvelope
 import com.droidance.core.agent.tools.OperatorToolProfile
 import com.droidance.core.agent.tools.ResultCard
 import com.droidance.core.agent.tools.Tool
-import com.droidance.core.agent.tools.TapDetail
 
 /** Execution, observation and completion receipts used by the production task coordinator. */
 interface ToolExecutorPort {

@@ -918,4 +918,10 @@
     <string name="connection_shizuku_unavailable_title">Shizuku device connection interrupted</string>
     <string name="connection_shizuku_unsupported_title">Shizuku is unavailable</string>
     <string name="onboarding_setup_device_shizuku_ready">Shizuku connected</string>
+    <string name="runtime_show_plan">Show task plan. %1$s</string>
+    <string name="runtime_hide_plan">Hide task plan. %1$s</string>
+    <string name="runtime_stage_done">Completed. %1$s</string>
+    <string name="runtime_stage_active">In progress. %1$s</string>
+    <string name="runtime_stage_blocked">Blocked. %1$s</string>
+    <string name="runtime_stage_pending">Pending. %1$s</string>
 </resources>

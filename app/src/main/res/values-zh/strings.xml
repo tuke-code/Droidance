@@ -915,4 +915,10 @@
     <string name="connection_shizuku_unavailable_title">Shizuku 设备连接中断</string>
     <string name="connection_shizuku_unsupported_title">Shizuku 暂不可用</string>
     <string name="onboarding_setup_device_shizuku_ready">Shizuku 通道已连接</string>
+    <string name="runtime_show_plan">展开任务计划。%1$s</string>
+    <string name="runtime_hide_plan">折叠任务计划。%1$s</string>
+    <string name="runtime_stage_done">已完成。%1$s</string>
+    <string name="runtime_stage_active">进行中。%1$s</string>
+    <string name="runtime_stage_blocked">遇到阻碍。%1$s</string>
+    <string name="runtime_stage_pending">待开始。%1$s</string>
 </resources>

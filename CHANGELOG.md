@@ -15,6 +15,8 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Changed
 
+- Virtual-space controls show a task checklist and readable action labels. Live acknowledges speech, combines nearby recognition fragments and reports stage changes and input blockers. Private model reasoning stays out of progress captions. Long tasks reuse compact screen images and release old crops after use. Main-screen text entry checks the current focused window.
+
 - Live acknowledges requests, announces milestones and speaks handover prompts. Resume a manual handover from the voice controls. Screen tasks retain the current stage and flag repeated scroll reversals.
 - Live checks changes near taps, detects repeated navigation and shortens long visual histories. Incomplete crop requests can be corrected without restarting the task. Main-screen controls avoid blocking unrelated touches.
 - Live skips repeated speech results and blocks repeated taps or text entry on an unchanged screen. Screen checks overlap with image preparation. Live also checks for Android on-device recognition and uses an installed offline model when the system service is missing.

@@ -1064,7 +1064,10 @@ class LLMRouter(
             }
             // Preserve trailing usage even on truncated calls. A closed JSON object alone
             // cannot certify that every intended tool or batch member was received.
-            if (receivedTool && (finishReason == "length" || finishReason == "content_filter")) {
+            if (finishReason == "length" && (receivedTool || tools.isNotEmpty())) {
+                throw ChatCompletionsStreamFormatException(outputLimitReached = true)
+            }
+            if (receivedTool && finishReason == "content_filter") {
                 throw ChatCompletionsStreamFormatException()
             }
             if (!usageState.terminalChoiceReceived && !doneReceived) {
@@ -1767,6 +1770,6 @@ private inline fun <reified T : JsonElement> JsonObject.chatField(key: String): 
 private fun JsonObject.chatString(key: String): String? =
     chatField<JsonPrimitive>(key)?.let { if (it.isString) it.content else throw ChatCompletionsStreamFormatException() }
 
-class ChatCompletionsStreamFormatException : IOException(
-    "Malformed or incomplete Chat Completions stream"
+class ChatCompletionsStreamFormatException(val outputLimitReached: Boolean = false) : IOException(
+    if (outputLimitReached) "Chat Completions output limit reached" else "Malformed or incomplete Chat Completions stream"
 )

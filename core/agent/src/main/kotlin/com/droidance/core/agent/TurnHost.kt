@@ -13,6 +13,9 @@ interface TurnHost {
     val onExecutionStarted: suspend (firstToolName: String) -> Unit get() = {}
     val onStreamContent: suspend (AssistantStreamChunk) -> Unit get() = {}
     val onActionUpdate: (String) -> Unit get() = {}
+    val onTaskPlan: (List<com.droidance.core.agent.tools.NotesTool.PlanStep>) -> Unit get() = {}
+    val formatInputIssue: ((String) -> String?)? get() = null
+    val formatActionLabel: ((toolName: String, arguments: String) -> String)? get() = null
     val onTaskTitle: (String) -> Unit get() = {}
     val onTaskDeadline: suspend (TaskDeadlineProtocol.Bound) -> Unit get() = {}
     val checkTaskDeadline: () -> Unit get() = {}

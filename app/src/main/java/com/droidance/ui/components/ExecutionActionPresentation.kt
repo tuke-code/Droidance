@@ -3,8 +3,10 @@
 
 package com.droidance.ui.components
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
+import androidx.core.content.ContextCompat
 import com.droidance.R
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -100,6 +102,25 @@ internal fun executionActionLabel(toolName: String, toolArguments: String = ""):
     return parameters?.let {
         stringResource(R.string.execution_action_with_parameters, action, it)
     } ?: action
+}
+
+/**
+ * Localized fallback when a public action title is absent. Omits coordinates and tool payloads.
+ */
+internal fun executionActionHumanLabel(context: Context, toolName: String, toolArguments: String = ""): String {
+    val localized = ContextCompat.getContextForLanguage(context)
+    val action = localized.getString(executionActionResource(toolName, toolArguments))
+    val baseName = toolName.trim().substringBefore('.')
+    val arguments = runCatching { Json.parseToJsonElement(toolArguments).jsonObject }.getOrNull()
+    val operation = toolName.trim().substringAfter('.', "").ifBlank {
+        (arguments?.get("op") as? JsonPrimitive)?.contentOrNull.orEmpty()
+    }.lowercase()
+    val targetName = when {
+        (baseName == "android_act" && operation == "open") || baseName == "open_app" ->
+            (arguments?.get("app_name") as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+        else -> null
+    }
+    return targetName?.let { localized.getString(R.string.execution_action_with_parameters, action, it) } ?: action
 }
 
 internal fun executionActionParameterSummary(toolName: String, toolArguments: String): String? {

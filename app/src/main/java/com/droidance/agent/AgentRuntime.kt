@@ -49,6 +49,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -286,6 +287,9 @@ class AgentRuntime @Inject constructor(
     private val _currentAction = MutableStateFlow("")
     val currentAction: StateFlow<String> = if (processClient.isOwner) _currentAction else processClient.currentAction
     /** 同一 Agent 生成一次的任务短标题，供运行岛显示 */
+    private val _taskPlan = MutableStateFlow<List<com.droidance.core.agent.tools.NotesTool.PlanStep>>(emptyList())
+    val taskPlan = if (processClient.isOwner) _taskPlan.asStateFlow() else processClient.taskPlan.asStateFlow()
+
     private val _currentTaskTitle = MutableStateFlow("")
     val currentTaskTitle: StateFlow<String> = if (processClient.isOwner) _currentTaskTitle else processClient.currentTaskTitle
     private val _isMobileUseTaskActive = MutableStateFlow(false)
@@ -1540,6 +1544,7 @@ class AgentRuntime @Inject constructor(
                 if (request.source != MessageSource.SCHEDULED) {
                     foregroundHost.stopExecution()
                 }
+                _taskPlan.value = emptyList()
                 _currentTaskTitle.value = ""
                 _state.value = AgentState.IDLE
                 if (wasMobileUseTask && request.source != MessageSource.APP_TAKEOVER && request.source != MessageSource.SCHEDULED) {
@@ -1636,6 +1641,7 @@ class AgentRuntime @Inject constructor(
         expectedBackend: com.droidance.core.agent.attempt.ExecutionBackendObservation?,
         prepareExecution: suspend () -> DeviceExecutionStrategy,
     ): TurnResult {
+        _taskPlan.value = emptyList()
         // The action label stays empty until an actual action or handoff is available.
         _currentAction.value = ""
         debugLogManager.appendEvent("▶️ run_ui_task: ${instruction.take(80)}")
@@ -1672,6 +1678,20 @@ host = object : com.droidance.core.agent.TurnHost {
     override val onActionUpdate: (String) -> Unit = { action ->
                     _currentAction.value = action
                     _streamingOutput.value = action
+                }
+    override val onTaskPlan: (List<com.droidance.core.agent.tools.NotesTool.PlanStep>) -> Unit = {
+                    _taskPlan.value = it
+                }
+    override val formatInputIssue: (String) -> String? = { code ->
+                    when (code) {
+                        "BATCH_INPUT_FOCUS_UNAVAILABLE", "TEXT_INPUT_TARGET_FOCUS_UNVERIFIED",
+                        "TEXT_INPUT_BACKEND_NOT_READY" ->
+                            com.droidance.ui.execution.executionFailureReasonResource(code)?.let { runtimeStatusText(it) }
+                        else -> null
+                    }
+                }
+    override val formatActionLabel: (String, String) -> String = { toolName, arguments ->
+                    com.droidance.ui.components.executionActionHumanLabel(appContext, toolName, arguments)
                 }
     override val onTaskTitle: (String) -> Unit = { title -> _currentTaskTitle.value = title }
     override val onTaskDeadline: suspend (TaskDeadlineProtocol.Bound) -> Unit = deadline@ { bound ->

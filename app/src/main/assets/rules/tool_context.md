@@ -70,7 +70,7 @@ Shared fields are documented on their first tool; types and constraints remain b
       "actions[].coordinate_ref": "Optional crop_ref to use x,y in that crop's local pixel dimensions.",
       "effect_key": "Only for a persistent commit; omit for navigation/reversible edits.",
       "actions[].op": "Screen op: click, type_text, scroll, collect, visit, swipe, drag, press_key, wait, screenshot.",
-      "actions[].until": "change for a bounded visual wait.",
+      "actions[].until": "change for a bounded visual wait. Send this wait alone, without wait_for_frame_ms or effect_key.",
       "actions[].ms": "Wait duration in ms.",
       "wait_for_frame_ms": "Extra wait for slow transitions only.",
       "screen_evidence": "Optional record deltas per collection_contract; a rejection never blocks the call.",

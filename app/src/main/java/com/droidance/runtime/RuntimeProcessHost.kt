@@ -203,6 +203,7 @@ object RuntimeProcessHost {
                     putString("text", chunk.text); putString("round", chunk.roundId)
                     putBoolean("liveReport", chunk.liveReport)
                     putBoolean("liveStage", chunk.liveStage)
+                    putBoolean("liveProgress", chunk.liveProgress)
                 } }))
                 if (cursor + chunks.size == baseOffset + buffer.size) putString("result", result)
             }
@@ -687,6 +688,7 @@ object RuntimeProcessHost {
             putString("lastResponse", runtime.lastResponse.value)
             putString("currentAction", runtime.currentAction.value)
             putString("currentTaskTitle", runtime.currentTaskTitle.value)
+            putString("taskPlan", runtime.taskPlan.value.takeIf { it.isNotEmpty() }?.let { Json.encodeToString(it) })
             putBoolean("isMobileUseTaskActive", runtime.isMobileUseTaskActive.value)
             putString("takeoverResidentStatus", runtime.takeoverResidentStatus.value)
             putBoolean("appTakeoverTurnActive", runtime.appTakeoverTurnActive.value)

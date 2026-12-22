@@ -37,6 +37,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
     private val status = TextView(context)
     private val equalizer = EqualizerView(context)
     private val divider = View(context)
+    private val transcript = TextView(context)
     val caption = TextView(context)
     val mic = ImageButton(context)
     val sound = ImageButton(context)
@@ -49,6 +50,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
     private var currentListening = false
     private var currentStateRes = R.string.island_working
     private var taskTitle = ""
+    private var liveTaskTitle = ""
     private var progressText = ""
     private var updatingCaption = false
 
@@ -117,6 +119,13 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         divider.setBackgroundColor(RuntimeIslandStyle.DIVIDER)
         divider.visibility = GONE
 
+        transcript.textSize = 12f
+        transcript.setTextColor(RuntimeIslandStyle.TEXT_SECONDARY)
+        transcript.setSingleLine()
+        transcript.ellipsize = TextUtils.TruncateAt.START
+        transcript.setPadding(dp(14), dp(7), dp(14), dp(4))
+        transcript.visibility = GONE
+
         caption.textSize = if (live) 13f else RuntimeIslandStyle.PROGRESS_TEXT_SP
         caption.setTextColor(if (live) RuntimeIslandStyle.TEXT_SUBTITLE else RuntimeIslandStyle.TEXT_PROGRESS)
         caption.setLineSpacing(dpF(2f), 1f)
@@ -142,11 +151,21 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
             marginStart = dp(14)
             marginEnd = dp(14)
         })
+        if (live) addView(transcript, LayoutParams(-1, -2))
         addView(caption, LayoutParams(-1, -2))
     }
 
     fun showCaption(text: String) {
+        if (caption.text?.toString() == text) return
         caption.text = text
+        syncCaptionVisibility()
+        changed()
+    }
+
+    fun showTranscript(text: String) {
+        if (!live || transcript.text?.toString() == text) return
+        transcript.text = text
+        transcript.visibility = if (text.isBlank()) GONE else VISIBLE
         syncCaptionVisibility()
         changed()
     }
@@ -214,10 +233,18 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         }
     }
 
-    fun render(listening: Boolean, reading: Boolean, paused: Boolean, state: Int) {
+    fun render(
+        listening: Boolean,
+        reading: Boolean,
+        paused: Boolean,
+        state: Int,
+        manualControl: Boolean = false,
+        liveTaskTitle: String = ""
+    ) {
         currentPaused = paused
         currentListening = listening
         currentStateRes = state
+        this.liveTaskTitle = liveTaskTitle
         ViewCompat.setStateDescription(header, context.getString(state))
         updateHeaderSpacing(paused)
         syncHeaderText()
@@ -242,7 +269,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         if (live) {
             mic.visibility = VISIBLE
             sound.visibility = VISIBLE
-            resume.visibility = GONE
+            resume.visibility = if (manualControl) VISIBLE else GONE
             icon(
                 mic,
                 !listening,
@@ -259,6 +286,8 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
             mic.visibility = GONE
             sound.visibility = GONE
             resume.visibility = VISIBLE
+        }
+        if (resume.visibility == VISIBLE) {
             icon(
                 resume,
                 false,
@@ -301,7 +330,8 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
                 targetWeight = 1f
             }
             live -> {
-                status.text = context.getString(currentStateRes)
+                status.text = liveTaskTitle.takeIf { currentStateRes == R.string.island_working && it.isNotBlank() }
+                    ?: context.getString(currentStateRes)
                 status.setTextColor(
                     if (!currentListening) RuntimeIslandStyle.TEXT_MUTED else RuntimeIslandStyle.TEXT_PRIMARY
                 )
@@ -328,7 +358,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         if (live) {
             val hasText = !caption.text.isNullOrBlank()
             caption.visibility = if (hasText) VISIBLE else GONE
-            divider.visibility = if (hasText) VISIBLE else GONE
+            divider.visibility = if (hasText || transcript.visibility == VISIBLE) VISIBLE else GONE
             caption.setTextColor(RuntimeIslandStyle.TEXT_SUBTITLE)
             return
         }

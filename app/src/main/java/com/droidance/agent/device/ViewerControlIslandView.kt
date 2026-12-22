@@ -28,6 +28,8 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ScrollView
+import com.droidance.core.agent.tools.NotesTool
 import com.droidance.R
 import com.droidance.ui.mascot.MascotFraming
 import com.droidance.ui.mascot.MascotMotion
@@ -63,6 +65,65 @@ internal class ViewerControlIslandView(
     private lateinit var stopView: ImageButton
     private val divider = View(context)
     private val progressView = TextView(context)
+    private val stageView = TextView(context)
+    private val planItems = LinearLayout(context)
+    private val planScroll = ScrollView(context)
+    private var shownPlan = emptyList<NotesTool.PlanStep>()
+    private var planExpanded = false
+
+    private fun sizePlan() {
+        val hasPlan = shownPlan.isNotEmpty()
+        val showItems = hasPlan && planExpanded
+        stageView.visibility = if (hasPlan) VISIBLE else GONE
+        val stage = shownPlan.firstOrNull { it.status == "in_progress" }
+            ?: shownPlan.firstOrNull { it.status == "failed" }
+            ?: shownPlan.firstOrNull { it.status == "pending" } ?: shownPlan.lastOrNull()
+        val arrow = if (showItems) "⌄" else "›"
+        stageView.text = stage?.let { "${it.step}  $arrow" }
+        stageView.contentDescription = stage?.let {
+            context.getString(if (showItems) R.string.runtime_hide_plan else R.string.runtime_show_plan, it.step)
+        }
+        val itemsHeight = if (showItems) dp(36f) * shownPlan.size.coerceAtMost(4) else 0
+        planScroll.visibility = if (showItems) VISIBLE else GONE
+        planScroll.layoutParams = planScroll.layoutParams.apply { height = itemsHeight }
+        val planHeight = if (hasPlan) dp(40f) + itemsHeight else 0
+        val height = baseHeight + planHeight
+        layoutParams?.let { params ->
+            if (params.height != height) {
+                params.height = height
+                layoutParams = params
+            }
+        }
+    }
+
+    private var baseHeight = 0
+
+    private fun updatePlan(plan: List<NotesTool.PlanStep>) {
+        if (plan == shownPlan) return
+        shownPlan = plan
+        if (plan.isEmpty()) planExpanded = false
+        planItems.removeAllViews()
+        val padding = dp(RuntimeIslandStyle.PROGRESS_HORIZONTAL_PADDING_DP)
+        for (step in plan) {
+            val (glyph, status, color) = when (step.status) {
+                "done" -> Triple("✓", R.string.runtime_stage_done, RuntimeIslandStyle.TEXT_SECONDARY)
+                "in_progress" -> Triple("●", R.string.runtime_stage_active, RuntimeIslandStyle.TEXT_PRIMARY)
+                "failed" -> Triple("!", R.string.runtime_stage_blocked, RuntimeIslandStyle.AMBER)
+                else -> Triple("○", R.string.runtime_stage_pending, RuntimeIslandStyle.TEXT_SECONDARY)
+            }
+            planItems.addView(TextView(context).apply {
+                text = "$glyph  ${step.step}"
+                contentDescription = context.getString(status, step.step)
+                textSize = RuntimeIslandStyle.PROGRESS_TEXT_SP
+                setTextColor(color)
+                gravity = Gravity.CENTER_VERTICAL
+                setPaddingRelative(padding, 0, padding, 0)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36f)))
+        }
+        sizePlan()
+    }
 
     private var dragStartRawX = 0f
     private var dragStartRawY = 0f
@@ -175,10 +236,33 @@ internal class ViewerControlIslandView(
                 marginEnd = hPad
             }
         )
-        addView(
-            progressView,
-            LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        )
+        stageView.apply {
+            setTextColor(RuntimeIslandStyle.TEXT_PRIMARY)
+            textSize = RuntimeIslandStyle.PROGRESS_TEXT_SP
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(hPad, 0, hPad, 0)
+            visibility = GONE
+            isFocusable = true
+            setOnClickListener {
+                planExpanded = !planExpanded
+                sizePlan()
+            }
+        }
+        addView(stageView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)))
+        planItems.orientation = VERTICAL
+        planScroll.apply {
+            visibility = GONE
+            addView(planItems)
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) parent.requestDisallowInterceptTouchEvent(true)
+                false
+            }
+        }
+        addView(planScroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(progressView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -269,8 +353,11 @@ internal class ViewerControlIslandView(
         manual: Boolean,
         teaching: Boolean,
         state: RuntimeIslandPresentation.State,
-        progressText: String = ""
+        progressText: String = "",
+        plan: List<NotesTool.PlanStep> = emptyList()
     ) {
+        if (baseHeight == 0) baseHeight = layoutParams.height
+        updatePlan(plan)
         executing = state == RuntimeIslandPresentation.State.EXECUTING && !manual && !teaching
         waiting = manual || teaching ||
             state == RuntimeIslandPresentation.State.WAITING_FOR_USER ||

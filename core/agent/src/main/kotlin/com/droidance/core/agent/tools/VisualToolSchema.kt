@@ -46,7 +46,7 @@ object VisualToolSchema {
             }
         }
         return parameter.copy(
-            description = "0..1000 ops: click(x,y[,coordinate_ref]); type_text(text,clear[,x,y,method]); press_key(key); scroll(direction[,amount,speed,region]); swipe/drag(startX,startY,endX,endY[,duration,repeat,region]); path(points[,duration]); wait(ms[,until]); screenshot(); visit(x,y); collect(direction[,amount,region,pages]).",
+            description = "0..1000 ops: click(x,y[,coordinate_ref]); type_text(text,clear[,x,y,method]); press_key(key); scroll(direction[,amount,speed,region]); swipe/drag(startX,startY,endX,endY[,duration,repeat,region]); path(points[,duration]); wait(ms[,until]); until=change must be a standalone wait. screenshot(); visit(x,y); collect(direction[,amount,region,pages]).",
             items = item.copy(description = "", requiredWhen = emptyMap(), allowedWhen = emptyMap(), properties = itemProps)
         )
     }
@@ -108,7 +108,7 @@ object VisualToolSchema {
             NotesTool.NAME -> filtered.mapValues { (k, p) ->
                 when (k) {
                     "plan" -> stripDocs(p).copy(
-                        description = "1-12 steps (<=1 in_progress).",
+                        description = "1-12 stages (max one in_progress). Send on stage changes.",
                         items = p.items?.copy(description = "", properties = p.items?.properties?.mapValues { stripDocs(it.value) })
                     )
                     "text" -> stripDocs(p).copy(description = "Findings.")

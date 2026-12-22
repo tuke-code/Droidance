@@ -34,6 +34,7 @@ class NotesTool(
     override val category = ToolCategory.META
     override val definition: ToolDefinition = Companion.definition
 
+    @kotlinx.serialization.Serializable
     data class PlanStep(val step: String, val status: String)
 
     override suspend fun execute(arguments: String): ToolExecutionResult {

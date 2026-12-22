@@ -596,16 +596,20 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                     observationRecovery.recordCheckpoint()
                 }
             }
-            if (succeeded && onStreamContent is LiveVoiceStream &&
-                toolCall.name == com.droidance.core.agent.tools.NotesTool.NAME) {
-                val stage = com.droidance.core.agent.tools.NotesTool.parsePlan((output.data as? JsonObject)?.get("plan"))
-                    ?.firstOrNull { it.status == "in_progress" }?.step
-                if (stage != null && stage != announcedStage) {
-                    announcedStage = stage
-                    if (liveUpdate == null && interventionReply == null) {
-                        val label = PublicAssistantText.sanitize(stage).trim()
-                        if (label.isNotEmpty()) onStreamContent(AssistantStreamChunk(label, scope.roundId,
-                            liveReport = true, liveStage = true))
+            if (succeeded && toolCall.name == com.droidance.core.agent.tools.NotesTool.NAME) {
+                val plan = com.droidance.core.agent.tools.NotesTool.parsePlan((output.data as? JsonObject)?.get("plan"))
+                    ?.mapNotNull { step ->
+                        val label = PublicAssistantText.sanitize(step.step).trim()
+                        label.takeIf(String::isNotEmpty)?.let { step.copy(step = it) }
+                    }
+                if (plan != null) {
+                    onTaskPlan(plan)
+                    val stage = plan.firstOrNull { it.status == "in_progress" }?.step
+                    if (stage != null && stage != announcedStage && onStreamContent is LiveVoiceStream) {
+                        announcedStage = stage
+                        if (liveUpdate == null && interventionReply == null) {
+                            onStreamContent(AssistantStreamChunk(stage, scope.roundId, liveReport = true, liveStage = true))
+                        }
                     }
                 }
             }
@@ -1123,10 +1127,6 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
             }
             val planRejectionCode = planRejection?.diagnosticCode
             val selfManagementTool = tc.name in ToolCatalog.selfManagementToolNames
-            // Public titles describe the current attempt, including observation, on both islands.
-            if (planRejectionCode == null && !selfManagementTool) {
-                onActionUpdate(actionTitles.titlesByProviderOrder[toolIdx] ?: buildActionLabel(tc))
-            }
             val guard = evaluateToolCallGuards(
                 tc = tc,
                 selectedCall = selectedCall,
@@ -1146,6 +1146,15 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
             val guardedRejectionResult = guard.guardedRejectionResult
             val rejectedCompletionResult = guard.rejectedCompletionResult
             val locallyRejectedResult = sequenceRejection ?: guard.locallyRejectedResult
+            if (locallyRejectedResult == null && !selfManagementTool && selectedCall != null) {
+                val title = actionTitles.titlesByProviderOrder[toolIdx]
+                    ?: formatActionLabel?.invoke(tc.name, tc.arguments)?.takeIf(String::isNotBlank)
+                    ?: buildActionLabel(tc)
+                onActionUpdate(title)
+                if (onStreamContent is LiveVoiceStream && title.isNotBlank()) {
+                    onStreamContent(AssistantStreamChunk(title, durableScope?.roundId, liveProgress = true))
+                }
+            }
             val beforeActionObservationId =
                 evidenceLedger.latestGroundedObservation()?.id
             val hadScreenObservation = currentObservationLease != null
@@ -1171,6 +1180,14 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                     com.droidance.core.agent.tools.WorkspaceTool.isWorkingStateMutation(tc.arguments))
             val toolDiagnosticCode = ToolResultStatus.diagnosticCode(result)
             lastExecutionDiagnostic = toolDiagnosticCode.takeUnless { ToolResultStatus.isSuccess(result) }
+            lastExecutionDiagnostic?.let { code ->
+                host.formatInputIssue?.invoke(code)?.let { message ->
+                    onActionUpdate(message)
+                    if (onStreamContent is LiveVoiceStream && inputIssueReported.add(message)) {
+                        publishLiveReport(message)
+                    }
+                }
+            }
             if (toolDiagnosticCode in setOf("TOOL_BINDING_MISMATCH", "TOOL_EXECUTION_FAILED")) {
                 return ToolRoundOutcome.Terminal(groundedGuardStop(toolDiagnosticCode))
             }

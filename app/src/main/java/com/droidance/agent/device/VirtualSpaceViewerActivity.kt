@@ -236,6 +236,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
                             markIslandActive()
                         }
                 }
+                launch { agentRuntime.taskPlan.collect { refreshControlState() } }
                 launch {
                     runtimeSurfaceController.virtualSpaceHandCue.collect(::replayHandCue)
                 }
@@ -433,6 +434,9 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
                 bottomMargin = islandBottomMarginPx(resources.displayMetrics.heightPixels)
             }
         )
+        islandView.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) applyIslandOffset(islandDragOffsetPx)
+        }
         islandView.translationY = islandDragOffsetPx.toFloat()
         islandView.translationX = islandDragOffsetX.toFloat()
         rootContainer.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
@@ -613,7 +617,8 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
         islandView.render(
             label = RuntimeIslandPresentation.label(this, presentationState, agentRuntime.currentTaskTitle.value),
             manual = manual, teaching = teaching, state = presentationState,
-            progressText = agentRuntime.currentAction.value
+            progressText = agentRuntime.currentAction.value,
+            plan = agentRuntime.taskPlan.value.takeIf { active }.orEmpty()
         )
         islandView.post { applyIslandOffset(islandDragOffsetPx) }
         // 暂停条 = 交给我操作，播放三角 = 把控制交回 agent，与主屏运行岛的 drawActionGlyph 同义。

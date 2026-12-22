@@ -43,7 +43,7 @@ object ScreenActionBatchProtocol {
                 ToolParameter("integer", "Pixel bound.", true, minimum = 0)
             }, additionalProperties = false),
         "pages" to ToolParameter("integer", "Pages for collect (2..limit, default 3).", false),
-        "until" to ToolParameter("string", "Wait for visual change up to ms.", false, listOf("change")),
+        "until" to ToolParameter("string", "Wait for visual change up to ms. Use alone without wait_for_frame_ms or effect_key.", false, listOf("change")),
         "ms" to ToolParameter("integer", "Wait ms.", false),
         "startX" to ToolParameter("integer", "Start X (0..width-1).", false, minimum = 0, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),
         "startY" to ToolParameter("integer", "Start Y (0..height-1).", false, minimum = 0, requiredWhen = mapOf("op" to listOf("swipe", "drag"))),

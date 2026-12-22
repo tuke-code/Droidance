@@ -16,6 +16,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
+import com.droidance.core.agent.tools.NotesTool
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -73,6 +74,7 @@ class RuntimeProcessClient @Inject constructor(
     val lastResponse = MutableStateFlow("")
     val currentAction = MutableStateFlow("")
     val currentTaskTitle = MutableStateFlow("")
+    val taskPlan = MutableStateFlow<List<NotesTool.PlanStep>>(emptyList())
     val isMobileUseTaskActive = MutableStateFlow(false)
     val takeoverResidentStatus = MutableStateFlow<String?>(null)
     val appTakeoverTurnActive = MutableStateFlow(false)
@@ -279,7 +281,8 @@ class RuntimeProcessClient @Inject constructor(
             if (progress.getBoolean("started") && !notified) { notified = true; started() }
             progress.getParcelableArrayList<Bundle>("chunks").orEmpty().forEach { chunk ->
                 stream(AssistantStreamChunk(chunk.getString("text").orEmpty(), chunk.getString("round"),
-                    chunk.getBoolean("liveReport"), chunk.getBoolean("liveStage")))
+                    chunk.getBoolean("liveReport"), chunk.getBoolean("liveStage"),
+                    chunk.getBoolean("liveProgress")))
             }
             val nextOffset = progress.getInt("nextOffset", offset)
             val progressed = nextOffset != offset
@@ -349,6 +352,9 @@ class RuntimeProcessClient @Inject constructor(
                     lastResponse.value = snapshot.getString("lastResponse").orEmpty()
                     currentAction.value = snapshot.getString("currentAction").orEmpty()
                     currentTaskTitle.value = snapshot.getString("currentTaskTitle").orEmpty()
+                    taskPlan.value = snapshot.getString("taskPlan")?.let {
+                        Json.decodeFromString<List<NotesTool.PlanStep>>(it)
+                    }.orEmpty()
                     isMobileUseTaskActive.value = snapshot.getBoolean("isMobileUseTaskActive")
                     takeoverResidentStatus.value = snapshot.getString("takeoverResidentStatus")
                     appTakeoverTurnActive.value = snapshot.getBoolean("appTakeoverTurnActive")

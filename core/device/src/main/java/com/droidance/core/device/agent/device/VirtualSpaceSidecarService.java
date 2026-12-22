@@ -702,7 +702,10 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
                 return result;
             }
             claimInputFocus();
-            while (SystemClock.elapsedRealtime() < deadline) {
+            long previousQueryMs = 0;
+            // Leave enough time for a complete snapshot. Keep the last usable focus
+            // diagnosis when another dump is unlikely to fit within the remaining budget.
+            while (deadline - SystemClock.elapsedRealtime() > previousQueryMs) {
                 String childToken;
                 synchronized (request) {
                     if (request.canceled) { diagnostic = "INPUT_FOCUS_CANCELED"; break; }
@@ -710,8 +713,10 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
                     request.childToken = childToken;
                 }
                 if (!acceptsDisplay(targetDisplayId)) { diagnostic = "INPUT_DISPLAY_UNAVAILABLE"; break; }
+                long queryStartedAt = SystemClock.elapsedRealtime();
                 ManagedShellCommands.Result query = shellCommands.executeInputFocus(childToken,
-                        Math.max(1L, deadline - SystemClock.elapsedRealtime()));
+                        Math.max(1L, deadline - queryStartedAt));
+                previousQueryMs = SystemClock.elapsedRealtime() - queryStartedAt;
                 if (query.systemOutput != null) {
                     result.putLong("queryOriginalChars", query.systemOutput.originalChars);
                     result.putLong("querySelectedChars", query.systemOutput.selectedChars);
@@ -742,8 +747,8 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
                     break;
                 }
                 long remaining = deadline - SystemClock.elapsedRealtime();
-                if (remaining <= 0) break;
-                try { Thread.sleep(Math.min(50L, remaining)); }
+                if (remaining <= previousQueryMs) break;
+                try { Thread.sleep(Math.min(50L, remaining - previousQueryMs)); }
                 catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt(); diagnostic = "INPUT_FOCUS_CANCELED"; break;
                 }

@@ -328,12 +328,31 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         "\n<capture_history>" + captureHistory.facts() + "</capture_history>"
     // A native marked PNG remains available by reference. Coordinates already describe
     // submitted taps. Do not automatically upload another full frame for a missed tap.
-    val explicitHistoricalRefs = latestResults.mapNotNull {
-        it.historicalAttachment?.let { image -> image.modelContentRef ?: image.contentRef }
-            ?.takeIf { _ -> it.isVerifiedSuccess }
-    } + latestResults.mapNotNull {
-        it.historicalAttachment?.sourceContentRef?.takeIf { _ -> it.isVerifiedSuccess }
-    } + reviewSourceRefs.values.distinct().take(reviewImageBatchLimit)
+    // A retained read is an input to the next accepted model decision, not to the
+    // remainder of the task. Retrying a failed model response can still use that read.
+    val rejectedImageReadRounds = if (observationReplanContext.protocolRepair) {
+        imageEvents.filter {
+            it.eventKind == com.droidance.core.agent.event.AgentEventKind.TOOL_CALL_REJECTED
+        }.mapTo(hashSetOf()) { it.roundId }
+    } else emptySet()
+    val lastAcceptedDecision = imageEvents.lastOrNull { event ->
+        event.eventKind == com.droidance.core.agent.event.AgentEventKind.MODEL_ROUND_COMPLETED &&
+            event.roundId !in rejectedImageReadRounds &&
+            Json.decodeFromString<com.droidance.core.agent.event.ModelRoundCompletedEventPayload>(
+                event.payloadJson).terminalDiagnosticCode == null
+    }?.sequence ?: 0L
+    val explicitHistoricalRefs = imageResults
+        .filter { (event, result) -> event.sequence > lastAcceptedDecision && result.isVerifiedSuccess }
+        .mapNotNull { (_, result) -> result.historicalAttachment }
+        .flatMap { image ->
+            // Show where the crop came from using the same compact parent view
+            // the model used to select it. Keep the original addressable for review.
+            val parent = image.sourceContentRef?.let { parentRef ->
+                RetainedReviewSources.resolveImage(imageEvents, durableTurn.scope,
+                    image.sourceObservationId ?: parentRef)?.takeIf { it.contentRef == parentRef }
+            }
+            listOfNotNull(parent?.modelContentRef, image.modelContentRef ?: image.contentRef)
+        } + reviewSourceRefs.values.distinct().take(reviewImageBatchLimit)
     val captureImages = (captureHistory.images + currentCaptures).distinctBy { it.contentRef }
     // Automatic history uses the retained model representation. An explicit original
     // read replaces that representation, so one source is never attached twice.
@@ -929,10 +948,12 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         projectedMemoryMessages = requestMemoryText.takeIf(String::isNotBlank)
             ?.let { text -> listOf(ChatMessage(Role.SYSTEM, text)) }.orEmpty()
     }
-    messages.addAll(restoredReviewSources.messages)
-    if (restoredReviewSources.failures.isNotEmpty()) messages.add(ChatMessage(Role.USER,
-        "required_source_load_failures=${restoredReviewSources.failures}. " +
-            ruleConfigManager.readMarkdownSection("completion_recovery.md", "source_unavailable")))
+    val visualReadMessages = restoredReviewSources.messages + listOfNotNull(
+        restoredReviewSources.failures.takeIf { it.isNotEmpty() }?.let { failures -> ChatMessage(Role.USER,
+            "required_source_load_failures=$failures. " +
+                ruleConfigManager.readMarkdownSection("completion_recovery.md", "source_unavailable"))
+        }
+    )
     steerEvents.filter { it.eventId !in representedInputs && it.sequence > lastInputBoundary }.forEach { event ->
         val input = Json.decodeFromString<com.droidance.core.agent.event.UserTextEventPayload>(event.payloadJson)
         messages.add(ChatMessage(Role.USER, input.text, imageBase64List = input.attachments.map {
@@ -992,7 +1013,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
         ChatMessage(Role.SYSTEM, it, cacheablePrefix = !isolatedHistory)
     }
     var messagesForLLM = modelContextAssembler.buildMessagesForModel(
-        messages = listOfNotNull(voicePrefix) + cacheableHistory.map { it.copy(cacheablePrefix = !isolatedHistory) } + modelHistoryForRound.filter { it.historicalImage } +
+        messages = listOfNotNull(voicePrefix) + cacheableHistory.map { it.copy(cacheablePrefix = !isolatedHistory) } +
+            modelHistoryForRound.filter { it.historicalImage } + visualReadMessages +
             listOfNotNull(taskRequirements.takeIf(String::isNotBlank)?.let {
                 ChatMessage(Role.USER, buildJsonObject { put("model_derived_task_requirements", JsonPrimitive(it)) }.toString())
             }) + listOfNotNull(
@@ -1224,6 +1246,18 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                     memory.lastDeviceActionStalled || memory.detectedActionCycle != null
             )
         }
+        val routineVisual = visualWindow && !progressReview && !restrictMutations &&
+            modelOutputTruncations == 0 && !memory.lastDeviceActionStalled &&
+            previousReasoningMetadata["reasoning_suggestion_status"] !in setOf("accepted", "unchanged")
+        val roundEffort = reasoningControl.effortFor(focusedRound = elevateReasoning, routineVisual = routineVisual)
+        val effectiveMaxOutputTokens = if (routineVisual && !focusedReview && !focusedRecovery &&
+            !finalizationRepair && !elevateReasoning &&
+            roundEffort <= com.droidance.core.model.llm.models.ReasoningEffort.LOW
+        ) {
+            minOf(modelOutputBudget, 2048)
+        } else {
+            modelOutputBudget
+        }
         val lateCheck = pendingObservation?.takeIf { canAttachScreenshot }?.let(toolExecutor::inferenceCheck)
         val voice = (onStreamContent as? LiveVoiceStream)?.takeIf {
             !executionStarted && totalToolCalls == 0 && !focusedReview && !focusedRecovery &&
@@ -1236,10 +1270,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                     com.droidance.core.model.llm.ModelDiagnosticScope(it.threadId, it.turnId, it.roundId)
                 },
                 requestPlan = streamRequestPlan,
-                reasoningEffort = reasoningControl.effortFor(focusedRound = elevateReasoning,
-                    routineVisual = visualWindow && !progressReview && !restrictMutations &&
-                        modelOutputTruncations == 0 && !memory.lastDeviceActionStalled &&
-                        previousReasoningMetadata["reasoning_suggestion_status"] !in setOf("accepted", "unchanged")),
+                reasoningEffort = roundEffort,
                 messages = messagesForLLM,
                 tools = toolsForRound,
                 systemPrompt = systemPrompt,
@@ -1248,7 +1279,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 deadlines = ModelStreamDeadlinePolicy(thresholds.llmFirstEventTimeoutMs,
                     thresholds.llmStreamIdleTimeoutMs, thresholds.llmFirstOutputTimeoutMs),
                 cancellationGeneration = requestCancellationGeneration,
-                maxOutputTokens = modelOutputBudget,
+                maxOutputTokens = effectiveMaxOutputTokens,
                 enableComputerTool = screenActionBatchEnabled && !restrictMutations,
                 computerFrameSize = pendingFrameSize,
                 isolatedContext = focusedReview || focusedRecovery || finalizationRepair || restrictMutations,
@@ -1408,10 +1439,11 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 failure.category != ProviderErrorCategory.IMAGE_UNSUPPORTED)
         } == true
         val incomplete = e as? com.droidance.core.model.llm.OpenAIResponsesIncompleteException
+        val chatFormat = e as? com.droidance.core.model.llm.ChatCompletionsStreamFormatException
         val failureClass = when {
-            incomplete?.outputLimitReached == true -> "MODEL_OUTPUT_TRUNCATED"
+            incomplete?.outputLimitReached == true || chatFormat?.outputLimitReached == true -> "MODEL_OUTPUT_TRUNCATED"
             incomplete != null || e is com.droidance.core.model.llm.OpenAIResponsesUnterminatedException ||
-                e is com.droidance.core.model.llm.ChatCompletionsStreamFormatException ||
+                chatFormat != null ||
                 e is kotlinx.serialization.SerializationException -> "MODEL_RESPONSE_FORMAT"
             providerFailure != null -> "PROVIDER_${providerFailure.category.name}"
             generateSequence(e as Throwable?) { it.cause }.take(8).any { it is java.io.IOException } -> "NETWORK"

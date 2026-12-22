@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.compose.runtime.mutableStateOf
 import com.droidance.DroidanceApp
 import com.droidance.R
+import com.droidance.core.agent.device.ExecutionSpace
 import com.droidance.core.device.agent.device.IMainScreenControl
 import com.droidance.ui.viewmodel.ComposerModelOption
 import com.droidance.ui.viewmodel.ComposerPreferences
@@ -38,10 +39,19 @@ class LiveService : Service() {
     private val timing = ComboTiming()
     private var showStats = false
     private var caption = ""
+    private var transcript = ""
+    private var controlPending = false
     private fun updateCaption(value: String) {
         scope.launch {
-            caption = value.takeLast(90)
+            caption = value
             if (!showStats) panel.showCaption(caption)
+        }
+    }
+
+    private fun updateTranscript(value: String) {
+        scope.launch {
+            transcript = value
+            if (!showStats) panel.showTranscript(transcript)
         }
     }
 
@@ -113,7 +123,7 @@ class LiveService : Service() {
                         check(configs.isNotEmpty())
                         val plan = composerModelPlan(ComposerPreferences(current), configs)
                         ComboSession(this@LiveService, settings, client, thread, plan, control, { authorizedRequest = it; scope.launch { render() } },
-                            ::visible, ::updateCaption, getString(R.string.voice_stale),
+                            ::visible, ::updateCaption, ::updateTranscript, getString(R.string.voice_stale),
                             getString(R.string.voice_synthesis_failed), getString(R.string.live_agent_failed), controls, timing).run(connected)
                     }
                 }
@@ -139,23 +149,28 @@ class LiveService : Service() {
             .addAction(Notification.Action.Builder(null, getString(R.string.live_stop), stop).build()).build())
     }
 
-    private fun resumableTurn(): String? {
+    private fun controllableTurn(): String? {
         val turn = authorizedRequest?.let { "turn:$it" } ?: return null
-        val request = client.userInteractionRequest.value ?: return null
-        return turn.takeIf { client.isPaused.value && request.turnId == turn &&
-            request.state == UserInteractionState.PENDING && request.kind == UserInteractionKind.DEVICE_TAKEOVER }
+        if (client.currentTaskExecutionSpace.value != ExecutionSpace.MAIN_SCREEN) return null
+        val prompt = client.userInteractionRequest.value?.takeIf { it.state == UserInteractionState.PENDING }
+        if (prompt != null && (prompt.turnId != turn || prompt.kind != UserInteractionKind.DEVICE_TAKEOVER)) return null
+        return turn
     }
 
     private fun render() {
         val mic = controls.microphone.value
-        val paused = resumableTurn() != null
+        val active = authorizedRequest != null && client.currentTaskExecutionSpace.value == ExecutionSpace.MAIN_SCREEN
+        val paused = active && client.isPaused.value
         island.paused = paused
         panel.render(mic, controls.speaker.value, paused, when {
             paused -> R.string.voice_paused
             !connectedOnce -> R.string.live_connecting
+            active -> R.string.island_working
             !mic -> R.string.island_muted
             else -> R.string.island_listening
-        })
+        }, manualControl = controllableTurn() != null,
+            liveTaskTitle = if (active) client.currentTaskTitle.value else "")
+        panel.resume.isEnabled = !controlPending
         island.resize()
     }
 
@@ -171,23 +186,33 @@ class LiveService : Service() {
             render()
         }
         scope.launch {
-            combine(client.isPaused, client.userInteractionRequest) { _, _ -> Unit }.collect { render() }
+            combine(client.isPaused, client.userInteractionRequest, client.currentTaskExecutionSpace,
+                client.currentTaskTitle) { _, _, _, _ -> Unit }.collect { render() }
         }
         panel.resume.setOnClickListener {
-            val turn = resumableTurn() ?: return@setOnClickListener
-            if (!visible()) return@setOnClickListener
-            panel.resume.isEnabled = false
+            val turn = controllableTurn() ?: return@setOnClickListener
+            if (!visible() || controlPending) return@setOnClickListener
+            val resume = client.isPaused.value
+            controlPending = true
+            render()
             scope.launch {
-                val resumed = withContext(Dispatchers.IO) {
+                val accepted = withContext(Dispatchers.IO) {
                     runCatching {
-                        visible() && resumableTurn() == turn && client.command("mainControl", android.os.Bundle().apply {
+                        visible() && controllableTurn() == turn && client.command("mainControl", android.os.Bundle().apply {
                             putString("turnId", turn)
-                            putBoolean("resume", true)
+                            putBoolean("resume", resume)
                         }).getBoolean("result")
                     }.getOrDefault(false)
                 }
-                panel.resume.isEnabled = true
-                updateCaption(getString(if (resumed) R.string.manual_takeover_resumed_action else R.string.voice_stale))
+                controlPending = false
+                render()
+                if (authorizedRequest?.let { "turn:$it" } == turn) {
+                    updateCaption(getString(when {
+                        !accepted -> R.string.voice_stale
+                        resume -> R.string.manual_takeover_resumed_action
+                        else -> R.string.manual_takeover_waiting_action
+                    }))
+                }
             }
         }
         panel.end.setOnClickListener { end() }
@@ -195,6 +220,7 @@ class LiveService : Service() {
         panel.showCaption(getString(R.string.live_connecting))
         label.setOnLongClickListener {
             showStats = !showStats
+            panel.showTranscript(if (showStats) "" else transcript)
             if (!showStats) panel.showCaption(caption)
             true
         }
