@@ -19,22 +19,22 @@ private const val DECODER = "decoder-epoch-99-avg-1.onnx"
 private const val JOINER = "joiner-epoch-99-avg-1.int8.onnx"
 
 internal enum class LocalModel(private val folder: String, private val pack: VoicePack) {
-    SENSE_VOICE("sensevoice-20240717", VoicePack(
-        "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/" +
+    SENSE_VOICE("sensevoice-20240717", VoicePack.huggingFace(
+        "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/" +
             "resolve/2365baeacb507f821a0c8120fcee3d484dba7a07/",
         VoicePack.Asset("tokens.txt", 315894, "f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc"),
         VoicePack.Asset("model.int8.onnx", 239233841, "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51")
     )),
-    X_ASR_OFFLINE("x-asr-20260603", VoicePack(
-        "https://huggingface.co/csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03/" +
+    X_ASR_OFFLINE("x-asr-20260603", VoicePack.huggingFace(
+        "csukuangfj2/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03/" +
             "resolve/ce812cc05d858539a68dd42e86f4fd7a9ce1acf0/",
         xTokens,
         VoicePack.Asset(JOINER, 2581422, JOINER_SHA),
         VoicePack.Asset(DECODER, 11309084, "a9fe7c320337e6f510809c028a8accf074d45f42aab852e2d29830babc41a3f9"),
         VoicePack.Asset(ENCODER, 161744450, "fe0198b52626f2a1012ebb6d6a7259c5137c4c964f3a524135e353f4687b5d14")
     )),
-    X_ASR_STREAMING("x-asr-480ms-20260605", VoicePack(
-        "https://huggingface.co/lorneluo/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05/" +
+    X_ASR_STREAMING("x-asr-480ms-20260605", VoicePack.huggingFace(
+        "lorneluo/sherpa-onnx-x-asr-480ms-streaming-zipformer-transducer-zh-en-punct-int8-2026-06-05/" +
             "resolve/4b86b17a5b96dcf6026a73e2239271faa9d6f5df/",
         xTokens,
         VoicePack.Asset("joiner.int8.onnx", 2581422, JOINER_SHA),
