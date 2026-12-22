@@ -606,7 +606,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 tools = core,
                 takeoverManaged = takeoverManaged,
                 hasTaskMemo = executionProgressForRound.plan != null,
-                hasEffectKey = hasEffectKey
+                hasEffectKey = hasEffectKey,
+                slimOptionalOps = com.droidance.core.agent.tools.LoadToolsTool.NAME in primary
             ).associateBy { it.name }
             val fullUnlocked = unlocked.associateBy { it.name }
             subset.map { fullUnlocked[it.name] ?: compactedCore.getValue(it.name) }

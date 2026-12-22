@@ -40,6 +40,7 @@ internal fun buildOperatorSystemPrompt(readSection: (String, String) -> String, 
         "completion_recovery.md" to "delivery_check",
         "workspace.md" to "collection_contract"
     )).joinToString("\n\n") { (file, heading) ->
+        val batchLimits = "wait=${batchPolicy.minWaitMs}..${batchPolicy.maxWaitMs}ms,total=${batchPolicy.maxTotalWaitMs}ms,drags<=${batchPolicy.maxRegionalDrags},captures<=${batchPolicy.maxCaptureImages}"
         readSection(file, heading).replace("{language}", userLanguage)
-            .replace("{batch_policy}", Json.encodeToString(batchPolicy)).trim()
+            .replace("{batch_policy}", batchLimits).trim()
     }

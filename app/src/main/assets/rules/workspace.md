@@ -17,7 +17,7 @@ help(ref="tool_name") returns that tool's full definition without device access 
 {"maxFiles":64,"maxFileChars":65536,"maxRetainedBytes":4194304,"pageChars":12000}
 
 ## collection_contract
-Carry distinct findings forward using `notes(text=...)` alongside actions. Keep each item, its source, requested fields, units and remaining uncertainty together. Update `plan` only when the stage changes. For a correction, revise the affected facts and preserve unrelated findings. Use `workspace(op="objects", record_ids=[...])` for retained structured records.
+Save distinct findings, units, sources and uncertainties in `notes(text=...)` alongside actions. Update `plan` only on stage change. Use `workspace(op="objects")` for retained records.
 
 ## context_policy
 {"maxActiveChars":16000,"deviceChangesBeforeReview":6,"browsingOperations":{"screen_act":["scroll","swipe"]}}
