@@ -32,21 +32,22 @@ class VoiceInput(private val context: Context) : AutoCloseable {
             val words = try {
                 val settings = withContext(Dispatchers.IO) { VoiceSettings.read(context) }
                 val stream = settings.recognition
-                if (settings.inputSource == LOCAL_VOICE || settings.inputSource == SYSTEM_VOICE) {
+                if (settings.localModel != null) {
                     coroutineScope {
                         val result = CompletableDeferred<String>()
-                        var latest = ""
-                        val captureJob = launch {
-                            listenSpeech(context, settings, { words ->
-                                launch(Dispatchers.Main) { latest = words; onPartial(words) }
-                            }, { result.complete(it) }, onSpeech = { launch(Dispatchers.Main) { onLevel(1f) } })
+                        val captureJob = launch(Dispatchers.IO) {
+                            recognizeLocally(context, settings, LiveAudio()::recordLocal,
+                                ready = {}, onSpeech = { launch(Dispatchers.Main) { onLevel(1f) } },
+                                onQuiet = {}, partial = null, onEmpty = { result.complete("") },
+                                stop = { stop.isCompleted }) {
+                                result.complete(it)
+                            }
+                            result.complete("")
                         }
-                        val finish = launch { stop.await(); delay(1800); result.complete(latest) }
                         try {
                             withTimeoutOrNull(30_000) { result.await() }.orEmpty()
                         } finally {
-                            captureJob.cancel()
-                            finish.cancel()
+                            captureJob.cancelAndJoin()
                         }
                     }
                 } else if (settings.streamProvider != null && stream != null) {

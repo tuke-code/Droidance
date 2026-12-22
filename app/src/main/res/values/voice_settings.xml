@@ -16,6 +16,12 @@
     <string name="voice_asr">Speech recognition</string>
     <string name="voice_tts">Speech playback</string>
     <string name="voice_local">SenseVoice</string>
+    <string name="voice_x_asr">X-ASR</string>
+    <string name="voice_bilingual">On device · Chinese and English</string>
+    <string name="voice_local_streaming">Live streaming</string>
+    <string name="voice_hotwords">Hotwords</string>
+    <string name="voice_hotwords_invalid">Use up to 64 phrases of 64 characters each. Remove unsupported characters.</string>
+    <string name="voice_hotwords_hint">One phrase per line</string>
     <string name="voice_qwen">Qwen</string>
     <string name="voice_soniox">Soniox</string>
     <string name="voice_speed">Speed</string>

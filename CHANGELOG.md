@@ -10,6 +10,7 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ### Added
 
+- Choose X-ASR for offline Chinese and English dictation, with custom hotwords and an optional streaming download for Live. Local recognition now uses Silero voice detection and device noise suppression where available.
 - Live uses the current chat model and supports Android speech services, SenseVoice offline recognition and custom recognition and playback APIs. Preview speech and adjust speed in Live settings. Each playback API has its own voice setting.
 - Live favors concise spoken answers, reuses the system speech engine and plays at media volume. Background noise alone no longer interrupts playback. Live checks the selected chat model on launch and offers to switch to the default if needed.
 

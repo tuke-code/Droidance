@@ -75,6 +75,8 @@ internal fun voiceProviders(context: Context) = dagger.hilt.android.EntryPointAc
 @Serializable
 data class VoiceSettings(
     val inputSource: String = LOCAL_VOICE,
+    val xAsrStreaming: Boolean = false,
+    val xAsrHotwords: String = "",
     val outputSource: String = SYSTEM_VOICE,
     val inputs: Map<String, SpeechOptions> = emptyMap(),
     val outputs: Map<String, SpeechOptions> = emptyMap(),
@@ -101,7 +103,7 @@ data class VoiceSettings(
         if (kind == VoiceKind.INPUT) copy(inputSource = id) else copy(outputSource = id)
 
     internal fun edit(kind: VoiceKind, id: String, profile: SpeechOptions?): VoiceSettings {
-        require(id.isNotBlank() && id != LOCAL_VOICE && id != SYSTEM_VOICE)
+        require(id.isNotBlank() && id != LOCAL_VOICE && id != X_ASR && id != SYSTEM_VOICE)
         val entries = profiles(kind)
         val updated = if (profile == null) entries - id else entries + (id to profile)
         val next = if (kind == VoiceKind.INPUT) copy(inputs = updated) else copy(outputs = updated)
@@ -113,7 +115,7 @@ data class VoiceSettings(
     }
 
     internal fun profile(kind: VoiceKind, id: String = selected(kind)): SpeechOptions? {
-        if (id == LOCAL_VOICE) return null
+        if (id == LOCAL_VOICE || id == X_ASR) return null
         val saved = profiles(kind)[id]
         if (saved?.protocol != null) return saved
         val service = kind.protocols.firstOrNull { it.name == id } ?: return null
@@ -157,14 +159,13 @@ data class VoiceSettings(
     }
     internal val recognition get() = resolve(VoiceKind.INPUT)
     internal val playback get() = resolve(VoiceKind.OUTPUT)
-    // Android system speech recognition has been removed; default to downloadable SenseVoice (LOCAL_VOICE).
-    internal fun effectiveInput(@Suppress("UNUSED_PARAMETER") context: Context): String =
-        if (inputSource == SYSTEM_VOICE) LOCAL_VOICE else inputSource
-
-    internal fun inputReady(context: Context) = when (effectiveInput(context)) {
-        LOCAL_VOICE -> LocalModel.installed(context)
-        else -> recognition != null
+    internal val localModel get() = when (inputSource) {
+        LOCAL_VOICE, SYSTEM_VOICE -> LocalModel.SENSE_VOICE
+        X_ASR -> LocalModel.X_ASR_OFFLINE
+        else -> null
     }
+
+    internal fun inputReady(context: Context) = localModel?.installed(context) ?: (recognition != null)
     internal fun outputReady(context: Context) = when (outputSource) {
         SYSTEM_VOICE -> systemSpeechAvailable(context, VoiceKind.OUTPUT)
         else -> playback != null

@@ -99,4 +99,10 @@ sherpa-onnx 2.0.4 (Apache License 2.0)
 - Optional separate download: SenseVoice-Small by Alibaba Group / FunAudioLLM
   https://huggingface.co/FunAudioLLM/SenseVoiceSmall
   Int8 conversion by csukuangfj: https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
+- Optional separate download: X-ASR-zh-en (Apache License 2.0)
+  https://github.com/Gilgamesh-J/X-ASR
+  sherpa-onnx INT8 exports: https://k2-fsa.github.io/sherpa/onnx/x-asr/index.html
+- Silero VAD (MIT), Copyright (c) 2020-present Silero Team
+  https://github.com/snakers4/silero-vad
+  License: assets/licenses/sherpa/silero-MIT.txt
 - ONNX Runtime and FunASR model license texts: assets/licenses/sherpa/

@@ -25,11 +25,10 @@ internal suspend fun listenSpeech(
     onQuiet: () -> Unit = {},
     onEmpty: () -> Unit = {}
 ): Unit = withContext(Dispatchers.IO) {
-    val source = settings.effectiveInput(context)
     val audio = LiveAudio()
-    if (source == LOCAL_VOICE) {
+    if (settings.localModel != null) {
         val draft = if (live) { text: String -> if (visible()) partial(text) } else null
-        recognizeLocally(context, audio, ready, onSpeech, onQuiet, draft, onEmpty) {
+        recognizeLocally(context, settings, audio::recordLocal, ready, onSpeech, onQuiet, draft, onEmpty) {
             check(visible())
             finalText(it)
         }
@@ -110,7 +109,7 @@ internal class ComboUtterance(
         }
         if (!recording) return null
         if (tail == 0) {
-            // SenseVoice decodes a whole clip. Bound speculative copies and CPU to the
+            // Offline recognition decodes a whole clip. Bound speculative copies and CPU to the
             // first six seconds, starting at 440 ms and then every 400 ms of speech.
             spokenFrames++
             if (!overflow && spokenFrames in 22..300 && (spokenFrames - 22) % 20 == 0) {

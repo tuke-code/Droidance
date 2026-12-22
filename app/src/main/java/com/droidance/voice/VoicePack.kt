@@ -17,7 +17,7 @@ internal class VoicePack(private val baseUrl: String, private vararg val files: 
     data class Asset(val name: String, val size: Long, val sha256: String)
 
     private val lock = Mutex()
-    private val bytes = files.sumOf { it.size }
+    val bytes = files.sumOf { it.size }
 
     fun installed(root: File) = files.all { root.resolve(it.name).length() == it.size }
 

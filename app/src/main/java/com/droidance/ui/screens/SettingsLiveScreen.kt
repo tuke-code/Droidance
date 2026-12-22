@@ -63,8 +63,8 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
             }
         }
     }
-    var installed by remember { mutableStateOf(false) }
-    var downloading by remember { mutableStateOf(false) }
+    var installed by remember { mutableStateOf(emptySet<LocalModel>()) }
+    var downloading by remember { mutableStateOf<LocalModel?>(null) }
     var percent by remember { mutableIntStateOf(0) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
 
@@ -86,7 +86,7 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
                     val directory = app.noBackupFilesDir.resolve(name)
                     if (directory.isDirectory) directory.deleteRecursively()
                 }
-                VoiceSettings.read(app) to LocalModel.installed(app)
+                VoiceSettings.read(app) to LocalModel.entries.filterTo(mutableSetOf()) { it.installed(app) }
             }
         }.onSuccess { (saved, available) -> settings = saved; installed = available }
             .onFailure { error = R.string.speech_models_read_error }
@@ -119,23 +119,34 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
         save(checkNotNull(settings).select(kind, id))
         menu = null
     }
-    fun download() {
-        if (downloading) { downloadJob?.cancel(); return }
+    fun download(model: LocalModel) {
+        if (downloading != null) {
+            if (downloading == model) downloadJob?.cancel()
+            return
+        }
         error = 0
         percent = 0
-        downloading = true
+        downloading = model
         downloadJob = scope.launch {
             try {
                 val progress: (Float) -> Unit = { percent = (it * 100).roundToInt().coerceIn(0, 100) }
-                LocalModel.download(app, progress)
-                installed = true
-                if (menu == VoiceKind.INPUT && editor == null) select(VoiceKind.INPUT, LOCAL_VOICE)
+                model.download(app, progress)
+                ensureActive()
+                installed = installed + model
+                if (menu == VoiceKind.INPUT && editor == null) {
+                    val current = checkNotNull(settings)
+                    when (model) {
+                        LocalModel.SENSE_VOICE -> select(VoiceKind.INPUT, LOCAL_VOICE)
+                        LocalModel.X_ASR_OFFLINE -> save(current.select(VoiceKind.INPUT, X_ASR))
+                        LocalModel.X_ASR_STREAMING -> if (current.inputSource == X_ASR) save(current.copy(xAsrStreaming = true))
+                    }
+                }
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (_: Exception) {
                 error = R.string.voice_download_failed
             } finally {
-                downloading = false
+                downloading = null
             }
         }
     }
@@ -173,8 +184,8 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
                 current == null || services == null -> if (error == 0) LinearProgressIndicator(Modifier.fillMaxWidth())
                 kind == null -> LiveOverview(current, installed, services, ::save) { menu = it }
                 id == null -> VoiceServices(current, kind, installed, kind in services, downloading, percent,
-                    onDownload = ::download,
-                    onSelect = { select(kind, it) }, onEdit = { editor = it })
+                    onDownload = ::download, save = ::save,
+                    onSelect = { if (it == X_ASR) save(current.select(kind, it)) else select(kind, it) }, onEdit = { editor = it })
                 else -> key(id) {
                     SpeechApiEditor(current, kind, id) {
                         save(it)
@@ -188,7 +199,7 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun LiveOverview(settings: VoiceSettings, installed: Boolean,
+private fun LiveOverview(settings: VoiceSettings, installed: Set<LocalModel>,
                          systemServices: Set<VoiceKind>, save: (VoiceSettings) -> Unit,
                          open: (VoiceKind) -> Unit) {
     SettingsCardGroup {
@@ -197,11 +208,12 @@ private fun LiveOverview(settings: VoiceSettings, installed: Boolean,
             if (!input) SettingsInsetDivider(startIndent = 48.dp)
             val name = when (val id = settings.selected(kind)) {
                 SYSTEM_VOICE -> if (input) {
-                    stringResource(if (installed) R.string.voice_local else R.string.voice_not_downloaded)
+                    stringResource(if (LocalModel.SENSE_VOICE in installed) R.string.voice_local else R.string.voice_not_downloaded)
                 } else {
                     stringResource(if (kind in systemServices) R.string.voice_system else R.string.voice_system_missing)
                 }
-                LOCAL_VOICE -> stringResource(if (installed) R.string.voice_local else R.string.voice_not_downloaded)
+                LOCAL_VOICE -> stringResource(if (LocalModel.SENSE_VOICE in installed) R.string.voice_local else R.string.voice_not_downloaded)
+                X_ASR -> stringResource(if (LocalModel.X_ASR_OFFLINE in installed) R.string.voice_x_asr else R.string.voice_not_downloaded)
                 else -> settings.apiLabel(kind, id)
             }
             SettingsNavItem(title = stringResource(if (input) R.string.voice_asr else R.string.voice_tts),
@@ -265,34 +277,49 @@ private fun openRecognitionSettings(context: Context) {
 }
 
 @Composable
-private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: Boolean, systemAvailable: Boolean,
-                          downloading: Boolean, percent: Int, onDownload: () -> Unit,
+private fun LocalPackRow(model: LocalModel, title: Int, subtitle: Int?, selected: Boolean,
+                         installed: Set<LocalModel>, downloading: LocalModel?, percent: Int,
+                         onDownload: (LocalModel) -> Unit, onSelect: () -> Unit) {
+    val active = downloading == model
+    val available = model in installed
+    val accent = MaterialTheme.colorScheme.onSurface
+    Row(Modifier.fillMaxWidth().clickable(enabled = available || downloading == null || active) {
+        if (available) onSelect() else onDownload(model)
+    }.heightIn(min = AppDimensions.RowMinHeight).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(title))
+            if (subtitle != null) Text(stringResource(subtitle), style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        when {
+            active -> Text(stringResource(R.string.voice_downloading, percent), color = accent)
+            !available -> Text(stringResource(R.string.voice_download, model.megabytes), color = accent)
+            selected -> Icon(DroidanceIcons.Check, null, tint = accent)
+        }
+    }
+    if (active) LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth(),
+        color = accent, trackColor = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: Set<LocalModel>, systemAvailable: Boolean,
+                          downloading: LocalModel?, percent: Int, onDownload: (LocalModel) -> Unit,
+                          save: (VoiceSettings) -> Unit,
                           onSelect: (String) -> Unit, onEdit: (String) -> Unit) {
     val input = kind == VoiceKind.INPUT
     val accent = MaterialTheme.colorScheme.onSurface
     SettingsCardGroup {
         if (input) {
-            Row(Modifier.fillMaxWidth().clickable {
-                if (installed) onSelect(LOCAL_VOICE) else onDownload()
-            }.heightIn(min = AppDimensions.RowMinHeight).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.voice_local))
-                    Text(stringResource(R.string.voice_offline), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                when {
-                    downloading -> Text(stringResource(R.string.voice_downloading, percent), color = accent)
-                    !installed -> Text(stringResource(R.string.voice_download, 240), color = accent)
-                    settings.inputSource == LOCAL_VOICE || settings.inputSource == SYSTEM_VOICE ->
-                        Icon(DroidanceIcons.Check, null, tint = accent)
-                }
+            LocalPackRow(LocalModel.SENSE_VOICE, R.string.voice_local, R.string.voice_offline,
+                settings.localModel == LocalModel.SENSE_VOICE, installed, downloading, percent, onDownload) {
+                onSelect(LOCAL_VOICE)
             }
-            if (downloading) LinearProgressIndicator(
-                progress = { percent / 100f },
-                modifier = Modifier.fillMaxWidth(),
-                color = accent,
-                trackColor = MaterialTheme.colorScheme.outlineVariant
-            )
+            SettingsInsetDivider()
+            LocalPackRow(LocalModel.X_ASR_OFFLINE, R.string.voice_x_asr, R.string.voice_bilingual,
+                settings.inputSource == X_ASR, installed, downloading, percent, onDownload) {
+                onSelect(X_ASR)
+            }
         } else {
             Row(Modifier.fillMaxWidth().clickable(enabled = systemAvailable) {
                 onSelect(SYSTEM_VOICE)
@@ -327,12 +354,61 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: B
             Text(stringResource(R.string.voice_add_api), color = accent)
         }
     }
-    val ready = when (settings.selected(kind)) {
-        SYSTEM_VOICE -> if (input) installed else systemAvailable
-        LOCAL_VOICE -> installed
-        else -> settings.resolve(kind) != null
+    if (input && settings.inputSource == X_ASR && LocalModel.X_ASR_OFFLINE in installed) {
+        SettingsCardGroup {
+            val streaming = LocalModel.X_ASR_STREAMING
+            if (streaming in installed) {
+                SettingsSwitchItem(stringResource(R.string.voice_local_streaming), checked = settings.xAsrStreaming) {
+                    save(settings.copy(xAsrStreaming = !settings.xAsrStreaming))
+                }
+            } else {
+                LocalPackRow(streaming, R.string.voice_local_streaming, null, false,
+                    installed, downloading, percent, onDownload) {}
+            }
+            SettingsInsetDivider()
+            var editing by remember { mutableStateOf(false) }
+            Text(stringResource(R.string.voice_hotwords), Modifier.fillMaxWidth()
+                .clickable { editing = true }.padding(16.dp))
+            if (editing) {
+                var value by remember { mutableStateOf(settings.xAsrHotwords) }
+                val context = LocalContext.current
+                val vocabulary by produceState<Set<String>?>(null, context) {
+                    this.value = withContext(Dispatchers.IO) {
+                        try { LocalModel.X_ASR_OFFLINE.vocabulary(context) } catch (_: java.io.IOException) { emptySet() }
+                    }
+                }
+                val valid = remember(value, vocabulary) {
+                    val phrases = value.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                    val tokens = vocabulary
+                    phrases.isEmpty() || (tokens != null && phrases.size <= 64 &&
+                        encodeHotwords(value, tokens).split('/').count { it.isNotEmpty() } == phrases.size)
+                }
+                AlertDialog(onDismissRequest = { editing = false },
+                    title = { Text(stringResource(R.string.voice_hotwords)) },
+                    text = {
+                        Column {
+                            OutlinedTextField(value, { value = it }, minLines = 3, maxLines = 6,
+                                isError = !valid && vocabulary != null,
+                                placeholder = { Text(stringResource(R.string.voice_hotwords_hint)) })
+                            if (!valid && vocabulary != null) Text(stringResource(R.string.voice_hotwords_invalid),
+                                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            save(settings.copy(xAsrHotwords = value.trim()))
+                            editing = false
+                        }, enabled = valid) {
+                            Text(stringResource(R.string.common_confirm))
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { editing = false }) { Text(stringResource(R.string.common_cancel)) }
+                    })
+            }
+        }
     }
-    if (ready && input) key(settings) {
+    if (input && (settings.localModel?.let { it in installed } ?: (settings.recognition != null))) key(settings) {
         RecognitionTrial(if (settings.inputSource == SYSTEM_VOICE) settings.select(kind, LOCAL_VOICE) else settings)
     }
 }

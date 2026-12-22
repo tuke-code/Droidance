@@ -16,6 +16,12 @@
     <string name="voice_asr">语音识别</string>
     <string name="voice_tts">语音播报</string>
     <string name="voice_local">SenseVoice</string>
+    <string name="voice_x_asr">X-ASR</string>
+    <string name="voice_bilingual">本地离线 · 中英文</string>
+    <string name="voice_local_streaming">实时流式识别</string>
+    <string name="voice_hotwords">识别热词</string>
+    <string name="voice_hotwords_invalid">最多 64 个词组，每组不超过 64 个字符。请移除不支持的字符。</string>
+    <string name="voice_hotwords_hint">每行一个词组</string>
     <string name="voice_qwen">通义千问</string>
     <string name="voice_soniox">Soniox</string>
     <string name="voice_speed">语速</string>

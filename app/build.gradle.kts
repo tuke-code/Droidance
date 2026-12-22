@@ -131,14 +131,35 @@ android {
     }
 }
 
+// Keep local voice detection available offline, including for existing SenseVoice installs.
+val sileroAssets = layout.buildDirectory.dir("generated/sileroAssets")
+val prepareSilero = tasks.register("prepareSilero") {
+    val digest = "9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6"
+    val url = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx"
+    inputs.property("sha256", digest)
+    inputs.property("url", url)
+    outputs.dir(sileroAssets)
+    doLast {
+        val bytes = URI(url).toURL().openConnection().apply {
+            connectTimeout = 30_000
+            readTimeout = 60_000
+        }.getInputStream().use { it.readBytes() }
+        check(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) } == digest) {
+            "Unexpected Silero VAD SHA-256"
+        }
+        sileroAssets.get().file("silero_vad.onnx").asFile.writeBytes(bytes)
+    }
+}
+
 androidComponents {
     onVariants(selector().all()) { variant ->
+        variant.sources.assets?.addStaticSourceDirectory(sileroAssets.get().asFile.absolutePath)
         variant.sources.assets?.addStaticSourceDirectory(layout.buildDirectory.dir("generated/builtinSkills").get().asFile.absolutePath)
         variant.sources.assets?.addGeneratedSourceDirectory(generateProjectNotices, GenerateProjectNotices::outputDirectory)
     }
 }
 
-tasks.named("preBuild") { dependsOn(generateBuiltinSkills) }
+tasks.named("preBuild") { dependsOn(generateBuiltinSkills, prepareSilero) }
 
 // The upstream Android AAR is published as a GitHub release asset, outside Maven Central.
 val sherpaArchive = layout.buildDirectory.file("sherpa/sherpa.aar")
