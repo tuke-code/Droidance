@@ -406,7 +406,10 @@ class LiveService : Service() {
         }
         scope.launch {
             while (isActive) {
-                if (showStats) panel.showCaption(getString(R.string.combo_metrics, *timing.values()))
+                if (showStats) {
+                    val m = timing.values()
+                    panel.showCaption(getString(R.string.combo_metrics, m[0], m[1], m[2], m[3]))
+                }
                 delay(500)
             }
         }

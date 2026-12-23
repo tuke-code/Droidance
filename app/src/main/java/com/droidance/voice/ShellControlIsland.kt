@@ -6,10 +6,12 @@ import android.content.Context
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.os.Binder
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.*
 import android.widget.FrameLayout
+import androidx.annotation.RequiresApi
 import com.droidance.core.device.agent.device.RuntimeUnavailableException
 import com.droidance.runtime.RuntimeProcessClient
 import kotlinx.coroutines.*
@@ -126,6 +128,17 @@ internal class ShellControlIsland(
     fun show(scope: CoroutineScope) {
         check(job == null && !closed)
         job = scope.launch {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                android.util.Log.w("DroidanceIsland", "Shell control island requires Android 11+")
+                if (!closed) onLost()
+                return@launch
+            }
+            attachHost(scope)
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    private suspend fun attachHost(scope: CoroutineScope) {
             var host: SurfaceControlViewHost? = null
             val death = IBinder.DeathRecipient { scope.launch { if (!closed) onLost() } }
             try {
@@ -262,7 +275,6 @@ internal class ShellControlIsland(
                     if (binder.isBinderAlive) runCatching { binderCommand(binder, Bundle()) }
                 }
             }
-        }
     }
 
     private fun binderCommand(binder: IBinder, args: Bundle) {
