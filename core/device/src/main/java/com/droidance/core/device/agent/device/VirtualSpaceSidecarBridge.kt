@@ -793,9 +793,11 @@ class VirtualSpaceSidecarBridge @Inject constructor(
     fun injectNative(binding: SidecarSessionBinding, nativeArgs: String): CommandResult {
         val parts = nativeArgs.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
         if (binding.displayId == 0 && !clearTarget(binding, parts.getOrNull(1)?.toIntOrNull()
-                ?: return invalid("Missing X"), parts.getOrNull(2)?.toIntOrNull() ?: return invalid("Missing Y")))
+                ?: return invalid("Missing X"), parts.getOrNull(2)?.toIntOrNull() ?: return invalid("Missing Y"))) {
+            android.util.Log.w("DroidanceSidecar", "PRE_ACTION_TARGET_OCCLUDED for $nativeArgs")
             return CommandResult(false, "Main target unavailable before injection. Observe the screen again.",
                 values = mapOf("diagnosticCode" to "PRE_ACTION_TARGET_OCCLUDED"))
+        }
         return when (parts.firstOrNull()) {
             "tap" -> if (parts.size >= 3) {
                 callBound("tap", binding) {
@@ -837,6 +839,20 @@ class VirtualSpaceSidecarBridge @Inject constructor(
                     )
                 }
             } else invalid("swipe args missing")
+            "linearswipe" -> if (parts.size >= 5) {
+                // Negative duration signals VirtualSpaceSidecarService to use straight-line precision swipe.
+                val dur = (parts.getOrNull(5)?.toIntOrNull() ?: 320).coerceAtLeast(1)
+                callBound("linearswipe", binding) {
+                    it.swipe(
+                        binding.displayId,
+                        parts[1].toIntOrNull() ?: 0,
+                        parts[2].toIntOrNull() ?: 0,
+                        parts[3].toIntOrNull() ?: 0,
+                        parts[4].toIntOrNull() ?: 0,
+                        -dur
+                    )
+                }
+            } else invalid("linearswipe args missing")
             else -> invalid("unsupported sidecar input op=${parts.firstOrNull().orEmpty()}")
         }
     }
@@ -978,9 +994,14 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         )
     }
 
-    fun injectText(binding: SidecarSessionBinding, text: String, clearExisting: Boolean): CommandResult {
+    fun injectText(
+        binding: SidecarSessionBinding,
+        text: String,
+        clearExisting: Boolean,
+        expectedFocusTarget: String?
+    ): CommandResult {
         val result = callBoundValue(binding) { service ->
-            service.text(binding.displayId, text, clearExisting, null, com.droidance.core.agent.tools.TextInputMethod.SHORTCUT.wireName)
+            service.text(binding.displayId, text, clearExisting, expectedFocusTarget, com.droidance.core.agent.tools.TextInputMethod.SHORTCUT.wireName)
         }
         return result.fold(
             onSuccess = { bundle ->
@@ -1013,6 +1034,11 @@ class VirtualSpaceSidecarBridge @Inject constructor(
             service.getForegroundComponent(displayId)
         }?.trim()?.takeIf { it.isNotBlank() }
 
+    fun getForegroundComponent(binding: SidecarSessionBinding): String? =
+        callBoundValue(binding, markSidecarSuspectOnFailure = false) { service ->
+            service.getForegroundComponent(binding.displayId)
+        }.getOrNull()?.trim()?.takeIf { it.isNotBlank() }
+
     fun getInputFocusState(
         displayId: Int,
         mode: RuntimeMode,
@@ -1021,6 +1047,11 @@ class VirtualSpaceSidecarBridge @Inject constructor(
         callForDisplay(displayId, mode, expectedBackendSessionId) { service ->
             service.getInputFocusState(displayId)
         }?.trim()?.takeIf { it.isNotBlank() }
+
+    fun getInputFocusState(binding: SidecarSessionBinding): String? =
+        callBoundValue(binding, markSidecarSuspectOnFailure = false) { service ->
+            service.getInputFocusState(binding.displayId)
+        }.getOrNull()?.trim()?.takeIf { it.isNotBlank() }
 
     /**
      * 动作后的短探针只补充输入焦点证据；超时代表证据未知，不应把正常的常驻 sidecar 判死。
@@ -1106,6 +1137,34 @@ class VirtualSpaceSidecarBridge @Inject constructor(
     }
 
     fun mainBinding(): SidecarSessionBinding? = mainLease?.binding?.takeIf(::isBoundSessionAlive)
+
+    fun moveMainHand(binding: SidecarSessionBinding, x: Int, y: Int): Boolean {
+        val lease = mainLease?.takeIf {
+            binding.displayId == 0 && it.binding == binding && authorized(it.request, it.control)
+        } ?: return false
+        lease.endpoint.mainHand?.move(x, y) ?: return false
+        return true
+    }
+
+    fun hideMainHand(binding: SidecarSessionBinding) {
+        val lease = mainLease?.takeIf { binding.displayId == 0 && it.binding == binding } ?: return
+        lease.endpoint.mainHand?.hide()
+    }
+
+    fun startMainSurfaceStream(
+        binding: SidecarSessionBinding,
+        surface: android.view.Surface,
+        width: Int,
+        height: Int,
+        fps: Int
+    ): Boolean = callBound("startSurfaceStream", binding) { service ->
+        service.startSurfaceStream(binding.displayId, surface, width, height, fps)
+    }.ok
+
+    fun stopMainSurfaceStream(binding: SidecarSessionBinding) {
+        val lease = mainLease?.takeIf { binding.displayId == 0 && it.binding == binding } ?: return
+        runCatching { lease.endpoint.stopSurfaceStream(binding.displayId) }
+    }
 
     private fun executionService(displayId: Int, mode: RuntimeMode, expected: String): IVirtualSpaceSidecar? =
         if (displayId == 0) mainLease?.takeIf { it.binding.matches(mode, displayId, expected) }?.endpoint

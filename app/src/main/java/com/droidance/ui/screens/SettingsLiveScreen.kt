@@ -4,11 +4,14 @@ package com.droidance.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.provider.Settings
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,26 +20,34 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.droidance.R
 import com.droidance.ui.components.DroidanceDialog
 import com.droidance.ui.icons.DroidanceIcons
 import com.droidance.ui.theme.AppDimensions
+import com.droidance.ui.viewmodel.ComposerModelOption
+import com.droidance.ui.viewmodel.composerModelOptions
 import com.droidance.voice.*
+import com.droidance.voice.skydive.SkydiveAccount
+import com.droidance.voice.skydive.SkydiveAccountProfile
 import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.*
@@ -44,29 +55,49 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 @Composable
-fun SettingsLiveScreen(onBack: () -> Unit) {
+fun SettingsLiveScreen(
+    onBack: () -> Unit,
+    onOpenProviders: () -> Unit = {}
+) {
     val context = LocalContext.current
     val app = context.applicationContext
     val scope = rememberCoroutineScope()
     val writer = remember { Mutex() }
     var settings by remember { mutableStateOf<VoiceSettings?>(null) }
     var menu by remember { mutableStateOf<VoiceKind?>(null) }
+    var pickingModel by remember { mutableStateOf(false) }
     var editor by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableIntStateOf(0) }
     var systemServices by remember { mutableStateOf<Set<VoiceKind>?>(null) }
+    var configuredModels by remember { mutableStateOf<List<ComposerModelOption>>(emptyList()) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         scope.launch {
-            systemServices = withContext(Dispatchers.IO) {
-                VoiceKind.entries.filterTo(mutableSetOf()) {
+            val (services, models) = withContext(Dispatchers.IO) {
+                val avail = VoiceKind.entries.filterTo(mutableSetOf()) {
                     runCatching { systemSpeechAvailable(app, it) }.getOrDefault(false)
                 }
+                val list = runCatching {
+                    val manager = voiceProviders(app)
+                    composerModelOptions(manager.getEnabledConfigs(), manager.presets)
+                }.getOrDefault(emptyList())
+                avail to list
             }
+            systemServices = services
+            configuredModels = models
         }
     }
     var installed by remember { mutableStateOf(emptySet<LocalModel>()) }
     var downloading by remember { mutableStateOf<LocalModel?>(null) }
     var percent by remember { mutableIntStateOf(0) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+    val skydiveProfile by SkydiveAccount.profile.collectAsState()
+    val skydivePendingUrl by SkydiveAccount.pendingUrl.collectAsState()
+    var skydiveSigningIn by remember { mutableStateOf(false) }
+    var skydiveError by remember { mutableStateOf<String?>(null) }
+    var skydiveCallbackText by remember { mutableStateOf("") }
+    var skydiveLoginJob by remember { mutableStateOf<Job?>(null) }
+    var confirmSignOut by remember { mutableStateOf(false) }
+    var pendingSkydiveLogin by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
 
     val window = remember(context) {
         generateSequence(context) { (it as? ContextWrapper)?.baseContext }
@@ -86,6 +117,7 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
                     val directory = app.noBackupFilesDir.resolve(name)
                     if (directory.isDirectory) directory.deleteRecursively()
                 }
+                SkydiveAccount.loadProfile(app)
                 VoiceSettings.read(app) to LocalModel.entries.filterTo(mutableSetOf()) { it.installed(app) }
             }
         }.onSuccess { (saved, available) -> settings = saved; installed = available }
@@ -112,6 +144,7 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
         when {
             editor != null -> editor = null
             menu != null -> menu = null
+            pickingModel -> pickingModel = false
             else -> onBack()
         }
     }
@@ -137,8 +170,6 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
                     val current = checkNotNull(settings)
                     when (model) {
                         LocalModel.SENSE_VOICE -> select(VoiceKind.INPUT, LOCAL_VOICE)
-                        LocalModel.X_ASR_OFFLINE -> save(current.select(VoiceKind.INPUT, X_ASR))
-                        LocalModel.X_ASR_STREAMING -> if (current.inputSource == X_ASR) save(current.copy(xAsrStreaming = true))
                     }
                 }
             } catch (cancel: CancellationException) {
@@ -150,14 +181,100 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
             }
         }
     }
-    BackHandler(enabled = menu != null, onBack = ::back)
+    fun copyToClipboard(url: String) {
+        val clipboard = app.getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Skydive OAuth URL", url))
+        Toast.makeText(app, R.string.skydive_link_copied, Toast.LENGTH_SHORT).show()
+    }
+    fun startSkydiveLogin(switching: Boolean, launchBrowser: Boolean) {
+        if (skydiveSigningIn && launchBrowser) {
+            SkydiveAccount.cancelPendingLogin()
+            skydiveLoginJob?.cancel()
+            skydiveSigningIn = false
+            skydiveCallbackText = ""
+            return
+        }
+        // Reuse the active PKCE session when the user only wants to copy the current link.
+        if (skydiveSigningIn && !launchBrowser) {
+            skydivePendingUrl?.let(::copyToClipboard)
+            return
+        }
+        skydiveError = null
+        skydiveCallbackText = ""
+        skydiveSigningIn = true
+        val hostActivity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>().firstOrNull()
+        val successText = app.getString(R.string.skydive_browser_success)
+        val cancelText = app.getString(R.string.skydive_browser_cancelled)
+        val returnHint = app.getString(R.string.skydive_browser_return)
+        skydiveLoginJob = scope.launch {
+            try {
+                SkydiveAccount.login(
+                    context = app,
+                    activity = hostActivity,
+                    switching = switching,
+                    launchBrowser = launchBrowser,
+                    titleSuccess = successText,
+                    titleCancelled = cancelText,
+                    returnHint = returnHint,
+                    onLinkReady = { url ->
+                        if (!launchBrowser) scope.launch(Dispatchers.Main) { copyToClipboard(url) }
+                    }
+                )
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: SkydiveAccount.LoginError.Cancelled) {
+                skydiveError = app.getString(R.string.skydive_error_cancelled)
+            } catch (_: SkydiveAccount.LoginError.Timeout) {
+                skydiveError = app.getString(R.string.skydive_error_timeout)
+            } catch (_: SkydiveAccount.LoginError.BrowserUnavailable) {
+                skydiveError = app.getString(R.string.skydive_error_browser)
+            } catch (_: SkydiveAccount.LoginError.PortBusy) {
+                skydiveError = app.getString(R.string.skydive_error_port_busy)
+            } catch (failed: SkydiveAccount.LoginError.ExchangeFailed) {
+                skydiveError = app.getString(R.string.skydive_error_exchange, failed.statusCode)
+            } catch (_: Exception) {
+                skydiveError = app.getString(R.string.skydive_error_connection)
+            } finally {
+                skydiveSigningIn = false
+                skydiveCallbackText = ""
+                skydiveLoginJob = null
+            }
+        }
+    }
+    fun requestSkydiveLogin(switching: Boolean, launchBrowser: Boolean) {
+        if (skydiveSigningIn) startSkydiveLogin(switching, launchBrowser)
+        else pendingSkydiveLogin = switching to launchBrowser
+    }
+    fun submitSkydiveCallback() {
+        val accepted = SkydiveAccount.submitManualCallback(skydiveCallbackText)
+        if (accepted) {
+            skydiveError = null
+        } else {
+            skydiveError = app.getString(R.string.skydive_error_callback)
+        }
+    }
+    fun reopenSkydiveBrowser() {
+        val hostActivity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>().firstOrNull()
+        if (!SkydiveAccount.reopenPendingBrowser(app, hostActivity)) {
+            skydiveError = app.getString(R.string.skydive_error_browser)
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (skydiveSigningIn) SkydiveAccount.cancelPendingLogin()
+        }
+    }
+    BackHandler(enabled = menu != null || pickingModel, onBack = ::back)
     SubScreenScaffold(title = stringResource(when {
         editor != null -> R.string.voice_api
         menu == VoiceKind.INPUT -> R.string.voice_asr
         menu == VoiceKind.OUTPUT -> R.string.voice_tts
+        pickingModel -> R.string.live_models_section
         else -> R.string.speech_models_title
     }), onBack = ::back, actions = {
-        if (menu == null) {
+        if (menu == null && !pickingModel) {
             var info by remember { mutableStateOf(false) }
             IconButton(onClick = { info = true }) {
                 Icon(DroidanceIcons.Info, stringResource(R.string.voice_info))
@@ -165,7 +282,7 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
             if (info) DroidanceDialog(
                 onDismissRequest = { info = false },
                 title = stringResource(R.string.voice_info),
-                text = stringResource(R.string.combo_disclosure),
+                text = stringResource(R.string.live_modes_comparison),
                 confirmLabel = stringResource(R.string.common_confirm),
                 onConfirm = { info = false }
             )
@@ -175,17 +292,60 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
         val id = editor
         val current = settings
         val services = systemServices
-        val scroll = key(kind, id) { rememberScrollState() }
+        val scroll = key(kind, id, pickingModel) { rememberScrollState() }
         Column(Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(scroll)
             .padding(top = 10.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (error != 0) Text(stringResource(error), Modifier.padding(horizontal = 16.dp),
                 color = MaterialTheme.colorScheme.error)
             when {
                 current == null || services == null -> if (error == 0) LinearProgressIndicator(Modifier.fillMaxWidth())
-                kind == null -> LiveOverview(current, installed, services, ::save) { menu = it }
+                pickingModel -> LiveModelPicker(
+                    settings = current,
+                    configuredModels = configuredModels,
+                    skydiveProfile = skydiveProfile,
+                    onSelectSkydive = {
+                        save(current.copy(mode = LiveMode.SKYDIVE))
+                        pickingModel = false
+                    },
+                    onSelectModel = { option ->
+                        save(
+                            current.copy(
+                                mode = LiveMode.CUSTOM,
+                                customProviderId = option.providerId,
+                                customModelId = option.modelId
+                            )
+                        )
+                        pickingModel = false
+                    },
+                    onAddMoreModels = onOpenProviders
+                )
+                kind == null -> LiveOverview(
+                    settings = current,
+                    configuredModels = configuredModels,
+                    installed = installed,
+                    systemServices = services,
+                    skydiveProfile = skydiveProfile,
+                    skydiveSigningIn = skydiveSigningIn,
+                    skydivePendingUrl = skydivePendingUrl,
+                    skydiveCallbackText = skydiveCallbackText,
+                    skydiveError = skydiveError,
+                    onOpenModelPicker = { pickingModel = true },
+                    onSignIn = { requestSkydiveLogin(switching = false, launchBrowser = true) },
+                    onCopyLoginLink = { requestSkydiveLogin(switching = skydiveProfile != null, launchBrowser = false) },
+                    onReopenBrowser = ::reopenSkydiveBrowser,
+                    onCallbackTextChange = { skydiveCallbackText = it },
+                    onSubmitCallback = ::submitSkydiveCallback,
+                    onSwitchAccount = { requestSkydiveLogin(switching = true, launchBrowser = false) },
+                    onSelectWorkspace = { workspaceId ->
+                        scope.launch(Dispatchers.IO) { SkydiveAccount.selectWorkspace(app, workspaceId) }
+                    },
+                    onSignOut = { confirmSignOut = true },
+                    save = ::save,
+                    open = { menu = it }
+                )
                 id == null -> VoiceServices(current, kind, installed, kind in services, downloading, percent,
-                    onDownload = ::download, save = ::save,
-                    onSelect = { if (it == X_ASR) save(current.select(kind, it)) else select(kind, it) }, onEdit = { editor = it })
+                    onDownload = ::download,
+                    onSelect = { select(kind, it) }, onEdit = { editor = it })
                 else -> key(id) {
                     SpeechApiEditor(current, kind, id) {
                         save(it)
@@ -196,12 +356,556 @@ fun SettingsLiveScreen(onBack: () -> Unit) {
             }
         }
     }
+    val queuedLogin = pendingSkydiveLogin
+    if (queuedLogin != null) {
+        DroidanceDialog(
+            onDismissRequest = { pendingSkydiveLogin = null },
+            title = stringResource(R.string.skydive_risk_dialog_title),
+            text = stringResource(R.string.skydive_risk_dialog_message),
+            confirmLabel = stringResource(R.string.skydive_risk_dialog_continue),
+            onConfirm = {
+                pendingSkydiveLogin = null
+                startSkydiveLogin(switching = queuedLogin.first, launchBrowser = queuedLogin.second)
+            },
+            dismissLabel = stringResource(R.string.common_cancel)
+        )
+    }
+    if (confirmSignOut) {
+        DroidanceDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = stringResource(R.string.skydive_sign_out_title),
+            text = stringResource(R.string.skydive_sign_out_message),
+            confirmLabel = stringResource(R.string.skydive_sign_out),
+            onConfirm = {
+                confirmSignOut = false
+                skydiveError = null
+                scope.launch(Dispatchers.IO) { SkydiveAccount.signOut(app) }
+            },
+            dismissLabel = stringResource(R.string.common_cancel),
+            onDismiss = { confirmSignOut = false }
+        )
+    }
 }
 
 @Composable
-private fun LiveOverview(settings: VoiceSettings, installed: Set<LocalModel>,
-                         systemServices: Set<VoiceKind>, save: (VoiceSettings) -> Unit,
-                         open: (VoiceKind) -> Unit) {
+private fun LiveSectionHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 20.dp)
+    )
+}
+
+@Composable
+private fun LiveModelOptionRow(
+    title: String,
+    subtitle: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val accent = MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .heightIn(min = AppDimensions.RowMinHeight)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (leading != null) leading()
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (selected) {
+            Icon(DroidanceIcons.Check, contentDescription = null, modifier = Modifier.size(18.dp), tint = accent)
+        }
+    }
+}
+
+@Composable
+private fun LiveModelPicker(
+    settings: VoiceSettings,
+    configuredModels: List<ComposerModelOption>,
+    skydiveProfile: SkydiveAccountProfile?,
+    onSelectSkydive: () -> Unit,
+    onSelectModel: (ComposerModelOption) -> Unit,
+    onAddMoreModels: () -> Unit
+) {
+    val accent = MaterialTheme.colorScheme.onSurface
+    SettingsCardGroup {
+        LiveModelOptionRow(
+            title = stringResource(R.string.live_mode_skydive),
+            subtitle = skydiveProfile?.label?.takeIf { it.isNotBlank() } ?: stringResource(R.string.skydive_experimental_signed_out),
+            leading = {
+                Icon(
+                    DroidanceIcons.Bolt,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                    tint = accent
+                )
+            },
+            selected = settings.mode == LiveMode.SKYDIVE,
+            onClick = onSelectSkydive
+        )
+    }
+
+    LiveSectionHeader(stringResource(R.string.live_models_configured))
+    SettingsCardGroup {
+        val activeMatch = configuredModels.firstOrNull {
+            it.providerId == settings.customProviderId && it.modelId == settings.customModelId
+        }
+        configuredModels.forEachIndexed { index, option ->
+            if (index > 0) SettingsInsetDivider()
+            val selected = settings.mode == LiveMode.CUSTOM && (
+                option == activeMatch || (activeMatch == null && index == 0)
+            )
+            LiveModelOptionRow(
+                title = option.displayName,
+                subtitle = option.providerName,
+                selected = selected,
+                onClick = { onSelectModel(option) }
+            )
+        }
+        if (configuredModels.isNotEmpty()) SettingsInsetDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onAddMoreModels)
+                .heightIn(min = AppDimensions.RowMinHeight)
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(DroidanceIcons.Add, contentDescription = null, modifier = Modifier.size(20.dp), tint = accent)
+            Text(
+                stringResource(R.string.live_add_more_models),
+                style = MaterialTheme.typography.bodyLarge,
+                color = accent,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Icon(
+                DroidanceIcons.ChevronRight,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkydivePendingLinkPanel(
+    callbackText: String,
+    onCallbackTextChange: (String) -> Unit,
+    onSubmitCallback: () -> Unit,
+    onCopyLink: () -> Unit,
+    onReopenBrowser: () -> Unit
+) {
+    SettingsInsetDivider()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onCopyLink,
+                modifier = Modifier.weight(1f).height(38.dp),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp)
+            ) {
+                Text(stringResource(R.string.skydive_copy_link), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            OutlinedButton(
+                onClick = onReopenBrowser,
+                modifier = Modifier.weight(1f).height(38.dp),
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp)
+            ) {
+                Text(stringResource(R.string.skydive_reopen_browser), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = callbackText,
+                onValueChange = onCallbackTextChange,
+                modifier = Modifier.weight(1f),
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        stringResource(R.string.skydive_callback_placeholder),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                },
+                shape = RoundedCornerShape(10.dp),
+                textStyle = MaterialTheme.typography.bodySmall
+            )
+            Button(
+                onClick = onSubmitCallback,
+                enabled = callbackText.isNotBlank(),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.height(50.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp)
+            ) {
+                Text(stringResource(R.string.skydive_verify_callback), maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkydiveSettingsSection(
+    settings: VoiceSettings,
+    profile: SkydiveAccountProfile?,
+    signingIn: Boolean,
+    pendingUrl: String?,
+    callbackText: String,
+    errorText: String?,
+    onSignIn: () -> Unit,
+    onCopyLoginLink: () -> Unit,
+    onReopenBrowser: () -> Unit,
+    onCallbackTextChange: (String) -> Unit,
+    onSubmitCallback: () -> Unit,
+    onSwitchAccount: () -> Unit,
+    onSelectWorkspace: (String) -> Unit,
+    onSignOut: () -> Unit,
+    save: (VoiceSettings) -> Unit
+) {
+    if (profile == null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            DroidanceIcons.Person,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.skydive_account_title),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            stringResource(if (signingIn) R.string.skydive_waiting_browser else R.string.skydive_signed_out),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    stringResource(R.string.skydive_disclosure),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = onSignIn,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (signingIn) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        contentColor = if (signingIn) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.surface
+                    )
+                ) {
+                    if (signingIn) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.common_cancel), fontWeight = FontWeight.Medium)
+                    } else {
+                        Icon(DroidanceIcons.Link, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.skydive_sign_in_browser), fontWeight = FontWeight.Medium)
+                    }
+                }
+                if (pendingUrl == null) {
+                    OutlinedButton(
+                        onClick = onCopyLoginLink,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(stringResource(R.string.skydive_copy_link), fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+            if (pendingUrl != null) {
+                SkydivePendingLinkPanel(
+                    callbackText = callbackText,
+                    onCallbackTextChange = onCallbackTextChange,
+                    onSubmitCallback = onSubmitCallback,
+                    onCopyLink = onCopyLoginLink,
+                    onReopenBrowser = onReopenBrowser
+                )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val initial = profile.label.firstOrNull()?.uppercaseChar()?.toString() ?: "C"
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        initial,
+                        color = MaterialTheme.colorScheme.surface,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            profile.displayName.ifBlank { profile.email.ifBlank { stringResource(R.string.skydive_account_title) } },
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (profile.planType.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    profile.planType.uppercase(),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.4.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                    val subtitle = profile.email.takeIf { it.isNotBlank() && profile.displayName.isNotBlank() }
+                        ?: profile.workspaceName.ifBlank { profile.accountId.orEmpty().take(16) }
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF10B981))
+                )
+            }
+            if (profile.workspaces.size > 1) {
+                profile.workspaces.forEach { ws ->
+                    SettingsInsetDivider(startIndent = 16.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectWorkspace(ws.id) }
+                            .heightIn(min = AppDimensions.RowMinHeight)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(ws.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (ws.role.isNotBlank()) {
+                                Text(
+                                    ws.role,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (ws.id == profile.accountId) {
+                            Icon(DroidanceIcons.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+            SettingsInsetDivider()
+            SettingsNavItem(
+                title = stringResource(R.string.skydive_switch_account),
+                value = if (signingIn) stringResource(R.string.skydive_waiting_browser) else profile.workspaceName.ifBlank { null },
+                icon = DroidanceIcons.Refresh,
+                onClick = onSwitchAccount
+            )
+            if (pendingUrl != null) {
+                SkydivePendingLinkPanel(
+                    callbackText = callbackText,
+                    onCallbackTextChange = onCallbackTextChange,
+                    onSubmitCallback = onSubmitCallback,
+                    onCopyLink = onCopyLoginLink,
+                    onReopenBrowser = onReopenBrowser
+                )
+            }
+            SettingsInsetDivider()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onSignOut)
+                    .heightIn(min = AppDimensions.RowMinHeight)
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    stringResource(R.string.skydive_sign_out),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+
+    if (!errorText.isNullOrBlank()) {
+        Text(
+            errorText,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error
+        )
+    }
+}
+
+@Composable
+private fun LiveOverview(
+    settings: VoiceSettings,
+    configuredModels: List<ComposerModelOption>,
+    installed: Set<LocalModel>,
+    systemServices: Set<VoiceKind>,
+    skydiveProfile: SkydiveAccountProfile?,
+    skydiveSigningIn: Boolean,
+    skydivePendingUrl: String?,
+    skydiveCallbackText: String,
+    skydiveError: String?,
+    onOpenModelPicker: () -> Unit,
+    onSignIn: () -> Unit,
+    onCopyLoginLink: () -> Unit,
+    onReopenBrowser: () -> Unit,
+    onCallbackTextChange: (String) -> Unit,
+    onSubmitCallback: () -> Unit,
+    onSwitchAccount: () -> Unit,
+    onSelectWorkspace: (String) -> Unit,
+    onSignOut: () -> Unit,
+    save: (VoiceSettings) -> Unit,
+    open: (VoiceKind) -> Unit
+) {
+    val activeModelLabel = if (settings.mode == LiveMode.SKYDIVE) {
+        stringResource(R.string.live_mode_skydive)
+    } else {
+        configuredModels.firstOrNull {
+            it.providerId == settings.customProviderId && it.modelId == settings.customModelId
+        }?.displayName
+            ?: configuredModels.firstOrNull()?.displayName
+            ?: stringResource(R.string.speech_models_none)
+    }
+    val modelDotColor = if (settings.mode == LiveMode.SKYDIVE) {
+        if (skydiveProfile != null) Color(0xFF10B981)
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    } else null
+
+    SettingsCardGroup {
+        SettingsNavItem(
+            title = stringResource(R.string.live_models_section),
+            value = activeModelLabel,
+            valueLeadingDotColor = modelDotColor,
+            icon = if (settings.mode == LiveMode.SKYDIVE) DroidanceIcons.Bolt else DroidanceIcons.Bot,
+            onClick = onOpenModelPicker
+        )
+    }
+    if (settings.mode == LiveMode.SKYDIVE) {
+        SettingsCardGroup {
+            SkydiveSettingsSection(
+                settings = settings,
+                profile = skydiveProfile,
+                signingIn = skydiveSigningIn,
+                pendingUrl = skydivePendingUrl,
+                callbackText = skydiveCallbackText,
+                errorText = skydiveError,
+                onSignIn = onSignIn,
+                onCopyLoginLink = onCopyLoginLink,
+                onReopenBrowser = onReopenBrowser,
+                onCallbackTextChange = onCallbackTextChange,
+                onSubmitCallback = onSubmitCallback,
+                onSwitchAccount = onSwitchAccount,
+                onSelectWorkspace = onSelectWorkspace,
+                onSignOut = onSignOut,
+                save = save
+            )
+        }
+    }
+    LiveSectionHeader(stringResource(R.string.live_voice_section))
+    // Shared voice configuration (ASR, TTS, speed, interrupt, reply readout) for all models.
     SettingsCardGroup {
         VoiceKind.entries.forEach { kind ->
             val input = kind == VoiceKind.INPUT
@@ -213,7 +917,6 @@ private fun LiveOverview(settings: VoiceSettings, installed: Set<LocalModel>,
                     stringResource(if (kind in systemServices) R.string.voice_system else R.string.voice_system_missing)
                 }
                 LOCAL_VOICE -> stringResource(if (LocalModel.SENSE_VOICE in installed) R.string.voice_local else R.string.voice_not_downloaded)
-                X_ASR -> stringResource(if (LocalModel.X_ASR_OFFLINE in installed) R.string.voice_x_asr else R.string.voice_not_downloaded)
                 else -> settings.apiLabel(kind, id)
             }
             SettingsNavItem(title = stringResource(if (input) R.string.voice_asr else R.string.voice_tts),
@@ -221,16 +924,24 @@ private fun LiveOverview(settings: VoiceSettings, installed: Set<LocalModel>,
                 onClick = { open(kind) })
         }
     }
+    val isSkydive = settings.mode == LiveMode.SKYDIVE
     val ready = when {
         settings.systemPlayback -> VoiceKind.OUTPUT in systemServices
         else -> settings.playback != null
     }
+    val activeSpeed = if (isSkydive) settings.skydiveSystemSpeed else settings.playbackSpeed
+    val activeReadReplies = if (isSkydive) settings.skydiveReadReplies else settings.readReplies
+    val previewSettings = if (isSkydive) settings.copy(systemSpeed = settings.skydiveSystemSpeed) else settings
     SettingsCardGroup {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.weight(1f)) { SpeedControl(settings.playbackSpeed) { save(settings.withSpeed(it)) } }
-            key(settings) {
-                PreviewButton(settings.takeIf { ready }, onMissing = { open(VoiceKind.OUTPUT) })
+            Box(Modifier.weight(1f)) {
+                SpeedControl(activeSpeed) { speed ->
+                    save(if (isSkydive) settings.copy(skydiveSystemSpeed = speed) else settings.withSpeed(speed))
+                }
+            }
+            key(previewSettings) {
+                PreviewButton(previewSettings.takeIf { ready }, onMissing = { open(VoiceKind.OUTPUT) })
             }
         }
     }
@@ -239,9 +950,14 @@ private fun LiveOverview(settings: VoiceSettings, installed: Set<LocalModel>,
             save(settings.copy(allowInterrupt = !settings.allowInterrupt))
         }
         SettingsInsetDivider()
-        SettingsSwitchItem(stringResource(R.string.voice_read_replies), checked = settings.readReplies) {
-            if (ready || settings.readReplies) save(settings.copy(readReplies = !settings.readReplies))
-            else open(VoiceKind.OUTPUT)
+        SettingsSwitchItem(stringResource(R.string.voice_read_replies), checked = activeReadReplies) {
+            if (isSkydive) {
+                save(settings.copy(skydiveReadReplies = !settings.skydiveReadReplies))
+            } else if (ready || settings.readReplies) {
+                save(settings.copy(readReplies = !settings.readReplies))
+            } else {
+                open(VoiceKind.OUTPUT)
+            }
         }
     }
 }
@@ -305,7 +1021,6 @@ private fun LocalPackRow(model: LocalModel, title: Int, subtitle: Int?, selected
 @Composable
 private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: Set<LocalModel>, systemAvailable: Boolean,
                           downloading: LocalModel?, percent: Int, onDownload: (LocalModel) -> Unit,
-                          save: (VoiceSettings) -> Unit,
                           onSelect: (String) -> Unit, onEdit: (String) -> Unit) {
     val input = kind == VoiceKind.INPUT
     val accent = MaterialTheme.colorScheme.onSurface
@@ -314,11 +1029,6 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: S
             LocalPackRow(LocalModel.SENSE_VOICE, R.string.voice_local, R.string.voice_offline,
                 settings.localModel == LocalModel.SENSE_VOICE, installed, downloading, percent, onDownload) {
                 onSelect(LOCAL_VOICE)
-            }
-            SettingsInsetDivider()
-            LocalPackRow(LocalModel.X_ASR_OFFLINE, R.string.voice_x_asr, R.string.voice_bilingual,
-                settings.inputSource == X_ASR, installed, downloading, percent, onDownload) {
-                onSelect(X_ASR)
             }
         } else {
             Row(Modifier.fillMaxWidth().clickable(enabled = systemAvailable) {
@@ -352,60 +1062,6 @@ private fun VoiceServices(settings: VoiceSettings, kind: VoiceKind, installed: S
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(DroidanceIcons.Add, null, Modifier.size(20.dp), tint = accent)
             Text(stringResource(R.string.voice_add_api), color = accent)
-        }
-    }
-    if (input && settings.inputSource == X_ASR && LocalModel.X_ASR_OFFLINE in installed) {
-        SettingsCardGroup {
-            val streaming = LocalModel.X_ASR_STREAMING
-            if (streaming in installed) {
-                SettingsSwitchItem(stringResource(R.string.voice_local_streaming), checked = settings.xAsrStreaming) {
-                    save(settings.copy(xAsrStreaming = !settings.xAsrStreaming))
-                }
-            } else {
-                LocalPackRow(streaming, R.string.voice_local_streaming, null, false,
-                    installed, downloading, percent, onDownload) {}
-            }
-            SettingsInsetDivider()
-            var editing by remember { mutableStateOf(false) }
-            Text(stringResource(R.string.voice_hotwords), Modifier.fillMaxWidth()
-                .clickable { editing = true }.padding(16.dp))
-            if (editing) {
-                var value by remember { mutableStateOf(settings.xAsrHotwords) }
-                val context = LocalContext.current
-                val vocabulary by produceState<Set<String>?>(null, context) {
-                    this.value = withContext(Dispatchers.IO) {
-                        try { LocalModel.X_ASR_OFFLINE.vocabulary(context) } catch (_: java.io.IOException) { emptySet() }
-                    }
-                }
-                val valid = remember(value, vocabulary) {
-                    val phrases = value.lines().map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-                    val tokens = vocabulary
-                    phrases.isEmpty() || (tokens != null && phrases.size <= 64 &&
-                        encodeHotwords(value, tokens).split('/').count { it.isNotEmpty() } == phrases.size)
-                }
-                AlertDialog(onDismissRequest = { editing = false },
-                    title = { Text(stringResource(R.string.voice_hotwords)) },
-                    text = {
-                        Column {
-                            OutlinedTextField(value, { value = it }, minLines = 3, maxLines = 6,
-                                isError = !valid && vocabulary != null,
-                                placeholder = { Text(stringResource(R.string.voice_hotwords_hint)) })
-                            if (!valid && vocabulary != null) Text(stringResource(R.string.voice_hotwords_invalid),
-                                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            save(settings.copy(xAsrHotwords = value.trim()))
-                            editing = false
-                        }, enabled = valid) {
-                            Text(stringResource(R.string.common_confirm))
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { editing = false }) { Text(stringResource(R.string.common_cancel)) }
-                    })
-            }
         }
     }
     if (input && (settings.localModel?.let { it in installed } ?: (settings.recognition != null))) key(settings) {

@@ -226,11 +226,10 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
                 launch {
                     combine(
                         agentRuntime.currentTaskTitle,
-                        agentRuntime.currentAction,
                         agentRuntime.state,
                         agentRuntime.manualTakeoverAvailable,
                         agentRuntime.isMobileUseTaskActive
-                    ) { _, _, _, _, _ -> Unit }
+                    ) { _, _, _, _ -> Unit }
                         .collect {
                             refreshControlState()
                             markIslandActive()
@@ -617,7 +616,7 @@ class VirtualSpaceViewerActivity : AppCompatActivity() {
         islandView.render(
             label = RuntimeIslandPresentation.label(this, presentationState, agentRuntime.currentTaskTitle.value),
             manual = manual, teaching = teaching, state = presentationState,
-            progressText = agentRuntime.currentAction.value,
+            taskTitle = agentRuntime.currentTaskTitle.value,
             plan = agentRuntime.taskPlan.value.takeIf { active }.orEmpty()
         )
         islandView.post { applyIslandOffset(islandDragOffsetPx) }

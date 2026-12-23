@@ -30,25 +30,74 @@ class VoiceInput(private val context: Context) : AutoCloseable {
         recording = capture
         job = CoroutineScope(Dispatchers.Main).launch {
             val words = try {
-                val settings = withContext(Dispatchers.IO) { VoiceSettings.read(context) }
+                val baseSettings = withContext(Dispatchers.IO) { VoiceSettings.read(context) }
+                val settings = withContext(Dispatchers.IO) {
+                    val configuredReady = baseSettings.inputReady(context)
+                    when {
+                        configuredReady -> baseSettings
+                        LocalModel.SENSE_VOICE.installed(context) -> baseSettings.copy(inputSource = LOCAL_VOICE)
+                        else -> baseSettings
+                    }
+                }
                 val stream = settings.recognition
-                if (settings.localModel != null) {
+                if (settings.localModel != null && settings.localModel?.installed(context) == true) {
                     coroutineScope {
-                        val result = CompletableDeferred<String>()
-                        val captureJob = launch(Dispatchers.IO) {
-                            recognizeLocally(context, settings, LiveAudio()::recordLocal,
-                                ready = {}, onSpeech = { launch(Dispatchers.Main) { onLevel(1f) } },
-                                onQuiet = {}, partial = null, onEmpty = { result.complete("") },
-                                stop = { stop.isCompleted }) {
-                                result.complete(it)
+                        val collected = StringBuilder()
+                        var lastPartial = ""
+                        val speaking = java.util.concurrent.atomic.AtomicBoolean(false)
+                        val pulseJob = launch(Dispatchers.Main) {
+                            while (isActive && !stop.isCompleted) {
+                                onLevel(if (speaking.get()) (0.45f + (System.currentTimeMillis() % 400) / 800f).coerceIn(0f, 1f) else 0.08f)
+                                delay(90L)
                             }
-                            result.complete("")
+                        }
+                        val captureJob = launch(Dispatchers.IO) {
+                            recognizeLocally(
+                                context = context,
+                                settings = settings,
+                                capture = LiveAudio()::recordLocal,
+                                ready = {},
+                                onSpeech = { speaking.set(true) },
+                                onQuiet = { speaking.set(false) },
+                                partial = { draft ->
+                                    val clean = draft.trim()
+                                    if (clean.isNotEmpty()) {
+                                        lastPartial = clean
+                                        val preview = if (collected.isEmpty()) clean else "$collected $clean"
+                                        launch(Dispatchers.Main) { onPartial(preview) }
+                                    }
+                                },
+                                onEmpty = {},
+                                stop = { stop.isCompleted }
+                            ) { segment ->
+                                val clean = segment.trim()
+                                if (clean.isNotEmpty()) {
+                                    lastPartial = ""
+                                    if (collected.isNotEmpty()) collected.append(' ')
+                                    collected.append(clean)
+                                    val preview = collected.toString()
+                                    launch(Dispatchers.Main) { onPartial(preview) }
+                                }
+                            }
                         }
                         try {
-                            withTimeoutOrNull(30_000) { result.await() }.orEmpty()
+                            withTimeoutOrNull(35_000) {
+                                // Stop immediately when user taps OK, giving the decoder a short drain window
+                                // so the mic never stays open and confirmed text lands right into the composer.
+                                val stopWaiter = launch { stop.await() }
+                                while (captureJob.isActive && !stop.isCompleted) {
+                                    delay(50L)
+                                }
+                                stopWaiter.cancel()
+                                if (captureJob.isActive) {
+                                    withTimeoutOrNull(1_200L) { captureJob.join() }
+                                }
+                            }
                         } finally {
+                            pulseJob.cancel()
                             captureJob.cancelAndJoin()
                         }
+                        collected.toString().trim().ifBlank { lastPartial }
                     }
                 } else if (settings.streamProvider != null && stream != null) {
                     dictate(checkNotNull(settings.streamProvider), stream, stop, onPartial, onLevel)
@@ -75,7 +124,11 @@ class VoiceInput(private val context: Context) : AutoCloseable {
     private suspend fun dictate(provider: AsrProvider, endpoint: SpeechEndpoint, stop: Deferred<Unit>,
                                 partial: (String) -> Unit, level: (Float) -> Unit): String = coroutineScope {
         val final = CompletableDeferred<String>()
-        val speech = StreamSpeech(provider, endpoint, partial, { final.complete(it) })
+        var latestDraft = ""
+        val speech = StreamSpeech(provider, endpoint, { draft ->
+            partial(draft)
+            if (draft.isNotBlank()) latestDraft = draft.trim()
+        }, { final.complete(it) })
         val session = launch {
             speech.run {
                 val mic = launch(Dispatchers.IO) {
@@ -86,16 +139,16 @@ class VoiceInput(private val context: Context) : AutoCloseable {
                 launch(Dispatchers.IO) {
                     stop.await()
                     mic.cancelAndJoin()
-                    // Flush buffered speech without submitting an interim transcript.
+                    // Flush trailing speech briefly, then immediately return confirmed or partial text.
                     val silence = ByteArray(3200)
-                    repeat(12) { speech.send(silence); delay(100) }
-                    delay(1500)
+                    repeat(4) { speech.send(silence); delay(60) }
+                    delay(450)
                     final.complete("")
                 }
             }
         }
         try {
-            withTimeoutOrNull(30_000) { final.await() }.orEmpty()
+            withTimeoutOrNull(30_000) { final.await() }.orEmpty().ifBlank { latestDraft }
         } finally {
             session.cancel()
         }

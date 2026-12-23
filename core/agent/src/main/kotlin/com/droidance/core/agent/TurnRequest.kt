@@ -38,7 +38,8 @@ data class TurnRequest(
     val modelPlan: ModelStreamPlan? = null,
     val executionSpace: ExecutionSpace? = null,
     val requestedSkills: List<RequestedSkill> = emptyList(),
-    val speakReply: Boolean = false
+    val speakReply: Boolean = false,
+    val continuedFromTurnId: String? = null
 ) {
     val userText: String get() = rawText
 

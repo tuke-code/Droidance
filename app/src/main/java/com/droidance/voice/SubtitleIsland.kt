@@ -15,6 +15,7 @@ import android.view.*
 import android.widget.*
 import androidx.core.view.ViewCompat
 import com.droidance.R
+import com.droidance.core.agent.tools.NotesTool
 import com.droidance.ui.mascot.*
 import com.droidance.ui.overlay.RuntimeIslandActivityPainter
 import com.droidance.ui.overlay.RuntimeIslandStyle
@@ -38,6 +39,11 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
     private val equalizer = EqualizerView(context)
     private val divider = View(context)
     private val transcript = TextView(context)
+    private val stage = TextView(context)
+    private val planList = LinearLayout(context)
+    private val planScroll = ScrollView(context)
+    private var plan = emptyList<NotesTool.PlanStep>()
+    private var planExpanded = false
     val caption = TextView(context)
     val mic = ImageButton(context)
     val sound = ImageButton(context)
@@ -52,6 +58,8 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
     private var taskTitle = ""
     private var liveTaskTitle = ""
     private var progressText = ""
+    private var liveStageText = ""
+    private var liveStageColor = RuntimeIslandStyle.TEXT_SUBTITLE
     private var updatingCaption = false
 
     init {
@@ -121,19 +129,21 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
 
         transcript.textSize = 12f
         transcript.setTextColor(RuntimeIslandStyle.TEXT_SECONDARY)
-        transcript.setSingleLine()
-        transcript.ellipsize = TextUtils.TruncateAt.START
+        transcript.setLineSpacing(dpF(1.5f), 1f)
+        transcript.maxLines = 3
+        transcript.ellipsize = TextUtils.TruncateAt.END
         transcript.setPadding(dp(14), dp(7), dp(14), dp(4))
         transcript.visibility = GONE
 
         caption.textSize = if (live) 13f else RuntimeIslandStyle.PROGRESS_TEXT_SP
         caption.setTextColor(if (live) RuntimeIslandStyle.TEXT_SUBTITLE else RuntimeIslandStyle.TEXT_PROGRESS)
         caption.setLineSpacing(dpF(2f), 1f)
+        caption.minLines = 2
         caption.maxLines = 2
         caption.ellipsize = TextUtils.TruncateAt.END
         caption.setPadding(dp(14), dp(if (live) 9 else 8), dp(14), dp(if (live) 12 else 10))
         caption.filterTouchesWhenObscured = true
-        caption.visibility = GONE
+        caption.visibility = VISIBLE
         caption.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -151,24 +161,116 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
             marginStart = dp(14)
             marginEnd = dp(14)
         })
-        if (live) addView(transcript, LayoutParams(-1, -2))
+        if (live) {
+            stage.textSize = RuntimeIslandStyle.PROGRESS_TEXT_SP
+            stage.setTextColor(RuntimeIslandStyle.TEXT_PRIMARY)
+            stage.setPaddingRelative(dp(14), dp(6), dp(14), dp(6))
+            stage.minHeight = dp(40)
+            stage.gravity = Gravity.CENTER_VERTICAL
+            stage.maxLines = 2
+            stage.ellipsize = TextUtils.TruncateAt.END
+            stage.filterTouchesWhenObscured = true
+            stage.visibility = GONE
+            stage.setOnClickListener {
+                planExpanded = !planExpanded
+                renderPlan()
+                syncCaptionVisibility()
+                changed()
+            }
+            planList.orientation = VERTICAL
+            planScroll.visibility = GONE
+            planScroll.addView(planList, FrameLayout.LayoutParams(-1, -2))
+            addView(stage, LayoutParams(-1, -2))
+            addView(planScroll, LayoutParams(-1, 0))
+            addView(transcript, LayoutParams(-1, -2))
+        }
         addView(caption, LayoutParams(-1, -2))
     }
 
     fun showCaption(text: String) {
-        if (caption.text?.toString() == text) return
-        caption.text = text
+        if (!live) {
+            if (caption.text?.toString() == text) return
+            caption.text = text
+            syncCaptionVisibility()
+            changed()
+            return
+        }
+        val clean = text.trim()
+        if (liveStageText == clean && liveStageColor == RuntimeIslandStyle.TEXT_SUBTITLE) return
+        liveStageText = clean
+        liveStageColor = RuntimeIslandStyle.TEXT_SUBTITLE
+        syncCaptionVisibility()
+        changed()
+    }
+
+    /** Renders a single calm line/two-line message in the fixed bottom stage without collapsing. */
+    fun showStage(text: String, primary: Boolean = false, secondary: Boolean = false) {
+        if (!live) return
+        val clean = text.trim()
+        val color = when {
+            primary -> RuntimeIslandStyle.TEXT_PRIMARY
+            secondary -> RuntimeIslandStyle.TEXT_SECONDARY
+            else -> RuntimeIslandStyle.TEXT_SUBTITLE
+        }
+        if (liveStageText == clean && liveStageColor == color) return
+        liveStageText = clean
+        liveStageColor = color
         syncCaptionVisibility()
         changed()
     }
 
     fun showTranscript(text: String) {
-        if (!live || transcript.text?.toString() == text) return
-        transcript.text = text
-        transcript.visibility = if (text.isBlank()) GONE else VISIBLE
+        if (!live) return
+        // Keep the capsule strictly two layers (header + fixed 2-line stage).
+        // LiveService maps user transcript into showStage(...) when no reply is active.
+        transcript.visibility = GONE
+    }
+
+    fun showPlan(steps: List<NotesTool.PlanStep>) {
+        if (!live || plan == steps) return
+        plan = steps
+        if (plan.isEmpty()) planExpanded = false
+        planList.removeAllViews()
+        for (step in plan) {
+            val (glyph, status, color) = when (step.status) {
+                "done" -> Triple("✓", R.string.runtime_stage_done, RuntimeIslandStyle.TEXT_SECONDARY)
+                "in_progress" -> Triple("●", R.string.runtime_stage_active, RuntimeIslandStyle.TEXT_PRIMARY)
+                "failed" -> Triple("!", R.string.runtime_stage_blocked, RuntimeIslandStyle.AMBER)
+                else -> Triple("○", R.string.runtime_stage_pending, RuntimeIslandStyle.TEXT_SECONDARY)
+            }
+            planList.addView(TextView(context).apply {
+                text = "$glyph  ${step.step}"
+                contentDescription = context.getString(status, step.step)
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(color)
+                textSize = RuntimeIslandStyle.PROGRESS_TEXT_SP
+                setPaddingRelative(dp(14), 0, dp(14), 0)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }, LayoutParams(-1, dp(36)))
+        }
+        renderPlan()
         syncCaptionVisibility()
         changed()
     }
+
+    private fun renderPlan() {
+        val current = plan.firstOrNull { it.status == "in_progress" }
+            ?: plan.firstOrNull { it.status == "failed" }
+            ?: plan.firstOrNull { it.status == "pending" }
+            ?: plan.lastOrNull()
+        stage.visibility = if (current == null) GONE else VISIBLE
+        stage.text = current?.let { "${it.step}  ${if (planExpanded) "⌄" else "›"}" }
+        stage.contentDescription = current?.let {
+            context.getString(if (planExpanded) R.string.runtime_hide_plan else R.string.runtime_show_plan, it.step)
+        }
+        val rows = if (planExpanded) plan.size.coerceAtMost(4) else 0
+        planScroll.visibility = if (rows > 0) VISIBLE else GONE
+        planScroll.layoutParams = planScroll.layoutParams.apply { height = dp(36) * rows }
+    }
+
+    fun acceptsPlanScroll(x: Float, y: Float) = planScroll.visibility == VISIBLE &&
+        x >= planScroll.left && x < planScroll.right && y >= planScroll.top && y < planScroll.bottom
 
     /** Updates the bottom progress line on the non-voice main-screen capsule. */
     fun setProgress(text: String) {
@@ -239,7 +341,8 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         paused: Boolean,
         state: Int,
         manualControl: Boolean = false,
-        liveTaskTitle: String = ""
+        liveTaskTitle: String = "",
+        showSound: Boolean = true
     ) {
         currentPaused = paused
         currentListening = listening
@@ -268,7 +371,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         }
         if (live) {
             mic.visibility = VISIBLE
-            sound.visibility = VISIBLE
+            sound.visibility = if (showSound) VISIBLE else GONE
             resume.visibility = if (manualControl) VISIBLE else GONE
             icon(
                 mic,
@@ -356,26 +459,30 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
 
     private fun syncCaptionVisibility() {
         if (live) {
-            val hasText = !caption.text.isNullOrBlank()
-            caption.visibility = if (hasText) VISIBLE else GONE
-            divider.visibility = if (hasText || transcript.visibility == VISIBLE) VISIBLE else GONE
-            caption.setTextColor(RuntimeIslandStyle.TEXT_SUBTITLE)
+            val target = liveStageText.ifBlank { context.getString(R.string.island_hint_listening) }
+            val color = if (liveStageText.isBlank()) RuntimeIslandStyle.TEXT_SECONDARY else liveStageColor
+            if (caption.text?.toString() != target) {
+                updatingCaption = true
+                try { caption.text = target } finally { updatingCaption = false }
+            }
+            caption.visibility = VISIBLE
+            divider.visibility = VISIBLE
+            caption.setTextColor(color)
             return
         }
         val bottomText = when {
             progressText.isNotBlank() -> progressText
-            currentPaused -> taskTitle.trim()
-            else -> ""
+            currentPaused -> context.getString(R.string.island_hint_paused)
+            else -> context.getString(R.string.island_hint_working)
         }
         if (caption.text?.toString() != bottomText) {
             updatingCaption = true
             try { caption.text = bottomText } finally { updatingCaption = false }
         }
-        val showDrawer = bottomText.isNotBlank()
-        caption.visibility = if (showDrawer) VISIBLE else GONE
-        divider.visibility = if (showDrawer) VISIBLE else GONE
+        caption.visibility = VISIBLE
+        divider.visibility = VISIBLE
         caption.setTextColor(
-            if (currentPaused && progressText.isBlank()) RuntimeIslandStyle.TEXT_SECONDARY
+            if (progressText.isBlank()) RuntimeIslandStyle.TEXT_SECONDARY
             else RuntimeIslandStyle.TEXT_PROGRESS
         )
     }
@@ -496,6 +603,7 @@ internal class SubtitleIsland(context: Context, val live: Boolean) : LinearLayou
         const val BUTTON_INSET_H_DP = 4
         const val BUTTON_INSET_V_DP = 6
         const val BUTTON_END_PADDING_DP = 2
+        const val MAX_TRANSCRIPT_CHARS = 96
 
         const val COLOR_EQ_CYAN = 0xFF5AC8FA.toInt()
         const val COLOR_EQ_VIOLET = 0xFF9A8CFF.toInt()

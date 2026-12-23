@@ -38,9 +38,12 @@ data class ObservationEnvelope(
     val modelImageBytes: ByteArray? = null,
     /** Pre-computed luminance signature paired with [nativeVisualFingerprint] from one decode pass. */
     val nativeChangeSignature: com.droidance.core.agent.ScreenChangeSignature? = null,
-    /** Normalized 0..1000 landing point of the last tap when a hollow red crosshair is drawn on the model frame. */
+    /** Public image coordinates for the landing point of the last tap when a hollow red crosshair is drawn on the model frame. */
     val lastTapMarker: Pair<Int, Int>? = null
 )
+
+/** Derived from the current full frame. No independent coordinate binding or observation ID. */
+data class TapDetail(val facts: String, val imageBase64: String)
 
 class ObservationEnvelopeStore {
     class CaptureToken internal constructor(
@@ -161,6 +164,22 @@ class ObservationEnvelopeStore {
         val value = peek(executionId, backendSessionId, displayId) ?: return null
         pending = null
         return value
+    }
+
+    @Synchronized
+    fun rebindExecution(
+        previousExecutionId: String,
+        nextExecutionId: String,
+        backendSessionId: String,
+        displayId: Int
+    ) {
+        if (previousExecutionId == nextExecutionId) return
+        pending = pending?.let { current ->
+            if (current.executionId == previousExecutionId &&
+                current.backendSessionId == backendSessionId &&
+                current.displayId == displayId
+            ) current.copy(executionId = nextExecutionId) else current
+        }
     }
 
     @Synchronized

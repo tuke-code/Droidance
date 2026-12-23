@@ -58,11 +58,15 @@ android {
         targetSdk = 35
         resourceConfigurations += listOf("en", "zh")
         buildConfigField("String", "UPDATE_REPOSITORY", "\"$updateRepository\"")
-        versionCode = 22
-        versionName = "0.5.1"
+        versionCode = 23
+        versionName = "0.6.0"
 
         testInstrumentationRunner = providers.gradleProperty("droidanceTestRunner")
             .getOrElse("androidx.test.runner.AndroidJUnitRunner")
+
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
 
     buildTypes {
@@ -109,7 +113,12 @@ android {
             // 16 KB 页大小设备兼容性：.so 文件以未压缩方式内嵌，确保页对齐生效
             useLegacyPackaging = false
             // x86 has no libadb pairing binary. Keep the same supported ABI set.
-            excludes += setOf("lib/x86/libconscrypt_jni.so", "lib/x86/libsherpa-onnx-jni.so", "lib/x86/libonnxruntime.so")
+            excludes += setOf(
+                "lib/x86/libconscrypt_jni.so",
+                "lib/x86/libsherpa-onnx-jni.so",
+                "lib/x86/libonnxruntime.so",
+                "lib/x86/libjingle_peerconnection_so.so"
+            )
         }
         resources {
             // Retain each dependency's original license and notice when paths collide.
@@ -223,6 +232,10 @@ dependencies {
     // HTTP transport
     implementation(libs.okhttp)
 
+    // Skydive live media & browser OAuth
+    implementation(libs.androidx.browser)
+    implementation(libs.webrtc.android)
+
     // Room 数据库
     implementation(libs.room.runtime)
 
@@ -243,6 +256,7 @@ dependencies {
     implementation(libs.markdown.renderer.m3)
 
     testImplementation(libs.junit)
+    testImplementation(libs.org.json)
     testImplementation(testFixtures(project(":core:agent")))
     testImplementation(testFixtures(project(":core:model")))
     androidTestImplementation(testFixtures(project(":core:agent")))

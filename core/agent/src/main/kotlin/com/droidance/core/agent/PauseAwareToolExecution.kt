@@ -44,8 +44,9 @@ class UserSteerSignal private constructor(private val pending: StateFlow<Boolean
     private val cancellation = UserSteerCancellation()
 
     suspend fun ensureCurrent() {
-        currentCoroutineContext()[LiveInput]?.awaitQuiet()
-        if (pending.value) throw cancellation
+        val live = currentCoroutineContext()[LiveInput]
+        live?.awaitQuiet()
+        if (pending.value || live?.observationRefreshPending?.get() == true) throw cancellation
     }
 
     companion object Key : kotlin.coroutines.CoroutineContext.Key<UserSteerSignal> {

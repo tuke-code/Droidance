@@ -21,7 +21,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -32,9 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.droidance.R
 import com.droidance.ui.icons.DroidanceIcons
-import com.droidance.ui.theme.AccentBlue
 import com.droidance.ui.theme.LocalAppMotionEnabled
-import com.droidance.ui.theme.StatusSuccess
 
 /** The last published checklist stays available in history, with no live indicator. */
 @Composable
@@ -71,12 +68,12 @@ internal fun TaskPlanStepper(
                     contentAlignment = Alignment.Center) {
                     when (step.status) {
                         TaskPlanStepStatus.DONE -> Icon(
-                            DroidanceIcons.Check, contentDescription = null, tint = Color.White,
-                            modifier = Modifier.background(StatusSuccess, CircleShape).padding(2.dp)
+                            DroidanceIcons.Check, contentDescription = null, tint = colors.surface,
+                            modifier = Modifier.background(colors.onSurfaceVariant, CircleShape).padding(2.dp)
                         )
                         TaskPlanStepStatus.FAILED -> Icon(
-                            DroidanceIcons.Close, contentDescription = null, tint = colors.error,
-                            modifier = Modifier.background(colors.errorContainer, CircleShape).padding(2.dp)
+                            DroidanceIcons.Close, contentDescription = null, tint = colors.onSurface,
+                            modifier = Modifier.background(colors.onSurface.copy(alpha = 0.14f), CircleShape).padding(2.dp)
                         )
                         TaskPlanStepStatus.PENDING ->
                             Box(Modifier.size(14.dp).border(1.dp, colors.outline, CircleShape))
@@ -96,8 +93,7 @@ internal fun TaskPlanStepper(
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.sp),
                     fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                     color = when (step.status) {
-                        TaskPlanStepStatus.IN_PROGRESS -> colors.onSurface
-                        TaskPlanStepStatus.FAILED -> colors.error
+                        TaskPlanStepStatus.IN_PROGRESS, TaskPlanStepStatus.FAILED -> colors.onSurface
                         else -> colors.onSurfaceVariant
                     }
                 )

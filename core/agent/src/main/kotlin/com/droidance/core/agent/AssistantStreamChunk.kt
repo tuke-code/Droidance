@@ -10,6 +10,6 @@ data class AssistantStreamChunk(
     val text: String,
     val roundId: String?,
     val liveReport: Boolean = false,
-    val liveStage: Boolean = false,
+    val liveReportComplete: Boolean = false,
     val liveProgress: Boolean = false
 )

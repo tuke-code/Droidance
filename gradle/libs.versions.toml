@@ -32,9 +32,13 @@ androidxTestExt = "1.2.1"
 androidxTestRunner = "1.6.2"
 shizuku = "13.1.5"
 conscrypt = "2.10.0"
+browser = "1.8.0"
+webrtc = "150.7871.10"
 
 [libraries]
 conscrypt-android = { module = "org.conscrypt:conscrypt-android", version.ref = "conscrypt" }
+androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
+webrtc-android = { module = "io.github.webrtc-sdk:android", version.ref = "webrtc" }
 shizuku-api = { module = "dev.rikka.shizuku:api", version.ref = "shizuku" }
 shizuku-provider = { module = "dev.rikka.shizuku:provider", version.ref = "shizuku" }
 # AndroidX 核心

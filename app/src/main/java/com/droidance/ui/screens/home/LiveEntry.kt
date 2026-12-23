@@ -9,15 +9,16 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
 import com.droidance.R
 import com.droidance.ui.components.DroidanceDialog
-import com.droidance.voice.LiveService
-import com.droidance.voice.voiceProviders
 import com.droidance.ui.viewmodel.ComposerModelOption
+import com.droidance.voice.LiveMode
+import com.droidance.voice.LiveService
 import com.droidance.voice.VoiceSettings
+import com.droidance.voice.voiceProviders
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -75,6 +76,11 @@ internal fun LiveEntry(
         if (saved == null) {
             close()
             onOpenSettings()
+            return@LaunchedEffect
+        }
+        if (saved.mode == LiveMode.SKYDIVE) {
+            // Skydive streams display 0 through the Droidance Shell sidecar — no MediaProjection prompt needed.
+            requestMicrophone(LiveStart(saved.route, model = null))
             return@LaunchedEffect
         }
         // Resolve against the same provider store used by LiveService, independent of picker refreshes.

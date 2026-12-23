@@ -122,5 +122,5 @@ internal fun ExecutionOutcomeSummary(record: ExecutionCallRecord) {
     Text(text, modifier = Modifier.testTag("execution-outcome:${record.activity.callId}"),
         style = MaterialTheme.typography.bodySmall,
         color = if (outcome.status == ToolExecutionStatus.CANCELED) MaterialTheme.colorScheme.onSurfaceVariant
-            else MaterialTheme.colorScheme.error)
+            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f))
 }

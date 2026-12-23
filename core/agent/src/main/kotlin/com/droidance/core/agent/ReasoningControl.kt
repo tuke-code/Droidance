@@ -20,7 +20,7 @@ data class ReasoningControlPolicy(
     val focusedRoundMinimumEffort: ReasoningEffort? = null,
     /** Default for each subsequent decision without an explicit hint. */
     val subsequentDefaultEffort: ReasoningEffort? = null,
-    /** Optional first Live decision only. Requires explicit model support. */
+    /** Live opening, including the first screen if the only call was to observe it. */
     val liveOpeningEffort: ReasoningEffort? = null,
     /** Default after a live decision unless the agent explicitly requests another level. */
     val liveRoutineEffort: ReasoningEffort? = null,
@@ -132,9 +132,16 @@ class ReasoningControl(private val policy: ReasoningControlPolicy, private val l
         )
     }
 
-    fun propose(suggestion: ReasoningEffortProtocol.Result): Decision {
+    fun propose(suggestion: ReasoningEffortProtocol.Result, observationOnly: Boolean = false): Decision {
         val next = decisions + 1
         val candidate = suggestion.suggestion
+        // A read-only opening has not chosen a gesture yet. Carry the opening effort
+        // across this single boundary only. Explicit planning hints always win.
+        if (live && observationOnly && decisions == 0 && fixedEffort == null &&
+            candidate == null && policy.liveOpeningEffort != null &&
+            policy.subsequentDefaultEffort != null && policy.minimumDecisionsBetweenChanges == 1) {
+            return Decision(policy.liveOpeningEffort, next, lastChange, "live_first_screen")
+        }
         val default = policy.liveRoutineEffort?.takeIf { live } ?: policy.subsequentDefaultEffort
         val autoDownshift = fixedEffort == null && candidate == null &&
             default != null && default != effort &&

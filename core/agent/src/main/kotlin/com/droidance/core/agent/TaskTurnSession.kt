@@ -367,7 +367,6 @@ internal class TaskTurnSession(
         return true
     }
 
-    var announcedStage: String? = null
     var lastStreamRoundId: String? = null
     suspend fun beginDurableRound(repairPurpose: RepairPurpose) {
         roundSession.begin(repairPurpose)

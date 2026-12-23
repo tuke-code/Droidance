@@ -246,7 +246,7 @@ object SessionEvidenceProjector {
             step.result.isVerifiedSuccess
 
     /** Optional sensitive fields do not redact unrelated operations of a shared tool. */
-    private fun hasSensitiveArguments(call: ToolCallEventPayload): Boolean {
+    internal fun hasSensitiveArguments(call: ToolCallEventPayload): Boolean {
         if (call.presentation.sensitiveFieldPaths.isEmpty()) return false
         return runCatching {
             val root = Json.parseToJsonElement(call.argumentsJson).jsonObject

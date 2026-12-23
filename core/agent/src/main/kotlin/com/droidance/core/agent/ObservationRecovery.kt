@@ -9,6 +9,7 @@ import com.droidance.core.agent.event.ActionDeliveryEvidence
 import com.droidance.core.agent.event.GoalProgressEvidence
 import com.droidance.core.agent.event.StateTransitionEvidence
 import com.droidance.core.agent.event.ToolExecutionResult
+import com.droidance.core.agent.tools.ModelCoordinateMapper
 import com.droidance.core.agent.tools.ScreenTargetPixels
 import com.droidance.core.agent.tools.DeviceToolNames
 import com.droidance.core.agent.tools.UnifiedDeviceToolProtocol
@@ -83,7 +84,7 @@ class ObservationRecovery(
         var latestArguments: JsonObject,
         var signature: ScreenChangeSignature?,
         var count: Int = 0,
-        var unchangedTap: Boolean = false
+        var tapBefore: ScreenChangeSignature? = null
     )
     private data class PendingAttempt(
         val key: String,
@@ -308,11 +309,11 @@ class ObservationRecovery(
                     val visibleEffect = materiallyChanged(pending.signature, changeSignature)
                     val x = (it.latestArguments["x"] as? JsonPrimitive)?.intOrNull
                     val y = (it.latestArguments["y"] as? JsonPrimitive)?.intOrNull
-                    val tapUnchanged = it.unchangedTap && similarViewport && !visibleEffect &&
+                    val tapUnchanged = it.tapBefore != null && similarViewport && !visibleEffect &&
                         x != null && y != null && changeSignature != null &&
                         pending.signature?.unchangedAround(changeSignature, x, y, policy.coordinateTolerance,
                             policy.effectChannelDelta) == true
-                    it.unchangedTap = tapUnchanged
+                    if (!tapUnchanged) it.tapBefore = null
                     if (tapUnchanged) {
                         val tx = checkNotNull(x)
                         val ty = checkNotNull(y)
@@ -356,12 +357,12 @@ class ObservationRecovery(
         // materially, through another action or by itself, the method is available again.
         history.attempts.forEach { (key, attempt) ->
             if (key in settledKeys || attempt.count == 0) return@forEach
-            if (attempt.unchangedTap) {
+            if (attempt.tapBefore != null) {
                 val x = (attempt.latestArguments["x"] as? JsonPrimitive)?.intOrNull
                 val y = (attempt.latestArguments["y"] as? JsonPrimitive)?.intOrNull
                 if (x == null || y == null || changeSignature == null ||
                     attempt.signature?.unchangedAround(changeSignature, x, y, policy.coordinateTolerance,
-                        policy.effectChannelDelta) != true) attempt.unchangedTap = false
+                        policy.effectChannelDelta) != true) attempt.tapBefore = null
             }
             if (materiallyChanged(attempt.signature, changeSignature)) {
                 attempt.count = 0
@@ -442,29 +443,11 @@ class ObservationRecovery(
             val action = element as? JsonObject ?: return@mapNotNull null
             val primitive = com.droidance.core.agent.tools.ScreenActionBatchProtocol.primitive(action) ?: return@mapNotNull null
             val local = try { pixels.point(primitive)?.normalized } catch (_: IllegalArgumentException) { return@mapNotNull null }
-            if (local != null) {
-                val ref = (primitive["coordinate_ref"] as? JsonPrimitive)?.content
-                val point = if (ref == null) local else coordinateResolver?.invoke(ref, local.x, local.y) ?: return@mapNotNull null
-                return@mapNotNull JsonObject(primitive.filterKeys { it !in setOf("coordinate_ref", "x", "y") } + mapOf(
-                    "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y)))
-            }
-            val op = (primitive["op"] as? JsonPrimitive)?.content
-            val size = current?.frameSize
-            if (op in setOf("swipe", "drag") && size != null && size.first > 0 && size.second > 0) {
-                val sx = (primitive["startX"] as? JsonPrimitive)?.intOrNull
-                val sy = (primitive["startY"] as? JsonPrimitive)?.intOrNull
-                val ex = (primitive["endX"] as? JsonPrimitive)?.intOrNull
-                val ey = (primitive["endY"] as? JsonPrimitive)?.intOrNull
-                if (sx != null && sy != null && ex != null && ey != null) {
-                    val s = com.droidance.core.agent.tools.ModelCoordinateMapper.frameToNormalized(sx, sy, size)
-                    val e = com.droidance.core.agent.tools.ModelCoordinateMapper.frameToNormalized(ex, ey, size)
-                    return@mapNotNull JsonObject(primitive + mapOf(
-                        "startX" to JsonPrimitive(s.x), "startY" to JsonPrimitive(s.y),
-                        "endX" to JsonPrimitive(e.x), "endY" to JsonPrimitive(e.y)
-                    ))
-                }
-            }
-            primitive
+                ?: return@mapNotNull primitive
+            val ref = (primitive["coordinate_ref"] as? JsonPrimitive)?.content
+            val point = if (ref == null) local else coordinateResolver?.invoke(ref, local.x, local.y) ?: return@mapNotNull null
+            JsonObject(primitive.filterKeys { it !in setOf("coordinate_ref", "x", "y") } + mapOf(
+                "x" to JsonPrimitive(point.x), "y" to JsonPrimitive(point.y)))
         }
     }
 
@@ -483,22 +466,11 @@ class ObservationRecovery(
 
     private fun drag(action: JsonObject, delivered: Long, changed: Long, before: ScreenChangeSignature?): Drag? {
         if (action["op"] != JsonPrimitive("drag")) return null
-        val size = current?.frameSize
-        val rawSx = (action["startX"] as? JsonPrimitive)?.intOrNull ?: return null
-        val rawSy = (action["startY"] as? JsonPrimitive)?.intOrNull ?: return null
-        val rawEx = (action["endX"] as? JsonPrimitive)?.intOrNull ?: return null
-        val rawEy = (action["endY"] as? JsonPrimitive)?.intOrNull ?: return null
-        val (x, y, ex, ey) = if (size != null && size.first > 0 && size.second > 0) {
-            if (rawSx !in 0 until size.first || rawSy !in 0 until size.second ||
-                rawEx !in 0 until size.first || rawEy !in 0 until size.second) return null
-            val s = com.droidance.core.agent.tools.ModelCoordinateMapper.frameToNormalized(rawSx, rawSy, size)
-            val e = com.droidance.core.agent.tools.ModelCoordinateMapper.frameToNormalized(rawEx, rawEy, size)
-            listOf(s.x, s.y, e.x, e.y)
-        } else {
-            if (rawSx !in 0..1000 || rawSy !in 0..1000 || rawEx !in 0..1000 || rawEy !in 0..1000) return null
-            listOf(rawSx, rawSy, rawEx, rawEy)
-        }
-        return Drag(x, y, ex - x, ey - y, delivered, changed, before)
+        fun coordinate(field: String) = (action[field] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..1000 }
+        val x = coordinate("startX") ?: return null
+        val y = coordinate("startY") ?: return null
+        return Drag(x, y, (coordinate("endX") ?: return null) - x, (coordinate("endY") ?: return null) - y,
+            delivered, changed, before)
     }
 
     // A changed gesture, even in an otherwise identical view, breaks the stationary run.
@@ -586,10 +558,31 @@ class ObservationRecovery(
         }
     })
 
-    private fun publicArguments(tool: String, action: JsonObject): JsonObject =
-        if (tool == DeviceToolNames.SCREEN_ACT) buildJsonObject {
-            put("actions", JsonArray(listOf(action)))
-        } else action
+    private fun displayPoint(x: Int, y: Int) = ModelCoordinateMapper.Point(x, y)
+
+    private fun displayCoordinates(x: Int, y: Int): JsonObject {
+        val point = displayPoint(x, y)
+        return buildJsonObject {
+            put("x", point.x)
+            put("y", point.y)
+        }
+    }
+
+    private fun publicArguments(tool: String, action: JsonObject): JsonObject {
+        if (tool != DeviceToolNames.SCREEN_ACT) return action
+        val displayed = action.toMutableMap()
+        fun project(xField: String, yField: String) {
+            val x = (action[xField] as? JsonPrimitive)?.intOrNull ?: return
+            val y = (action[yField] as? JsonPrimitive)?.intOrNull ?: return
+            val point = displayPoint(x, y)
+            displayed[xField] = JsonPrimitive(point.x)
+            displayed[yField] = JsonPrimitive(point.y)
+        }
+        project("x", "y")
+        project("startX", "startY")
+        project("endX", "endY")
+        return buildJsonObject { put("actions", JsonArray(listOf(JsonObject(displayed)))) }
+    }
 
     private val stationaryTaps: Int
         get() = current?.stationarySteps?.takeLastWhile { step ->
@@ -612,13 +605,7 @@ class ObservationRecovery(
         put("tap_cycle_detected", true)
         put("observation_refs", JsonArray(cycle.observationIds.map { JsonPrimitive(it) }))
         cycle.lastPoint()?.let { point ->
-            val displayed = current?.frameSize?.let { size ->
-                com.droidance.core.agent.tools.ModelCoordinateMapper.normalizedToFrame(point.x, point.y, size)
-            } ?: point
-            put("blocked_area_near", buildJsonObject {
-                put("x", displayed.x)
-                put("y", displayed.y)
-            })
+            put("blocked_area_near", displayCoordinates(point.x, point.y))
         }
         put("rejected_repeats", cycle.rejections)
         put("goal_progress", "UNKNOWN")
@@ -638,10 +625,12 @@ class ObservationRecovery(
             stationaryPeriod?.let { put("stationary_sequence_period", it) }
             if (history.drags.isNotEmpty()) put("recent_drags", JsonArray(history.drags.map { drag ->
                 buildJsonObject {
-                    put("x", drag.x)
-                    put("y", drag.y)
-                    put("dx", drag.dx)
-                    put("dy", drag.dy)
+                    val start = displayPoint(drag.x, drag.y)
+                    val end = displayPoint(drag.x + drag.dx, drag.y + drag.dy)
+                    put("x", start.x)
+                    put("y", start.y)
+                    put("dx", end.x - start.x)
+                    put("dy", end.y - start.y)
                     put("delivered", drag.delivered)
                     put("changed", drag.changed)
                 }
@@ -697,11 +686,29 @@ class ObservationRecovery(
         liveReceipt = LiveReceipt(history.observationId ?: return, history.signature ?: return, prefix)
     }
 
+    // A nearby tap may correct a miss across a visible boundary. Preserve the same attempt key
+    // so another unchanged delivery exhausts the area, even if proposals alternate across it.
+    private fun correctsMiss(previous: JsonObject, proposed: JsonObject, before: ScreenChangeSignature?): Boolean {
+        val after = current?.signature ?: return false
+        if (before == null || previous["op"] != JsonPrimitive("click") || proposed["op"] != previous["op"]) return false
+        val x = (previous["x"] as? JsonPrimitive)?.intOrNull ?: return false
+        val y = (previous["y"] as? JsonPrimitive)?.intOrNull ?: return false
+        val nextX = (proposed["x"] as? JsonPrimitive)?.intOrNull ?: return false
+        val nextY = (proposed["y"] as? JsonPrimitive)?.intOrNull ?: return false
+        if (maxOf(kotlin.math.abs(x - nextX), kotlin.math.abs(y - nextY)) <= policy.unchangedTapTolerance / 2) return false
+        return before.crossesStableEdge(after, x, y, nextX, nextY, policy.effectChannelDelta)
+    }
+
     private fun replay(tool: String, arguments: String): LiveReceipt? {
         val receipt = liveReceipt ?: return null
         if (receipt.observation == current?.observationId) return null
         val proposed = failureActions(tool, arguments)
         if (proposed.isEmpty()) return null
+        if (receipt.prefix.size == 1 && proposed.size == 1 &&
+            correctsMiss(receipt.prefix.single(), proposed.single(), receipt.signature) &&
+            current?.attempts?.values?.any {
+                it.count == 1 && it.tapBefore === receipt.signature && it.firstObservationId == receipt.observation
+            } == true) return null
         // Compare the leading steps only. A different first action can change focus or
         // expose a different target at the same coordinates later in the group.
         return receipt.takeIf {
@@ -731,12 +738,13 @@ class ObservationRecovery(
         // cross-step dead taps once the same unchanged control failed twice on the same view.
         if (policy.unchangedTapTolerance > 0 && actionKeys.any { action ->
                 val attempt = history.attempts[action.key] ?: return@any false
-                attempt.unchangedTap && attempt.count > 0 && listOf("x", "y").all { axis ->
+                attempt.tapBefore != null && attempt.count > 0 && listOf("x", "y").all { axis ->
                     val before = (attempt.latestArguments[axis] as? JsonPrimitive)?.intOrNull
                     val next = (action.arguments[axis] as? JsonPrimitive)?.intOrNull
                     before != null && next != null &&
                         kotlin.math.abs(before.toLong() - next) <= policy.unchangedTapTolerance
-                }
+                } && !(actionKeys.size == 1 && attempt.count == 1 &&
+                    correctsMiss(attempt.latestArguments, action.arguments, attempt.tapBefore))
             }) return true
         if (matchingDeadTap(history, actionKeys) != null) return true
         // Only shorten the retry window for a whole repeated batch on two separately
@@ -792,7 +800,7 @@ class ObservationRecovery(
                 put("repeated_failed_attempts", failed.count)
                 put("diagnostic_code", failed.diagnostic)
                 put("blocked_arguments", publicArguments(tool, failed.action))
-                put("coordinate_tolerance", policy.coordinateTolerance)
+                put("coordinate_tolerance", displayCoordinates(policy.coordinateTolerance, policy.coordinateTolerance))
                 put("recovery_condition", "different_grounded_device_mutation_or_report_blocker")
             }
         }
@@ -804,13 +812,7 @@ class ObservationRecovery(
                 put("repeated_visual_attempts", dead.count)
                 put("first_observation_ref", dead.firstObservationId)
                 put("latest_observation_ref", dead.latestObservationId)
-                val displayed = history.frameSize?.let { size ->
-                    com.droidance.core.agent.tools.ModelCoordinateMapper.normalizedToFrame(dead.x, dead.y, size)
-                }
-                put("blocked_area_near", buildJsonObject {
-                    put("x", displayed?.x ?: dead.x)
-                    put("y", displayed?.y ?: dead.y)
-                })
+                put("blocked_area_near", displayCoordinates(dead.x, dead.y))
                 put("recovery_condition", "different_control_dismiss_overlay_or_back")
             }
         }
@@ -830,7 +832,7 @@ class ObservationRecovery(
             action?.let {
                 put("blocked_arguments", publicArguments(tool, it.arguments))
             }
-            put("coordinate_tolerance", policy.coordinateTolerance)
+            put("coordinate_tolerance", displayCoordinates(policy.coordinateTolerance, policy.coordinateTolerance))
             put("max_fingerprint_distance", policy.maxFingerprintDistance)
             if (isOscillating) {
                 put("state_oscillation_detected", true)
@@ -888,13 +890,13 @@ class ObservationRecovery(
             val attempt = history.attempts.getOrPut(action.key) {
                 Attempt(image, observationId, action.arguments, observationId, action.arguments, history.signature)
             }
-            attempt.unchangedTap = actions?.size == 1 &&
+            val deliveredTap = actions?.size == 1 &&
                 action.arguments["op"] == JsonPrimitive("click") &&
                 result.actionEvidence?.delivery == com.droidance.core.agent.event.ActionDeliveryEvidence.ACTION_DELIVERED &&
                 result.actionEvidence?.transition in setOf(com.droidance.core.agent.event.StateTransitionEvidence.UNCHANGED,
                     com.droidance.core.agent.event.StateTransitionEvidence.RAW_CHANGED) &&
-                result.actionEvidence?.goalProgress == com.droidance.core.agent.event.GoalProgressEvidence.NOT_PROVEN &&
-                history.signature != null
+                result.actionEvidence?.goalProgress == com.droidance.core.agent.event.GoalProgressEvidence.NOT_PROVEN
+            attempt.tapBefore = if (deliveredTap) history.signature else null
             attempt.latestArguments = action.arguments
             PendingAttempt(action.key, observationId, image, action.observationScoped, history.signature)
         }

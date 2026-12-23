@@ -138,6 +138,7 @@ See [CONTRIBUTING](CONTRIBUTING.md) for development conventions and validation.
 - **Scheduled tasks**: one-time, daily, weekly and fixed-interval plans run automatically.
 - **Reusable skills**: save workflows that worked as reusable skills and load them when needed.
 - **System capabilities**: with your permission, it can read and write calendar, contacts, SMS and other system data directly instead of operating the interface for every step.
+- **Live voice control**: operate the main screen with real-time voice through a Shell-hosted control island (no overlay permission required), supporting offline SenseVoice (with Silero VAD) and custom speech APIs. An experimental Skydive mode streams screen video and full-duplex voice directly over WebRTC using the desktop protocol; use cautiously as Android is not yet officially supported.
 - **Model choice**: connect any OpenAI-compatible endpoint with image input and tool calling, using your own address, API key and models.
 
 **Compared with common approaches**
@@ -202,6 +203,7 @@ Agent rules and policies live in Markdown configuration (`app/src/main/assets/ru
 | Shizuku authorization (optional) | Start the same device control process through a running Shizuku service |
 | Calendar, contacts, SMS, call log | System capabilities the agent can use for a task after you grant them |
 | Notification access | Read notifications for tasks and automation |
+| Microphone (optional) | Use Live voice control and dictation |
 | Droidance keyboard | Type text on the virtual display |
 | Query installed apps | Find and launch target apps by name |
 | Exact alarms, start at boot, battery optimization exemption | Run and restore scheduled tasks on time |

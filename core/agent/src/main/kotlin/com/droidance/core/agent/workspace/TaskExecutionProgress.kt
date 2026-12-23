@@ -39,6 +39,19 @@ data class TaskExecutionPlan(val record_path: String = DEFAULT_RECORD_PATH, val 
                              val requested_deliverables: List<com.droidance.core.agent.RequestedTaskFile> = emptyList(),
                              val protected_values: List<com.droidance.core.agent.ProtectedTaskValue> = emptyList()) {
     val active: TaskStep? get() = steps.singleOrNull { it.status == "active" }
+
+    /** All surfaces show the accepted stages of the execution plan. */
+    fun publicStages(): List<com.droidance.core.agent.tools.NotesTool.PlanStep> = steps.mapNotNull { step ->
+        val title = com.droidance.core.agent.PublicAssistantText.sanitize(step.objective).trim().take(160)
+        if (title.isBlank() || step.status == "superseded") return@mapNotNull null
+        val status = when (step.status) {
+            "complete" -> "done"
+            "active" -> "in_progress"
+            "blocked" -> "failed"
+            else -> "pending"
+        }
+        com.droidance.core.agent.tools.NotesTool.PlanStep(title, status)
+    }
     fun validationIssues(): List<TaskPlanIssue> = buildList {
         fun checkField(valid: Boolean, field: String, reason: String, recovery: String) {
             if (!valid) add(TaskPlanIssue(field, reason, recovery))
@@ -114,9 +127,13 @@ data class TaskExecutionPolicy(val reviewAfterCalls: Int, val maxObservationReco
 data class TaskExecutionProgress(val plan: TaskExecutionPlan?, val attempts: Map<String, Int>,
                                  val reviewedAt: Map<String, Int>, val totalCalls: Int,
                                  val rejectedCalls: Int, val failedMethods: List<JsonObject>, val repeatedProtocolRejections: Int = 0,
-                                 val consecutiveObservationRecoveries: Int = 0) {
+                                 val consecutiveObservationRecoveries: Int = 0,
+                                 val planBeforeCorrection: List<TaskStep> = emptyList()) {
     fun render(): String = "<model_authored_execution_plan>\n" + buildJsonObject {
         plan?.let { put("plan", Json.encodeToJsonElement(it)) }
+        if (plan == null && planBeforeCorrection.isNotEmpty()) {
+            put("steps_before_user_correction", Json.encodeToJsonElement(planBeforeCorrection))
+        }
         put("device_attempts_by_step", Json.encodeToJsonElement(attempts))
         put("total_device_attempts", totalCalls)
         put("pending_protocol_rejections", repeatedProtocolRejections)
@@ -233,6 +250,7 @@ data class TaskExecutionProgress(val plan: TaskExecutionPlan?, val attempts: Map
                 .distinctBy { it.eventId }.sortedBy { it.sequence }
             val calls = mutableMapOf<String, ToolCallEventPayload>()
             var plan: TaskExecutionPlan? = null
+            var planBeforeCorrection = emptyList<TaskStep>()
             val attempts = mutableMapOf<String, Int>()
             val reviewed = mutableMapOf<String, Int>()
             val reviews = mutableListOf<JsonObject>()
@@ -244,6 +262,9 @@ data class TaskExecutionProgress(val plan: TaskExecutionPlan?, val attempts: Map
             var rejectedTool: String? = null
             for (event in scoped) when (event.eventKind) {
                 AgentEventKind.USER_STEER -> {
+                    plan?.let { previous ->
+                        planBeforeCorrection = previous.steps.filter { it.status == "complete" }.takeLast(12)
+                    }
                     plan = null
                     reviewed.clear()
                     memory?.steer(event.sequence)
@@ -296,6 +317,7 @@ data class TaskExecutionProgress(val plan: TaskExecutionPlan?, val attempts: Map
                         }
                         if (plan == null || next.active?.id != plan?.active?.id || next.review != null) rejections = 0
                         plan = next
+                        planBeforeCorrection = emptyList()
                     }
                     if (call.binding == ToolBinding.DEVICE_BOUND && call.effect == ToolEffect.STATE_CHANGING &&
                         result.executionStatus != ToolExecutionStatus.NOT_EXECUTED) {
@@ -305,7 +327,7 @@ data class TaskExecutionProgress(val plan: TaskExecutionPlan?, val attempts: Map
                 }
                 else -> Unit
             }
-            return TaskExecutionProgress(plan, attempts, reviewed, total, rejections, reviews, protocolRejections, currentObservationRecoveries)
+            return TaskExecutionProgress(plan, attempts, reviewed, total, rejections, reviews, protocolRejections, currentObservationRecoveries, planBeforeCorrection)
         }
     }
 }

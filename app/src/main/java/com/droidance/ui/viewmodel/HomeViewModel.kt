@@ -86,7 +86,7 @@ class HomeViewModel @Inject constructor(
     private val composerSettingsRepository: ComposerSettingsRepository,
     private val reasoningCapabilities: com.droidance.settings.ReasoningCapabilityRepository,
     tokenUsageRepository: TokenUsageRepository,
-    runtimeClient: com.droidance.runtime.RuntimeProcessClient,
+    private val runtimeClient: com.droidance.runtime.RuntimeProcessClient,
     @ApplicationContext private val context: Context,
     private val history: ConversationHistoryRepository,
     private val displayCache: ConversationDisplayCache,
@@ -386,7 +386,9 @@ class HomeViewModel @Inject constructor(
                     currentId != conversationId && tasks.containsKey(conversationId) ->
                         ContextCompat.getContextForLanguage(context).getString(R.string.chat_status_queued)
                     currentId != conversationId -> ""
-                    state == AgentState.THINKING -> ContextCompat.getContextForLanguage(context).getString(R.string.runtime_status_thinking)
+                    state == AgentState.THINKING -> action.ifBlank {
+                        ContextCompat.getContextForLanguage(context).getString(R.string.runtime_status_thinking)
+                    }
                     else -> action
                 }
             }.collect { _currentAction.value = it }
@@ -562,6 +564,32 @@ class HomeViewModel @Inject constructor(
 
         conversationTasks.dispatch(conversationId, request, submissionMode, prepareRequest) { prepared ->
             submitConversationRequest(prepared, turnId)
+        }
+    }
+
+    private var continuationPending = false
+
+    fun continueInterruptedTask(turnId: String) {
+        if (continuationPending || rejectQuarantinedThreadWrite() ||
+            conversationTasks.activeTasks.value.values.any { it.isNotEmpty() }) return
+        val options = captureComposerOptions() ?: return
+        continuationPending = true
+        viewModelScope.launch {
+            try {
+                val request = runtimeClient.prepareContinuation(conversationId, turnId)
+                if (request == null) {
+                    _errorEvent.tryEmit(ContextCompat.getContextForLanguage(context)
+                        .getString(R.string.execution_continue_unavailable))
+                } else if (conversationTasks.activeTasks.value.values.none { it.isNotEmpty() }) {
+                    submitMessage(request.copy(modelPlan = options.modelPlan), emptyList(), ConversationSubmissionMode.QUEUE)
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                _errorEvent.tryEmit(friendlyError(error))
+            } finally {
+                continuationPending = false
+            }
         }
     }
 

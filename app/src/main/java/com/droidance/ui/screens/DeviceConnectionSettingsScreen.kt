@@ -37,6 +37,7 @@ import com.droidance.ui.icons.DroidanceIcons
 fun DeviceConnectionSettingsScreen(
     onBack: () -> Unit,
     onOpenWireless: () -> Unit,
+    onContinue: (() -> Unit)? = null,
     viewModel: DeviceConnectionSettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -51,6 +52,11 @@ fun DeviceConnectionSettingsScreen(
     val activeName = stringResource(connectionMethodLabel(state.active))
     val selectedConnected = state.selected == state.active && state.connected
     val networkSelected = state.selected == DeviceConnectionMethod.NETWORK
+    val networkPortChanged = networkSelected &&
+        state.networkPortInput.isNotEmpty() &&
+        state.networkPortInput.toIntOrNull() != state.savedNetworkPort
+    val showContinue = onContinue != null && selectedConnected &&
+        state.networkAuthorizationPort == null && !networkPortChanged
     val canEdit = !state.busy && !state.taskRunning
     SubScreenScaffold(
         title = stringResource(R.string.air_pairing_title),
@@ -59,6 +65,10 @@ fun DeviceConnectionSettingsScreen(
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.navigationBarsPadding()) {
                 Button(
                     onClick = {
+                        if (showContinue) {
+                            onContinue?.invoke()
+                            return@Button
+                        }
                         when (state.selected) {
                             DeviceConnectionMethod.ROOT -> viewModel.connectRoot()
                             DeviceConnectionMethod.SHIZUKU -> viewModel.connectShizuku()
@@ -66,7 +76,7 @@ fun DeviceConnectionSettingsScreen(
                             DeviceConnectionMethod.NETWORK -> viewModel.connectNetwork()
                         }
                     },
-                    enabled = canEdit && (!selectedConnected ||
+                    enabled = canEdit && (showContinue || !selectedConnected ||
                         state.selected == DeviceConnectionMethod.WIRELESS || networkSelected),
                     shape = AppShapes.Card,
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp).heightIn(min = 48.dp)
@@ -74,6 +84,7 @@ fun DeviceConnectionSettingsScreen(
                     Text(stringResource(when {
                         state.busy -> R.string.connection_connecting
                         state.taskRunning -> R.string.connection_task_running
+                        showContinue -> R.string.onboarding_continue
                         networkSelected -> when {
                             state.networkAuthorizationPort != null -> R.string.connection_network_authorize
                             state.networkPortInput.isNotEmpty() -> R.string.connection_network_connect

@@ -46,8 +46,15 @@ internal class VirtualSpaceViewerMirror(
                         manager.detachViewerMirror(previous.binding, owner)
                         installed = null
                     }
-                    val ok = if (target == null) false else {
-                        val attached = target == installed || manager.attachViewerMirror(target.binding, target.parent, target.width, target.height, owner, lifetime)
+                    val ok = if (target == null) false else if (target == installed) {
+                        true
+                    } else {
+                        val sameSurface = installed != null &&
+                            installed.binding == target.binding &&
+                            installed.parent == target.parent &&
+                            installed.width == target.width &&
+                            installed.height == target.height
+                        val attached = sameSurface || manager.attachViewerMirror(target.binding, target.parent, target.width, target.height, owner, lifetime)
                         installed = target.takeIf { attached }
                         val ready = attached && manager.setViewerImeEnabled(target.binding, target.nativeImeEnabled, owner, lifetime)
                         if (!ready && attached) {

@@ -48,6 +48,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.ObjIntConsumer;
@@ -79,12 +80,12 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     // 虚拟屏窗口就绪前 injectInputEvent 可能返回 false，做有界重试吸收时序竞态。
     private static final int INJECT_MAX_ATTEMPTS = 4;
     private static final long INJECT_RETRY_DELAY_MS = 120L;
-    private static final long TEXT_CLIPBOARD_HANDOFF_MS = 350L;
+    private static final long TEXT_CLIPBOARD_HANDOFF_MS = 200L;
     private static final int INJECT_INPUT_EVENT_MODE_ASYNC = 0;
     private static final int INJECT_INPUT_EVENT_MODE_WAIT_FOR_FINISH = 2;
     private static final int PREVIEW_MAX_WIDTH = 720;
     private static final int PREVIEW_JPEG_QUALITY = 72;
-    public static final int SIDECAR_PROTOCOL_VERSION = 80;
+    public static final int SIDECAR_PROTOCOL_VERSION = 81;
     private static final long MAIN_DIRECT_CAPTURE_TIMEOUT_MS = 1_500L;
     private static final long SHELL_EXEC_TIMEOUT_MS = 8_000L;
     private static final long LIFECYCLE_FRAME_TIMEOUT_MS = 1_500L;
@@ -534,12 +535,13 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
     @Override
     public boolean swipe(int targetDisplayId, int startX, int startY, int endX, int endY, int durationMs) {
         if (!acceptsInteractiveDisplay(targetDisplayId)) return false;
-        int dur = Math.max(durationMs, 1);
+        boolean linear = durationMs < 0;
+        int dur = Math.max(Math.abs(durationMs), 1);
         beginRuntimeInputDispatch();
         try {
             if (mainHand != null) mainHand.show(startX, startY, endX, endY, dur, true);
-            injectSwipe(targetDisplayId, startX, startY, endX, endY, dur);
-            noteInputEvidence("swipe", INPUT_PATH_REFLECTION, true, "");
+            injectSwipe(targetDisplayId, startX, startY, endX, endY, dur, linear);
+            noteInputEvidence(linear ? "linearswipe" : "swipe", INPUT_PATH_REFLECTION, true, "");
             return true;
         } catch (Throwable t) {
             lastReflectionFailure = t.getClass().getSimpleName() + ": " + safeMessage(t);
@@ -1530,13 +1532,15 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
 
     private Bitmap captureComposedBitmap(int targetDisplayId, float frameScale) throws Exception {
         ComposedCaptureHandles handles = resolveCaptureHandles();
-        SurfaceControl[] excluded = handles.argsSetExcludeLayers != null ? OverlayLayerExclusion.snapshot() : null;
+        if (handles.argsSetExcludeLayers == null) {
+            return captureComposedBitmap(handles, targetDisplayId, frameScale, null);
+        }
         try {
-            return captureComposedBitmap(handles, targetDisplayId, frameScale, excluded);
+            return OverlayLayerExclusion.withSnapshot(excluded ->
+                    captureComposedBitmap(handles, targetDisplayId, frameScale, excluded));
         } catch (InterruptedException interrupted) {
             throw interrupted;
         } catch (Exception excludedFailure) {
-            if (excluded == null) throw excludedFailure;
             Log.w("FramePipeline", "Excluded capture unavailable, retrying plain: " + deepestCauseMessage(excludedFailure));
             return captureComposedBitmap(handles, targetDisplayId, frameScale, null);
         }
@@ -2282,15 +2286,17 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
         }
     }
 
-    private static void injectSwipe(int targetDisplayId, int x1, int y1, int x2, int y2, int durationMs) throws Exception {
+    private static void injectSwipe(int targetDisplayId, int x1, int y1, int x2, int y2, int durationMs, boolean linear) throws Exception {
         long downTime = SystemClock.uptimeMillis();
-        int steps = Math.max(4, Math.min(18, durationMs / 35));
+        int steps = linear
+                ? Math.max(6, Math.min(36, durationMs / 18))
+                : Math.max(4, Math.min(18, durationMs / 35));
         float dx = (float) (x2 - x1);
         float dy = (float) (y2 - y1);
         float dist = (float) Math.hypot(dx, dy);
         float normX = dist > 0.1f ? -dy / dist : 0f;
         float normY = dist > 0.1f ? dx / dist : 0f;
-        float arc = Math.min(15f, dist * 0.035f);
+        float arc = linear ? 0f : Math.min(15f, dist * 0.035f);
         float ctrlX = x1 + dx * 0.5f + normX * arc;
         float ctrlY = y1 + dy * 0.5f + normY * arc;
 
@@ -2355,7 +2361,7 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
 
     private static void injectKey(int targetDisplayId, int keycode) throws Exception {
         long downTime = SystemClock.uptimeMillis();
-        int holdDuration = 25 + (int) (Math.random() * 20);
+        int holdDuration = 16 + (int) (Math.random() * 10);
         KeyEvent down = new KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keycode, 0);
         KeyEvent up = new KeyEvent(downTime, downTime + holdDuration, KeyEvent.ACTION_UP, keycode, 0);
         // 必须显式声明键盘来源：source 为 UNKNOWN 的按键事件会被输入框/IME 丢弃，
@@ -2916,6 +2922,198 @@ public final class VirtualSpaceSidecarService extends IVirtualSpaceSidecar.Stub 
             if (preview != source) preview.recycle();
             source.recycle();
         }
+    }
+
+    private static final long SURFACE_STREAM_FIRST_FRAME_TIMEOUT_MS = 5_000L;
+    private final Object surfaceStreamLock = new Object();
+    private volatile boolean surfaceStreamActive;
+    private Thread surfaceStreamThread;
+    private android.view.Surface surfaceStreamTarget;
+
+    @Override
+    public boolean startSurfaceStream(int targetDisplayId, android.view.Surface surface, int outWidth, int outHeight, int fps) {
+        if (!acceptsDisplay(targetDisplayId) || surface == null || !surface.isValid() || outWidth < 2 || outHeight < 2) {
+            return false;
+        }
+        int safeFps = Math.max(5, Math.min(30, fps));
+        long intervalMs = Math.max(33L, 1000L / safeFps);
+        stopSurfaceStream(targetDisplayId);
+        CountDownLatch firstFrame = new CountDownLatch(1);
+        AtomicBoolean firstFrameDrawn = new AtomicBoolean(false);
+        synchronized (surfaceStreamLock) {
+            surfaceStreamActive = true;
+            surfaceStreamTarget = surface;
+            Thread worker = new Thread(
+                    () -> runSurfaceStream(targetDisplayId, surface, outWidth, outHeight, intervalMs, firstFrame, firstFrameDrawn),
+                    "droidance-shell-video-stream");
+            worker.setDaemon(true);
+            surfaceStreamThread = worker;
+            worker.start();
+        }
+        boolean signaled = false;
+        try {
+            signaled = firstFrame.await(SURFACE_STREAM_FIRST_FRAME_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (!signaled || !firstFrameDrawn.get()) {
+            Log.w("DroidanceShellVideo", "surface stream did not produce first frame (signaled=" + signaled + ")");
+            stopSurfaceStream(targetDisplayId);
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    public void stopSurfaceStream(int targetDisplayId) {
+        Thread worker;
+        synchronized (surfaceStreamLock) {
+            surfaceStreamActive = false;
+            worker = surfaceStreamThread;
+            surfaceStreamThread = null;
+        }
+        if (worker != null && worker != Thread.currentThread()) {
+            worker.interrupt();
+            try { worker.join(1_000L); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+        }
+        android.view.Surface leftover;
+        synchronized (surfaceStreamLock) {
+            // Only release here if the worker did not already release its own surface.
+            leftover = (worker == null || !worker.isAlive()) ? surfaceStreamTarget : null;
+            if (leftover != null) surfaceStreamTarget = null;
+        }
+        if (leftover != null) {
+            try { leftover.release(); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void runSurfaceStream(
+            int targetDisplayId,
+            android.view.Surface surface,
+            int outWidth,
+            int outHeight,
+            long intervalMs,
+            CountDownLatch firstFrame,
+            AtomicBoolean firstFrameDrawn
+    ) {
+        android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+        android.graphics.Rect dst = new android.graphics.Rect(0, 0, outWidth, outHeight);
+        boolean allowExcluded = true;
+        try {
+            ComposedCaptureHandles handles = resolveCaptureHandles();
+            while (surfaceStreamActive && surface.isValid() && acceptsDisplay(targetDisplayId)) {
+                long started = SystemClock.elapsedRealtime();
+                HardwareBuffer hwBuffer = null;
+                Bitmap hwBitmap = null;
+                try {
+                    if (allowExcluded && handles.argsSetExcludeLayers != null) {
+                        hwBuffer = OverlayLayerExclusion.withSnapshot(excluded ->
+                                captureDisplayBuffer(handles, targetDisplayId, outWidth, outHeight, excluded));
+                    } else {
+                        hwBuffer = captureDisplayBuffer(handles, targetDisplayId, outWidth, outHeight, null);
+                    }
+                } catch (InterruptedException interrupted) {
+                    break;
+                } catch (Exception excludedFailure) {
+                    if (allowExcluded && handles.argsSetExcludeLayers != null) {
+                        allowExcluded = false;
+                        continue;
+                    }
+                    Log.w("DroidanceShellVideo", "capture failed: " + deepestCauseMessage(excludedFailure));
+                    Thread.sleep(Math.min(120L, intervalMs));
+                    continue;
+                }
+                if (hwBuffer == null) {
+                    Thread.sleep(intervalMs);
+                    continue;
+                }
+                try {
+                    hwBitmap = Bitmap.wrapHardwareBuffer(hwBuffer, null);
+                    if (hwBitmap != null && surfaceStreamActive && surface.isValid()) {
+                        android.graphics.Canvas canvas = surface.lockHardwareCanvas();
+                        try {
+                            canvas.drawBitmap(hwBitmap, null, dst, paint);
+                        } finally {
+                            surface.unlockCanvasAndPost(canvas);
+                        }
+                        if (firstFrameDrawn.compareAndSet(false, true)) {
+                            firstFrame.countDown();
+                        }
+                    }
+                } catch (IllegalArgumentException | IllegalStateException stopped) {
+                    break;
+                } catch (Throwable frameError) {
+                    Log.w("DroidanceShellVideo", "draw failed: " + deepestCauseMessage(frameError));
+                } finally {
+                    if (hwBitmap != null) hwBitmap.recycle();
+                    hwBuffer.close();
+                }
+                long sleepMs = intervalMs - (SystemClock.elapsedRealtime() - started);
+                if (sleepMs > 0L) Thread.sleep(sleepMs);
+            }
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        } catch (Throwable fatal) {
+            Log.w("DroidanceShellVideo", "stream stopped: " + deepestCauseMessage(fatal));
+        } finally {
+            firstFrame.countDown();
+            boolean shouldRelease = false;
+            synchronized (surfaceStreamLock) {
+                if (surfaceStreamTarget == surface) {
+                    surfaceStreamActive = false;
+                    surfaceStreamThread = null;
+                    surfaceStreamTarget = null;
+                    shouldRelease = true;
+                }
+            }
+            if (shouldRelease) {
+                try { surface.release(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private HardwareBuffer captureDisplayBuffer(
+            ComposedCaptureHandles handles,
+            int targetDisplayId,
+            int outWidth,
+            int outHeight,
+            SurfaceControl[] excludedLayers
+    ) throws Exception {
+        DisplayManager dm = resolveContext().getSystemService(DisplayManager.class);
+        Display targetDisplay = dm != null ? dm.getDisplay(targetDisplayId) : null;
+        float frameScale = 1.0f;
+        if (targetDisplay != null) {
+            android.graphics.Point realSize = new android.graphics.Point();
+            targetDisplay.getRealSize(realSize);
+            if (realSize.x > 0 && realSize.y > 0) {
+                frameScale = Math.min(1.0f, Math.min(outWidth / (float) realSize.x, outHeight / (float) realSize.y));
+            }
+        }
+        Object captureArgsBuilder = handles.argsBuilderCtor.newInstance();
+        if (frameScale > 0.05f && frameScale < 1.0f && handles.argsSetFrameScale != null) {
+            handles.argsSetFrameScale.invoke(captureArgsBuilder, frameScale);
+        }
+        if (excludedLayers != null && excludedLayers.length > 0 && handles.argsSetExcludeLayers != null) {
+            handles.argsSetExcludeLayers.invoke(captureArgsBuilder, (Object) excludedLayers);
+        }
+        Object captureArgs = handles.argsBuild.invoke(captureArgsBuilder);
+        CountDownLatch callbackReceived = new CountDownLatch(1);
+        AtomicReference<Object> screenshotRef = new AtomicReference<>();
+        AtomicInteger captureStatus = new AtomicInteger(Integer.MIN_VALUE);
+        ObjIntConsumer<Object> callback = (screenshot, statusCode) -> {
+            screenshotRef.set(screenshot);
+            captureStatus.set(statusCode);
+            callbackReceived.countDown();
+        };
+        Object listener = SidecarPlatformCompat.newCaptureListener(handles.listenerClass, callback);
+        handles.captureDisplay.invoke(handles.windowManager, targetDisplayId, captureArgs, listener);
+        if (!callbackReceived.await(MAIN_DIRECT_CAPTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+            throw new IllegalStateException("capture timeout");
+        }
+        if (captureStatus.get() != 0 || screenshotRef.get() == null) {
+            throw new IllegalStateException("capture status=" + captureStatus.get());
+        }
+        return (HardwareBuffer) handles.getHardwareBuffer.invoke(screenshotRef.get());
     }
 
     private static Context systemContext() throws Exception {

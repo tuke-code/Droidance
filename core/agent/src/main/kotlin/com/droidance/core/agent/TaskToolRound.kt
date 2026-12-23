@@ -112,7 +112,8 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
     }
     val reasoningMetadata = ReasoningEffortProtocol.extract(normalizedToolCalls)
     val protocolSafeToolCalls = reasoningMetadata.calls
-    val reasoningDecision = reasoningControl.propose(reasoningMetadata)
+    val reasoningDecision = reasoningControl.propose(reasoningMetadata,
+        observationOnly = rounds == 1 && protocolSafeToolCalls.singleOrNull()?.let(::isScreenObservation) == true)
     val roundVisibleMessage = PublicAssistantText.sanitize(fullContent).trim()
     val groundedAction = GroundedActionProtocol.extractScreenEvidence(
         toolCalls = protocolSafeToolCalls,
@@ -251,11 +252,13 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
         if (executionStrategy?.spaceSelection?.effectiveSpace !=
             com.droidance.core.agent.device.ExecutionSpace.MAIN_SCREEN) return
         val clean = PublicAssistantText.sanitize(text).trim()
-        if (clean.isNotBlank()) onStreamContent(AssistantStreamChunk(clean, durableRound.scope.roundId, liveReport = true))
+        if (clean.isNotBlank()) onStreamContent(
+            AssistantStreamChunk(clean, durableRound.scope.roundId, liveReport = true, liveReportComplete = true)
+        )
     }
     val liveUpdate = durablePublicBlocks.firstOrNull()?.takeIf {
         interventionReply == null && durablePreparedExecution.roundPlan.selectedCalls.isNotEmpty() &&
-            (firstDeviceRound || (onStreamContent is LiveVoiceStream && deviceToolSelected &&
+            (firstDeviceRound || (onStreamContent is LiveVoiceStream &&
                 toolCalls.none { call -> call.name == com.droidance.core.agent.tools.ReportResultTool.NAME }))
     }
     liveUpdate?.let { publishLiveReport(it) }
@@ -596,21 +599,10 @@ internal suspend fun TaskTurnSession.runToolRound(modelRound: ModelRoundOutput):
                     observationRecovery.recordCheckpoint()
                 }
             }
-            if (succeeded && toolCall.name == com.droidance.core.agent.tools.NotesTool.NAME) {
-                val plan = com.droidance.core.agent.tools.NotesTool.parsePlan((output.data as? JsonObject)?.get("plan"))
-                    ?.mapNotNull { step ->
-                        val label = PublicAssistantText.sanitize(step.step).trim()
-                        label.takeIf(String::isNotEmpty)?.let { step.copy(step = it) }
-                    }
+            if (succeeded && toolCall.name == "task_memo") {
+                val plan = com.droidance.core.agent.workspace.TaskExecutionPlan.parse(toolCall.arguments).plan
                 if (plan != null) {
-                    onTaskPlan(plan)
-                    val stage = plan.firstOrNull { it.status == "in_progress" }?.step
-                    if (stage != null && stage != announcedStage && onStreamContent is LiveVoiceStream) {
-                        announcedStage = stage
-                        if (liveUpdate == null && interventionReply == null) {
-                            onStreamContent(AssistantStreamChunk(stage, scope.roundId, liveReport = true, liveStage = true))
-                        }
-                    }
+                    onTaskPlan(plan.publicStages())
                 }
             }
             if (succeeded && toolCall.name == com.droidance.core.agent.tools.ReportResultTool.NAME) {

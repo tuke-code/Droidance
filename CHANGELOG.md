@@ -8,47 +8,15 @@ Record a notable change in `Unreleased` within the same pull request that implem
 
 ## [Unreleased]
 
-### Added
+## [0.6.0] - 2026-12-23
 
-- Offline speech packs retry through HF-Mirror if the Hugging Face connection fails. Both sources use the same file checks.
-- Choose X-ASR for offline Chinese and English dictation, with custom hotwords and an optional streaming download for Live. Local recognition now uses Silero voice detection and device noise suppression where available.
-- Live uses the current chat model and supports Android speech services, SenseVoice offline recognition and custom recognition and playback APIs. Preview speech and adjust speed in Live settings. Each playback API has its own voice setting.
-- Live favors concise spoken answers, reuses the system speech engine and plays at media volume. Background noise alone no longer interrupts playback. Live checks the selected chat model on launch and offers to switch to the default if needed.
+- Add experimental Skydive live mode using WebRTC and Droidance's Shell sidecar (no MediaProjection prompt), with browser PKCE sign-in and Keystore-encrypted tokens. *Experimental: Android is not yet officially supported; avoid your primary account.*
+- Unify the Shell-hosted control island (no overlay permission) with task checklists, live captions, manual takeover, physical touch override recovery, and faster pointer animations.
+- Improve offline SenseVoice recognition with Silero VAD, verified HF-Mirror download fallback, and custom per-API speech settings.
+- Streamline the pure-vision loop with `0..1000` normalized coordinates, unmarked screenshots, `notes` scratchpad, cycle detection, interrupted-turn continuation, and direct Android 14+ typing inside the virtual-space viewer.
+- Fix Skydive frame invalidation during `safety.started` checks and cancelled moves, island occlusion blocking taps, stale pointer reuse, and crashes or slowdowns from running local ASR in parallel with WebRTC.
 
-### Changed
-
-- Virtual-space controls show a task checklist and readable action labels. Live acknowledges speech, combines nearby recognition fragments and reports stage changes and input blockers. Private model reasoning stays out of progress captions. Long tasks reuse compact screen images and release old crops after use. Main-screen text entry checks the current focused window.
-
-- Live acknowledges requests, announces milestones and speaks handover prompts. Resume a manual handover from the voice controls. Screen tasks retain the current stage and flag repeated scroll reversals.
-- Live checks changes near taps, detects repeated navigation and shortens long visual histories. Incomplete crop requests can be corrected without restarting the task. Main-screen controls avoid blocking unrelated touches.
-- Live skips repeated speech results and blocks repeated taps or text entry on an unchanged screen. Screen checks overlap with image preparation. Live also checks for Android on-device recognition and uses an installed offline model when the system service is missing.
-- Live prepares the screen while you speak, starts routine actions with less reasoning on supported models and streams compatible voice replies. Speaking again can pause queued inputs. Long-press the caption to check response times.
-- Live reuses an existing key for the same service and opens the relevant settings if setup is incomplete.
-- Use the selected keyboard directly in an idle or manually controlled virtual space. On Android 14 and later the viewer accepts Chinese, emoji, deletion and Enter without a separate text dialog.
-- Follow the agent’s published plan, findings, handoffs and setbacks in the activity log. Routine actions are grouped. Long tasks keep the plan and newest notes in view, and recalled excerpts include relevant passages.
-- The message field has smaller corners.
-- Streamline pure-vision execution speed and task completion discipline: cut system-prompt and routine tool-schema bloat, remove verification-paranoia wording that caused completed filter/sort panels to be reopened after items were already collected, keep routine 6-step checkpoints on steady low reasoning effort so provider KV-cache prefix reuse stays hot, cap replayed reasoning per round to prevent monologue snowballing, settle pure scroll/swipe batches with `gesture_capture_policy`, shorten click/scroll settle and swipe durations, and widen vertical scroll travel.
-- Eliminate pure-vision tap drift by removing the external dark coordinate ruler border on model screenshots and crops, unifying all `screen_act` and `android_read(op="crop")` coordinates directly on full-bleed displayed image pixels (`0..width-1`, `0..height-1`) with single-step physical projection, and drawing the same-page hollow red tap crosshair 1:1 on the unbordered frame.
-- Preserve multi-turn thinking-model continuity and grounding across visual tasks: replay persisted `reasoning_content` for active-turn tool-call rounds (clearing prior turns after a user steer), raise `context_receipt_block_size` to 24 to avoid periodic KV-cache prefix invalidation, and detect multi-step repeating action cycles (`A->B->A->B`) in the execution ledger with automatic medium-reasoning recovery.
-- Adopt a leaner, ruler-grounded pure-vision agent loop: unify all `screen_act` coordinates on `0..1000` with an external 4-edge coordinate ruler border on model screenshots and crops, keep `tap-feedback` diagnostic-only so raw full-resolution PNGs never pollute model vision context, retain a clean single current frame with a human-readable execution ledger and `notes` Markdown scratchpad, strip redundant visual-tail plumbing metadata, elevate reasoning to medium on planning/checkpoints/stalls, harden multi-control single-page batch handoffs, and restore quiet-screen late-popup probing.
-- Stop repeated taps in one area when they switch the screen back and forth. Other controls remain available.
-- **Breaking:** For screen_act click, visit and targeted type_text, replace normalized x/y with pixel_x/pixel_y in the supplied image or referenced crop. Out-of-image targets stop the batch before input.
-- Map taps to the original screen in a single step and keep precise crop coordinates through input delivery. Small controls can be inspected before the first tap.
-- Send unmarked screenshots directly to the model for screen actions and Live sessions. Skip local text and contour recognition, shorten navigation history and routine tool lists, and guard against repeated taps on unchanged frames.
-- Use exact tap coordinates, guard against near-identical taps on an unchanged screen and send shared tool descriptions once per request.
-
-- Send new screens once and retrieve older screenshots and marked taps on demand. Check text after paste and detect repeated actions on unchanged screens earlier.
-
-- Show Live and main-screen controls through the connected shell without requesting permission to display over other apps.
-- Type and dictate in one field. Open Live from an empty field for main-screen control. Regular tasks use the virtual display. Use the plus button to select a chat model. Configure read-aloud in settings.
-- Reuse indexed history during searches, group independent actions on visible controls and check loading screens locally after a discarded prediction.
-- Shorten screen waits during drags and page collection. Reuse recent gesture feedback to avoid stalled retries, overlap late screen checks with planning, and discard decisions when the view changes.
-- Interrupt pending steps when you redirect a running task. Monitor virtual screen changes locally during actions and loading, and shorten routine screen requests.
-- Prepare complete tool arguments while the response is still streaming. Discard interrupted actions before execution.
-- Wake virtual display startup checks when a new preview arrives and reduce history processing during long tasks.
-- Reduce repeated screen waits and tool preparation during multi-step tasks. Reuse stable returns between consecutive detail views while checking each new target.
-- Start screen actions without waiting for cursor travel and prepare tap feedback while the screen settles.
-- In automatic reasoning mode, return to the routine effort level after a temporary increase unless the next step also needs it.
+*Skydive currently negotiates using the desktop evaluation platform parameter (`macos`). Release APK targets `arm64-v8a`.*
 
 ## [0.5.1] - 2026-12-11
 

@@ -73,16 +73,26 @@ internal fun voiceProviders(context: Context) = dagger.hilt.android.EntryPointAc
     .fromApplication(context.applicationContext, VoiceProviders::class.java).providers()
 
 @Serializable
+enum class LiveMode {
+    CUSTOM, SKYDIVE
+}
+
+@Serializable
 data class VoiceSettings(
+    val mode: LiveMode = LiveMode.SKYDIVE,
+    val customProviderId: String = "",
+    val customModelId: String = "",
+    val skydiveStartMic: Boolean = true,
+    val skydiveShowPointer: Boolean = true,
     val inputSource: String = LOCAL_VOICE,
-    val xAsrStreaming: Boolean = false,
-    val xAsrHotwords: String = "",
     val outputSource: String = SYSTEM_VOICE,
     val inputs: Map<String, SpeechOptions> = emptyMap(),
     val outputs: Map<String, SpeechOptions> = emptyMap(),
     val systemSpeed: Float = 1f,
     val allowInterrupt: Boolean = true,
     val readReplies: Boolean = false,
+    val skydiveReadReplies: Boolean = true,
+    val skydiveSystemSpeed: Float = 1f,
     private val keys: Map<String, String> = emptyMap(),
     @kotlinx.serialization.Transient private val modelKeys: Map<VoiceProvider, String> = emptyMap()
 ) {
@@ -96,14 +106,15 @@ data class VoiceSettings(
         }.toMap()
     )
 
-    internal fun valid() = systemSpeed in 0.5f..2f && keys.values.all { key -> key.all { it.code in 33..126 } }
+    internal fun valid() = systemSpeed in 0.5f..2f && skydiveSystemSpeed in 0.5f..2f &&
+        keys.values.all { key -> key.all { it.code in 33..126 } }
     internal fun selected(kind: VoiceKind) = if (kind == VoiceKind.INPUT) inputSource else outputSource
     internal fun profiles(kind: VoiceKind) = if (kind == VoiceKind.INPUT) inputs else outputs
     internal fun select(kind: VoiceKind, id: String) =
         if (kind == VoiceKind.INPUT) copy(inputSource = id) else copy(outputSource = id)
 
     internal fun edit(kind: VoiceKind, id: String, profile: SpeechOptions?): VoiceSettings {
-        require(id.isNotBlank() && id != LOCAL_VOICE && id != X_ASR && id != SYSTEM_VOICE)
+        require(id.isNotBlank() && id != LOCAL_VOICE && id != SYSTEM_VOICE)
         val entries = profiles(kind)
         val updated = if (profile == null) entries - id else entries + (id to profile)
         val next = if (kind == VoiceKind.INPUT) copy(inputs = updated) else copy(outputs = updated)
@@ -115,7 +126,7 @@ data class VoiceSettings(
     }
 
     internal fun profile(kind: VoiceKind, id: String = selected(kind)): SpeechOptions? {
-        if (id == LOCAL_VOICE || id == X_ASR) return null
+        if (id == LOCAL_VOICE) return null
         val saved = profiles(kind)[id]
         if (saved?.protocol != null) return saved
         val service = kind.protocols.firstOrNull { it.name == id } ?: return null
@@ -161,7 +172,6 @@ data class VoiceSettings(
     internal val playback get() = resolve(VoiceKind.OUTPUT)
     internal val localModel get() = when (inputSource) {
         LOCAL_VOICE, SYSTEM_VOICE -> LocalModel.SENSE_VOICE
-        X_ASR -> LocalModel.X_ASR_OFFLINE
         else -> null
     }
 
@@ -170,8 +180,14 @@ data class VoiceSettings(
         SYSTEM_VOICE -> systemSpeechAvailable(context, VoiceKind.OUTPUT)
         else -> playback != null
     }
-    internal fun ready(context: Context) = inputReady(context) && outputReady(context)
-    internal val route get() = "$inputSource/$outputSource"
+    internal fun ready(context: Context) = when (mode) {
+        LiveMode.SKYDIVE -> com.droidance.voice.skydive.SkydiveAccount.isSignedIn(context)
+        LiveMode.CUSTOM -> inputReady(context) && outputReady(context)
+    }
+    internal val route get() = when (mode) {
+        LiveMode.SKYDIVE -> "skydive"
+        LiveMode.CUSTOM -> "$inputSource/$outputSource"
+    }
 
     companion object {
         private val format = Json { ignoreUnknownKeys = true }

@@ -46,7 +46,11 @@ internal fun systemSpeechAvailable(context: Context, kind: VoiceKind): Boolean =
 }
 
 /** Keep one binding for the whole conversation. A cancelled phrase must stop before the next starts. */
-internal class SystemSpeaker(context: Context, private val rate: Float) : AutoCloseable {
+internal class SystemSpeaker(
+    context: Context,
+    private val rate: Float,
+    private val communicationUsage: Boolean = false
+) : AutoCloseable {
     private val initialized = CompletableDeferred<Int>()
     private val engine = TextToSpeech(context.applicationContext) { initialized.complete(it) }
     private val locale = context.resources.configuration.locales[0]
@@ -57,8 +61,12 @@ internal class SystemSpeaker(context: Context, private val rate: Float) : AutoCl
     suspend fun speak(text: String, onStart: () -> Unit = {}) = lock.withLock {
         if (!configured) {
             check(withTimeoutOrNull(10000) { initialized.await() } == TextToSpeech.SUCCESS)
-            engine.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            engine.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(if (communicationUsage) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
             if (engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) engine.language = locale
             check(engine.setSpeechRate(rate) == TextToSpeech.SUCCESS)
             configured = true

@@ -23,20 +23,13 @@ object RetainedImageCrop {
         val modelJpegBytes: ByteArray? = null
     )
 
-    fun crop(
-        arguments: String,
-        original: ByteArray,
-        coordinateSpaceSize: Pair<Int, Int>? = null
-    ): Image {
+    fun crop(arguments: String, original: ByteArray): Image {
         val args = Json.parseToJsonElement(arguments).jsonObject
-        fun bound(name: String, max: Int? = null) = (args[name] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
-            ?.also {
-                if (it < 0 || (max != null && it > max)) throw InvalidArgument(name, "outside_image_bounds")
-            } ?: throw InvalidArgument(name, "expected_integer")
-        val left = bound("left", coordinateSpaceSize?.first)
-        val top = bound("top", coordinateSpaceSize?.second)
-        val right = bound("right", coordinateSpaceSize?.first)
-        val bottom = bound("bottom", coordinateSpaceSize?.second)
+        fun bound(name: String) = (args[name] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
+            ?.also { if (it !in 0..1000) throw InvalidArgument(name, "outside_0_1000") }
+            ?: throw InvalidArgument(name, "expected_integer")
+        val left = bound("left"); val top = bound("top")
+        val right = bound("right"); val bottom = bound("bottom")
         if (right <= left) throw InvalidArgument("right", "must_exceed_left")
         if (bottom <= top) throw InvalidArgument("bottom", "must_exceed_top")
         val zoom = args["zoom"]?.let {
@@ -46,14 +39,10 @@ object RetainedImageCrop {
         } ?: 2.0
         val bitmap = BitmapFactory.decodeByteArray(original, 0, original.size) ?: error("CROP_SOURCE_DECODE_FAILED")
         try {
-            val spaceW = (coordinateSpaceSize?.first ?: bitmap.width).coerceAtLeast(1)
-            val spaceH = (coordinateSpaceSize?.second ?: bitmap.height).coerceAtLeast(1)
-            if (right > spaceW) throw InvalidArgument("right", "outside_image_bounds")
-            if (bottom > spaceH) throw InvalidArgument("bottom", "outside_image_bounds")
-            val x = (left.toLong() * bitmap.width / spaceW).toInt().coerceIn(0, bitmap.width - 1)
-            val y = (top.toLong() * bitmap.height / spaceH).toInt().coerceIn(0, bitmap.height - 1)
-            val width = ((right.toLong() * bitmap.width / spaceW).toInt() - x).coerceIn(1, bitmap.width - x)
-            val height = ((bottom.toLong() * bitmap.height / spaceH).toInt() - y).coerceIn(1, bitmap.height - y)
+            val x = (left * bitmap.width / 1000).coerceIn(0, bitmap.width - 1)
+            val y = (top * bitmap.height / 1000).coerceIn(0, bitmap.height - 1)
+            val width = (right * bitmap.width / 1000 - x).coerceIn(1, bitmap.width - x)
+            val height = (bottom * bitmap.height / 1000 - y).coerceIn(1, bitmap.height - y)
             val cropped = Bitmap.createBitmap(bitmap, x, y, width, height)
             val zoomed = Bitmap.createScaledBitmap(cropped,
                 (width * zoom).toInt().coerceAtLeast(1), (height * zoom).toInt().coerceAtLeast(1), true)

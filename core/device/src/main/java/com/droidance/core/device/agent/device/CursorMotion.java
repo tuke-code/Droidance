@@ -29,9 +29,11 @@ public final class CursorMotion {
     }
 
     public static long calculateTravelDuration(float distancePx) {
-        if (distancePx <= 15f) return 0L;
-        float duration = 70f + (distancePx / 1200f) * 110f;
-        return (long) Math.max(70f, Math.min(180f, duration));
+        if (distancePx <= 24f) return 0L;
+        float norm = clamp(distancePx / 1200f);
+        // Fast hand travel so the pointer arrives alongside the tap instead of trailing behind.
+        float duration = 35f + (float) Math.pow(norm, 1.15) * 60f;
+        return (long) Math.max(35f, Math.min(95f, Math.round(duration)));
     }
 
     public static final class MotionSample {
@@ -74,14 +76,15 @@ public final class CursorMotion {
         if (finishedAtMs > 0L) arrivalMs = Math.min(arrivalMs, finishedAtMs);
         if (!isSwipe && travelDurationMs > 0L && nowMs < arrivalMs) {
             float t = clamp((nowMs - startedAtMs) / (float) travelDurationMs);
-            // Quintic smoothstep easing: smooth zero-jerk acceleration and deceleration
-            float u = t * t * t * (t * (t * 6f - 15f) + 10f);
+            // Fast-out, silky-settle quartic easing: launches immediately so the hand keeps up with taps.
+            float inv = 1f - t;
+            float u = 1f - inv * inv * inv;
             float dx = targetX - fromX;
             float dy = targetY - fromY;
             float dist = (float) Math.hypot(dx, dy);
             float x, y;
             if (dist > 20f) {
-                float h = Math.min(32f * Math.max(1f, density), dist * 0.10f);
+                float h = Math.min(28f * Math.max(1f, density), dist * 0.085f);
                 float sign = (dx >= 0) ? -1f : 1f;
                 float ctrlX = (fromX + targetX) * 0.5f + sign * h * (-dy / dist);
                 float ctrlY = (fromY + targetY) * 0.5f + sign * h * (dx / dist);
@@ -92,8 +95,10 @@ public final class CursorMotion {
                 x = fromX + dx * u;
                 y = fromY + dy * u;
             }
-            float maxTilt = Math.max(-10f, Math.min(10f, dx / (30f * Math.max(1f, density))));
-            float tilt = maxTilt * (float) Math.sin(Math.PI * u);
+            // Bank smoothly with speed so the hand leans into fast travel and levels off on landing.
+            float speedBell = (float) Math.sin(Math.PI * Math.min(1f, t * 1.1f));
+            float maxTilt = Math.max(-11f, Math.min(11f, dx / (26f * Math.max(1f, density))));
+            float tilt = maxTilt * speedBell;
             return new MotionSample(x, y, tilt, 1f, 0f, 1f, true, true, false, 0f);
         }
 
@@ -106,15 +111,19 @@ public final class CursorMotion {
             boolean animating = !finished && age < duration;
             float x = targetX + (endX - targetX) * progress;
             float y = targetY + (endY - targetY) * progress;
-            float tilt = Math.max(-9f, Math.min(9f, (endX - targetX) / 90f)) * (float) Math.sin(Math.PI * progress);
-            float press = animating ? 0.94f : 1f;
+            float tilt = Math.max(-10f, Math.min(10f, (endX - targetX) / 80f)) * (float) Math.sin(Math.PI * progress);
+            float press = animating ? (0.93f + 0.02f * (1f - (float) Math.sin(Math.PI * progress))) : 1f;
             return new MotionSample(x, y, tilt, press, 0f, 1f, animating, false, true, progress);
         } else {
             float x = targetX;
             float y = targetY;
-            float tapPhase = clamp(age / 160f);
-            boolean animating = age < 160f;
-            float press = 1f - 0.12f * (float) Math.sin(Math.PI * tapPhase);
+            float tapPhase = clamp(age / 140f);
+            boolean animating = age < 140f;
+            // Quick tactile impact press with gentle rebound so consecutive taps stay synchronized.
+            float pressPhase = clamp(age / 110f);
+            float press = pressPhase < 1f
+                ? 1f - 0.14f * (float) Math.sin(Math.PI * Math.pow(pressPhase, 0.72))
+                : 1f;
             float feedback = 1f - tapPhase;
             return new MotionSample(x, y, 0f, press, feedback, 1f, animating, false, false, 0f);
         }

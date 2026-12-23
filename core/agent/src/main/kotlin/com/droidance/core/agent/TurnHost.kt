@@ -25,7 +25,7 @@ interface TurnHost {
     val isPaused: () -> Boolean get() = { false }
     val userSteerPending: StateFlow<Boolean>? get() = null
     val runInterruptibleTool: suspend (suspend () -> ToolExecutionResult) -> ToolExecutionResult get() = { it() }
-    val takeManualResumeInstruction: () -> String? get() = { null }
+    val takeManualResumeInstruction: suspend () -> String? get() = { null }
     /** Rebuilds the memory context for the Turn's user text and, when observed, its foreground package. */
     val refreshMemoryContext: suspend (String, String?) -> com.droidance.core.agent.event.MemoryContextLoadedEventPayload? get() = { _, _ -> null }
     val trySealInput: suspend () -> Boolean get() = { true }

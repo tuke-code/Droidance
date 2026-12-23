@@ -75,6 +75,7 @@ class RuntimeProcessClient @Inject constructor(
     val currentAction = MutableStateFlow("")
     val currentTaskTitle = MutableStateFlow("")
     val taskPlan = MutableStateFlow<List<NotesTool.PlanStep>>(emptyList())
+    val liveHoldReason = MutableStateFlow<String?>(null)
     val isMobileUseTaskActive = MutableStateFlow(false)
     val takeoverResidentStatus = MutableStateFlow<String?>(null)
     val appTakeoverTurnActive = MutableStateFlow(false)
@@ -155,6 +156,9 @@ class RuntimeProcessClient @Inject constructor(
     /** Sends arguments that carry file descriptors directly; [command] serializes plain values only. */
     fun transfer(operation: String, arguments: Bundle): Bundle = decode(owner().command(operation, arguments))
 
+    fun openLiveDevice(sessionId: String, control: IMainScreenControl): ILiveDeviceSession =
+        owner().openLiveDevice(sessionId, control.asBinder())
+
     fun command(operation: String, arguments: Bundle = Bundle()): Bundle {
         val descriptor = RuntimeWire.write(cacheDir, arguments)
         return try { decode(owner().command(operation, Bundle().apply { putParcelable("payload", descriptor) })) }
@@ -164,6 +168,14 @@ class RuntimeProcessClient @Inject constructor(
     internal fun stopSpeech() = speaker.stop()
 
     private val speaker by lazy { com.droidance.voice.ReplySpeaker(context) }
+
+    internal suspend fun prepareContinuation(conversationId: String, turnId: String): TurnRequest? =
+        withContext(Dispatchers.IO) {
+            command("prepareContinuation", Bundle().apply {
+                putString("conversationId", conversationId)
+                putString("turnId", turnId)
+            }).getString("request")?.let { Json.decodeFromString<TurnRequest>(it) }
+        }
 
     suspend fun conversation(conversationId: String, request: TurnRequest,
         stream: suspend (AssistantStreamChunk) -> Unit, started: () -> Unit,
@@ -281,7 +293,7 @@ class RuntimeProcessClient @Inject constructor(
             if (progress.getBoolean("started") && !notified) { notified = true; started() }
             progress.getParcelableArrayList<Bundle>("chunks").orEmpty().forEach { chunk ->
                 stream(AssistantStreamChunk(chunk.getString("text").orEmpty(), chunk.getString("round"),
-                    chunk.getBoolean("liveReport"), chunk.getBoolean("liveStage"),
+                    chunk.getBoolean("liveReport"), chunk.getBoolean("liveReportComplete"),
                     chunk.getBoolean("liveProgress")))
             }
             val nextOffset = progress.getInt("nextOffset", offset)
@@ -362,6 +374,7 @@ class RuntimeProcessClient @Inject constructor(
                     appTakeoverLiveOutput.value = snapshot.getString("appTakeoverLiveOutput").orEmpty()
                     streamingOutput.value = snapshot.getString("streamingOutput").orEmpty()
                     currentActionDetail.value = snapshot.getString("currentActionDetail").orEmpty()
+                    liveHoldReason.value = snapshot.getString("liveHoldReason")
                     isPaused.value = snapshot.getBoolean("isPaused")
                     manualTakeoverState.value = ManualTakeoverState.valueOf(snapshot.getString("manualTakeoverState")!!)
                     manualTakeoverAvailable.value = snapshot.getBoolean("manualTakeoverAvailable")

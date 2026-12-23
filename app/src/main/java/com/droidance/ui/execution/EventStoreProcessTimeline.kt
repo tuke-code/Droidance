@@ -100,7 +100,7 @@ private fun ExecutionProgressRow(
     val issue = node.firstIssue(toolDetails)
     val lineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.18f)
     val dotColor = if (issue == null) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-        else MaterialTheme.colorScheme.error
+        else MaterialTheme.colorScheme.onSurface
     val openLabel = stringResource(R.string.execution_open_details)
     Row(Modifier.fillMaxWidth().drawBehind {
         val x = (ExecutionLogLayout.MarkerWidth / 2).toPx()
@@ -135,7 +135,7 @@ private fun ExecutionProgressRow(
                     textStyle = ExecutionLogLayout.EntryTextStyle)
                 issue?.let(::executionIssueHint)?.let { reason ->
                     Text(stringResource(reason), style = ExecutionLogLayout.EntryTextStyle,
-                        color = MaterialTheme.colorScheme.error,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                         modifier = Modifier.testTag("execution-issue:${node.id}"))
                 }
             }

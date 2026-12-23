@@ -107,6 +107,19 @@ public final class SidecarRuntimeSurface {
     private float fromY;
     private long travelDurationMs;
 
+    private static final int DIRTY_HISTORY_SIZE = 4;
+    private final android.graphics.Rect[] dirtyHistory = new android.graphics.Rect[DIRTY_HISTORY_SIZE];
+    private int dirtyHistoryCursor;
+    private int fullClearRemaining;
+    private final android.graphics.Rect currentDrawRect = new android.graphics.Rect();
+    private final android.graphics.Rect dirtyUnionRect = new android.graphics.Rect();
+
+    private static final int DRAG_TRAIL_CAPACITY = 14;
+    private final float[] dragTrail = new float[DRAG_TRAIL_CAPACITY * 2];
+    private int dragTrailCount;
+    private long lastDragPointMs;
+    private boolean dragTrailActive;
+
     SidecarRuntimeSurface(Context context, Runnable onIndicatorTap, Runnable onStop) {
         this.displayManager = context.getSystemService(DisplayManager.class);
         if (displayManager == null) throw new IllegalStateException("DisplayManager unavailable");
@@ -220,13 +233,25 @@ public final class SidecarRuntimeSurface {
             float dist = (float) Math.hypot(targetX - fromX, targetY - fromY);
             travelDurationMs = (dist > 15f && motionEnabled) ? CursorMotion.calculateTravelDuration(dist) : 0L;
         }
+        boolean isLiveDrag = actionType == ACTION_SWIPE && durationMs <= 1 && startX == endX && startY == endY;
+        if (isLiveDrag) {
+            if (!dragTrailActive || startedAtMs - lastDragPointMs > 260L) {
+                dragTrailCount = 0;
+                dragTrailActive = true;
+            }
+            appendDragPoint(startX, startY);
+            lastDragPointMs = startedAtMs;
+        } else {
+            dragTrailCount = 0;
+            dragTrailActive = false;
+        }
         this.cursorVisible = visible;
         this.actionType = actionType;
         this.startX = startX;
         this.startY = startY;
         this.endX = endX;
         this.endY = endY;
-        this.durationMs = durationMs;
+        this.durationMs = isLiveDrag ? 180 : durationMs;
         this.motionEnabled = motionEnabled;
         this.startedAtMs = startedAtMs;
         this.finishedAtMs = finishedAtMs;
@@ -460,6 +485,10 @@ public final class SidecarRuntimeSurface {
                 CursorMotion.nowMs(), startedAtMs, travelDurationMs, finishedAtMs,
                 fromX, fromY, startX, startY, endX, endY, durationMs, actionType == ACTION_SWIPE, density
         );
+        if (actionType == ACTION_NONE && !sample.isTraveling) {
+            sample = new CursorMotion.MotionSample(
+                    startX, startY, 0f, 1f, 0f, 1f, false, false, false, 0f);
+        }
         currentX = sample.x;
         currentY = sample.y;
         drawCursorFrame(sample, frame);
@@ -468,10 +497,11 @@ public final class SidecarRuntimeSurface {
             currentY = (actionType == ACTION_SWIPE) ? endY : startY;
             return;
         }
-        // The raw shell process uses no app animation runtime. Clock-based sampling skips late frames.
+        // Cap software-canvas cursor redraws at 60 FPS so rapid actions never stall the shell main thread.
         float refreshRate = cursorDisplay.getRefreshRate();
-        long intervalMs = Math.round(1000f / Math.max(30f, Math.min(60f, refreshRate)));
-        long delayMs = intervalMs - Math.max(0L, CursorMotion.nowMs() - startedAtMs) % intervalMs;
+        long intervalMs = Math.max(16L, Math.round(1000f / Math.max(30f, Math.min(60f, refreshRate))));
+        long elapsed = Math.max(0L, CursorMotion.nowMs() - startedAtMs);
+        long delayMs = Math.max(1L, intervalMs - (elapsed % intervalMs));
         mainHandler.postDelayed(() -> animateCursorFrame(token), delayMs);
     }
 
@@ -482,6 +512,10 @@ public final class SidecarRuntimeSurface {
                 CursorMotion.nowMs(), startedAtMs, travelDurationMs, finishedAtMs,
                 fromX, fromY, startX, startY, endX, endY, durationMs, actionType == ACTION_SWIPE, density
         );
+        if (actionType == ACTION_NONE && !sample.isTraveling) {
+            sample = new CursorMotion.MotionSample(
+                    startX, startY, 0f, 1f, 0f, 1f, false, false, false, 0f);
+        }
         drawCursorFrame(sample, frame);
     }
 
@@ -498,6 +532,7 @@ public final class SidecarRuntimeSurface {
             releaseCursorLayer();
             cursorLayer = new SurfaceLayer(
                     "Droidance Runtime Hand", width, height, cursorDisplayLayerStack, false);
+            resetCursorDirtyHistory();
             // Keep the pointer out of subsequent model frames and motion samples.
             try (SurfaceControl.Transaction transaction = new SurfaceControl.Transaction()) {
                 SurfaceControl.Transaction.class.getMethod("setSkipScreenshot", SurfaceControl.class, boolean.class)
@@ -507,15 +542,100 @@ public final class SidecarRuntimeSurface {
                 Log.w(TAG, "Cursor screenshot exclusion unavailable", unavailable);
             }
         }
+        computeCursorDrawRect(currentDrawRect, pointer, sample, width, height);
+        android.graphics.Rect lockRect = null;
+        if (fullClearRemaining > 0) {
+            fullClearRemaining -= 1;
+            recordDirtyRect(currentDrawRect);
+        } else {
+            dirtyUnionRect.set(currentDrawRect);
+            for (android.graphics.Rect previous : dirtyHistory) {
+                if (previous != null && !previous.isEmpty()) dirtyUnionRect.union(previous);
+            }
+            dirtyUnionRect.intersect(0, 0, width, height);
+            if (!dirtyUnionRect.isEmpty()) lockRect = dirtyUnionRect;
+            recordDirtyRect(currentDrawRect);
+        }
         Canvas canvas = null;
         try {
-            canvas = cursorLayer.surface.lockCanvas(null);
+            canvas = cursorLayer.surface.lockCanvas(lockRect);
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
-            handPainter.draw(canvas, pointer, startX, startY, sample, motionEnabled, density);
+            handPainter.draw(canvas, pointer, startX, startY, sample,
+                    dragTrailActive ? dragTrail : null, dragTrailActive ? dragTrailCount : 0,
+                    motionEnabled, density);
         } finally {
             if (canvas != null) cursorLayer.surface.unlockCanvasAndPost(canvas);
         }
         cursorLayer.show(0, 0, CURSOR_LAYER);
+    }
+
+    private void appendDragPoint(float x, float y) {
+        if (dragTrailCount > 0) {
+            float prevX = dragTrail[(dragTrailCount - 1) * 2];
+            float prevY = dragTrail[(dragTrailCount - 1) * 2 + 1];
+            if ((x - prevX) * (x - prevX) + (y - prevY) * (y - prevY) < 9f) return;
+        }
+        if (dragTrailCount >= DRAG_TRAIL_CAPACITY) {
+            System.arraycopy(dragTrail, 2, dragTrail, 0, (DRAG_TRAIL_CAPACITY - 1) * 2);
+            dragTrailCount = DRAG_TRAIL_CAPACITY - 1;
+        }
+        dragTrail[dragTrailCount * 2] = x;
+        dragTrail[dragTrailCount * 2 + 1] = y;
+        dragTrailCount += 1;
+    }
+
+    private void computeCursorDrawRect(android.graphics.Rect out, Bitmap pointer,
+                                       CursorMotion.MotionSample sample, int width, int height) {
+        float w = pointer.getWidth();
+        float h = pointer.getHeight();
+        float pad = 34f * Math.max(1f, density);
+        float minX = sample.x - w * CursorMotion.HOTSPOT_X - pad;
+        float minY = sample.y - h * CursorMotion.HOTSPOT_Y - pad;
+        float maxX = sample.x + w * (1f - CursorMotion.HOTSPOT_X) + pad;
+        float maxY = sample.y + h * (1f - CursorMotion.HOTSPOT_Y) + pad;
+        if (sample.isSwiping) {
+            if (dragTrailActive && dragTrailCount > 0) {
+                float trailPad = 14f * Math.max(1f, density);
+                for (int i = 0; i < dragTrailCount; i++) {
+                    float px = dragTrail[i * 2];
+                    float py = dragTrail[i * 2 + 1];
+                    minX = Math.min(minX, px - trailPad);
+                    minY = Math.min(minY, py - trailPad);
+                    maxX = Math.max(maxX, px + trailPad);
+                    maxY = Math.max(maxY, py + trailPad);
+                }
+            } else {
+                float trailPad = 14f * Math.max(1f, density);
+                minX = Math.min(minX, Math.min(startX, sample.x) - trailPad);
+                minY = Math.min(minY, Math.min(startY, sample.y) - trailPad);
+                maxX = Math.max(maxX, Math.max(startX, sample.x) + trailPad);
+                maxY = Math.max(maxY, Math.max(startY, sample.y) + trailPad);
+            }
+        }
+        out.set(
+                Math.max(0, (int) Math.floor(minX)),
+                Math.max(0, (int) Math.floor(minY)),
+                Math.min(width, (int) Math.ceil(maxX)),
+                Math.min(height, (int) Math.ceil(maxY))
+        );
+    }
+
+    private void resetCursorDirtyHistory() {
+        fullClearRemaining = DIRTY_HISTORY_SIZE;
+        dirtyHistoryCursor = 0;
+        for (int i = 0; i < DIRTY_HISTORY_SIZE; i++) {
+            if (dirtyHistory[i] == null) dirtyHistory[i] = new android.graphics.Rect();
+            else dirtyHistory[i].setEmpty();
+        }
+    }
+
+    private void recordDirtyRect(android.graphics.Rect rect) {
+        if (dirtyHistory[dirtyHistoryCursor] == null) {
+            dirtyHistory[dirtyHistoryCursor] = new android.graphics.Rect(rect);
+        } else {
+            dirtyHistory[dirtyHistoryCursor].set(rect);
+        }
+        dirtyHistoryCursor = (dirtyHistoryCursor + 1) % DIRTY_HISTORY_SIZE;
     }
 
     private void removeIndicator() {
@@ -537,6 +657,8 @@ public final class SidecarRuntimeSurface {
         cancelCursorAnimation();
         hasCursor = false;
         hasPosition = false;
+        dragTrailCount = 0;
+        dragTrailActive = false;
         releaseCursorLayer();
     }
 
@@ -731,13 +853,15 @@ public final class SidecarRuntimeSurface {
             }
             if (parent == null) return;
             currentBounds = null;
-            OverlayLayerExclusion.unregister(parent);
-            try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
-                t.setVisibility(parent, false).reparent(parent, null).apply();
-            } finally {
-                parent.release();
-                parent = null;
-            }
+            final SurfaceControl doomed = parent;
+            parent = null;
+            OverlayLayerExclusion.unregisterAndRelease(doomed, () -> {
+                try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+                    t.setVisibility(doomed, false).reparent(doomed, null).apply();
+                } finally {
+                    doomed.release();
+                }
+            });
         }
     }
 
@@ -813,17 +937,18 @@ public final class SidecarRuntimeSurface {
         }
 
         void release() {
-            OverlayLayerExclusion.unregister(control);
-            try (SurfaceControl.Transaction transaction = new SurfaceControl.Transaction()) {
-                transaction.setVisibility(control, false);
-                if (inputControl != null) transaction.setVisibility(inputControl, false);
-                transaction.apply();
-            } finally {
-                surface.release();
-                if (inputSurface != null) inputSurface.release();
-                if (inputControl != null) inputControl.release();
-                control.release();
-            }
+            OverlayLayerExclusion.unregisterAndRelease(control, () -> {
+                try (SurfaceControl.Transaction transaction = new SurfaceControl.Transaction()) {
+                    transaction.setVisibility(control, false);
+                    if (inputControl != null) transaction.setVisibility(inputControl, false);
+                    transaction.apply();
+                } finally {
+                    surface.release();
+                    if (inputSurface != null) inputSurface.release();
+                    if (inputControl != null) inputControl.release();
+                    control.release();
+                }
+            });
         }
 
         private static void clearSurface(Surface surface) {

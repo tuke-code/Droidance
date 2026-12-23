@@ -202,17 +202,40 @@ object RuntimeProcessHost {
                 putParcelableArrayList("chunks", ArrayList(chunks.map { chunk -> Bundle().apply {
                     putString("text", chunk.text); putString("round", chunk.roundId)
                     putBoolean("liveReport", chunk.liveReport)
-                    putBoolean("liveStage", chunk.liveStage)
+                    putBoolean("liveReportComplete", chunk.liveReportComplete)
                     putBoolean("liveProgress", chunk.liveProgress)
                 } }))
                 if (cursor + chunks.size == baseOffset + buffer.size) putString("result", result)
             }
             @Volatile var started = false
+            @Volatile var job: kotlinx.coroutines.Job? = null
             @Volatile var result: String? = null
             @Volatile var error: String? = null
         }
         private val tasks = ConcurrentHashMap<String, Task>()
         private var preparation: LivePreparation? = null
+        @Volatile private var liveDevice: LiveDeviceSession? = null
+
+        @Synchronized
+        override fun openLiveDevice(sessionId: String, control: IBinder): com.droidance.core.device.agent.device.ILiveDeviceSession = authenticated {
+            require(sessionId.isNotBlank())
+            requireIdle()
+            check(tasks.values.none { it.finishedAt == 0L } &&
+                entry.tasks().activeTasks.value.values.all { it.isEmpty() }) { "Another task is active" }
+            check(liveDevice == null) { "Live device session already active" }
+            discardPreparation()
+            val session = LiveDeviceSession(sessionId, control, application, entry) { ended ->
+                synchronized(this) { if (liveDevice === ended) liveDevice = null }
+            }
+            liveDevice = session
+            try {
+                session.open()
+            } catch (error: Exception) {
+                liveDevice = null
+                throw error
+            }
+            session
+        }
 
         @Synchronized
         private fun discardPreparation(id: String? = preparation?.id) {
@@ -266,6 +289,12 @@ object RuntimeProcessHost {
                     Bundle.EMPTY
                 }
                 "prepareLive" -> prepareLive(values)
+                "closeLiveDevice" -> synchronized(this) {
+                    val id = values.getString("id")
+                    liveDevice?.takeIf { id == null || it.id == id }?.close()
+                    Bundle.EMPTY
+                }
+                "liveHistory" -> recordLiveHistory(values)
                 "dropLive" -> { discardPreparation(requireNotNull(values.getString("id"))); Bundle.EMPTY }
                 "locateLive" -> synchronized(this) {
                     preparation?.takeIf { it.id == values.getString("id") }?.locate(
@@ -276,10 +305,23 @@ object RuntimeProcessHost {
                     val id = requireNotNull(values.getString("id"))
                     val hold = values.getBoolean("hold")
                     preparation?.takeIf { it.id == id }?.held = hold
-                    tasks[id]?.liveInput?.let {
-                        if (hold) it.hold() else it.release()
+                    val active = tasks[id]?.takeIf { it.finishedAt == 0L }
+                    val live = active?.liveInput
+                    val accepted = if (live == null) false else if (hold) {
+                        live.hold()
+                        true
+                    } else {
+                        // Revoke the old decision before waking execution. A failed capture
+                        // may require manual resume but must preserve a pending authorization.
+                        val paused = !values.getBoolean("pauseOnFailure") ||
+                            (runtime.taskTiming.value?.turnId == "turn:$id" && runtime.isPaused.value) ||
+                            runtime.mainControl("turn:$id", resume = false)
+                        if (!paused) active.job?.cancel()
+                        if (values.getBoolean("refresh")) live.observationRefreshPending.set(true)
+                        live.release()
+                        paused
                     }
-                    Bundle.EMPTY
+                    Bundle().apply { putBoolean("accepted", accepted) }
                 }
                 "prepareDisplay" -> {
                     val ready = entry.readiness().ensureReadyResult(values.getBoolean("probe"))
@@ -337,6 +379,15 @@ object RuntimeProcessHost {
                 "backupRestore" -> backupRestore(values)
                 "file" -> managedFile(values)
                 "events" -> runBlocking { events.exchange(values.getString("operation")!!, values) }
+                "prepareContinuation" -> Bundle().apply {
+                    val request = runBlocking {
+                        runtime.prepareInterruptedContinuation(
+                            requireNotNull(values.getString("conversationId")),
+                            requireNotNull(values.getString("turnId"))
+                        )
+                    }
+                    if (request != null) putString("request", Json.encodeToString(request))
+                }
                 "conversation", "automation", "takeover" -> submit(operation, values, arguments.getBinder("mainControl"))
                 "poll" -> poll(values)
                 "foreground" -> { entry.foreground().update(values.getBoolean("visible")); Bundle() }
@@ -362,18 +413,103 @@ object RuntimeProcessHost {
                 "cancelSkillDraft" -> { runtime.cancelSkillDraftWork(); Bundle() }
                 "removeQueued" -> Bundle().apply { putBoolean("result", entry.tasks().deleteQueued(values.getString("conversationId")!!, values.getString("turnId")!!)) }
                 "steerQueued" -> Bundle().apply { putBoolean("result", runBlocking { entry.tasks().steerQueued(values.getString("conversationId")!!, values.getString("turnId")!!) }) }
-                "steer" -> Bundle().apply { putBoolean("result", runBlocking {
-                    runtime.steerConversationInput(values.getString("conversationId")!!,
-                        values.getString("turnId")!!, Json.decodeFromString(values.getString("request")!!))
-                }) }
+                "steer" -> Bundle().apply {
+                    val turnId = values.getString("turnId")!!
+                    val accepted = runBlocking {
+                        runtime.steerConversationInput(
+                            values.getString("conversationId")!!,
+                            turnId,
+                            Json.decodeFromString(values.getString("request")!!)
+                        )
+                    }
+                    if (accepted && values.getBoolean("resumePaused")) {
+                        runtime.mainControl(turnId, resume = true)
+                    }
+                    putBoolean("result", accepted)
+                }
                 else -> error("Unsupported runtime command: $operation")
             }
             RuntimeWire.write(application.cacheDir, result)
         }
 
+        private fun recordLiveHistory(values: Bundle): Bundle {
+            val threadId = values.getString("threadId")?.takeIf { it.isNotBlank() } ?: return Bundle.EMPTY
+            val turnId = values.getString("turnId")?.takeIf { it.isNotBlank() } ?: return Bundle.EMPTY
+            val event = values.getString("event").orEmpty()
+            val text = values.getString("text").orEmpty().trim()
+            val scopeRef = com.droidance.core.agent.event.TurnEventScope(threadId, turnId)
+            val store = entry.events()
+            runCatching {
+                runBlocking {
+                    when (event) {
+                        "start" -> {
+                            if (store.threadReadModel(threadId) == null) {
+                                store.createThread(threadId, text.ifBlank { "Skydive Live" })
+                            }
+                            val zeroHash = "0".repeat(64)
+                            val identity = com.droidance.core.agent.llm.session.ModelSessionIdentity(
+                                threadId = threadId,
+                                providerId = "chatgpt-skydive",
+                                transportKind = com.droidance.core.model.llm.session.ModelTransport.OPENAI_RESPONSES,
+                                transportConfigHash = zeroHash,
+                                authScopeHash = zeroHash,
+                                modelId = "skydive",
+                                stablePrefixHash = zeroHash
+                            )
+                            store.startTurn(scopeRef, identity, "skydive")
+                            if (text.isNotBlank()) {
+                                store.recordUserMessage(scopeRef, "$turnId:start", text)
+                            }
+                        }
+                        "user" -> if (text.isNotBlank()) {
+                            store.recordUserSteer(
+                                scopeRef,
+                                values.getString("id") ?: java.util.UUID.randomUUID().toString(),
+                                text
+                            )
+                        }
+                        "notice" -> if (text.isNotBlank()) {
+                            store.recordSystemNotice(
+                                scopeRef,
+                                values.getString("id") ?: java.util.UUID.randomUUID().toString(),
+                                text,
+                                values.getString("code")
+                            )
+                        }
+                        "finish" -> {
+                            val reply = text.ifBlank { null }
+                            val status = values.getString("status").orEmpty().ifBlank { "completed" }
+                            val duration = values.getLong("durationMs", -1L).takeIf { it >= 0L }
+                            store.completeTurn(
+                                threadId,
+                                turnId,
+                                if (reply != null) {
+                                    com.droidance.core.agent.event.TurnResult(
+                                        status = status,
+                                        assistantReply = reply,
+                                        totalDurationMillis = duration
+                                    )
+                                } else {
+                                    com.droidance.core.agent.event.TurnResult(
+                                        status = status,
+                                        systemNotice = "Skydive Live ended",
+                                        totalDurationMillis = duration
+                                    )
+                                }
+                            )
+                        }
+                        else -> Unit
+                    }
+                }
+            }.onFailure { err ->
+                android.util.Log.w("RuntimeProcessHost", "recordLiveHistory($event) failed: ${err.message}")
+            }
+            return Bundle.EMPTY
+        }
+
         /** A backup or restore waits for no Turn: it refuses while one runs so the user is never left waiting. */
         private fun requireIdle() {
-            if (runtime.state.value in setOf(AgentState.THINKING, AgentState.EXECUTING_TOOL, AgentState.WAITING_PERMISSION)) {
+            if (liveDevice != null || runtime.state.value in setOf(AgentState.THINKING, AgentState.EXECUTING_TOOL, AgentState.WAITING_PERMISSION)) {
                 throw IllegalStateException("BACKUP_BUSY")
             }
         }
@@ -510,7 +646,7 @@ object RuntimeProcessHost {
             if (pending == null) discardPreparation()
             if (main) {
                 require(request?.requestId == id && request.source == MessageSource.DIRECT)
-                check(tasks.values.none { it.finishedAt == 0L } && entry.tasks().activeTasks.value.values.all { it.isEmpty() })
+                check(liveDevice == null && tasks.values.none { it.finishedAt == 0L } && entry.tasks().activeTasks.value.values.all { it.isEmpty() })
                 if (pending == null) {
                     entry.sidecarBridge().authorizeMain(id, IMainScreenControl.Stub.asInterface(requireNotNull(control))) {
                         entry.handRenderer().pointerBitmapPng()
@@ -526,10 +662,11 @@ object RuntimeProcessHost {
             if (pending?.held == true) input?.hold()
             val touchMonitor = input?.let { live ->
                 PhysicalTouchMonitor(
-                    VirtualSpaceSidecarService::isSyntheticMainInputActive,
-                    controlIsland::currentBounds,
                     { live.holdTouch() },
-                    { live.releaseTouch() }
+                    {
+                        live.observationRefreshPending.set(true)
+                        live.releaseTouch()
+                    }
                 ).also { it.start() }
             }
             task = Task(input)
@@ -558,6 +695,7 @@ object RuntimeProcessHost {
                             task.finishedAt = android.os.SystemClock.elapsedRealtime()
                             task.notifyChange()
                         })
+                    task.job = job
                     if (main && control != null) {
                         val death = IBinder.DeathRecipient { job.cancel() }
                         try {
@@ -696,6 +834,8 @@ object RuntimeProcessHost {
             putString("appTakeoverLiveOutput", runtime.appTakeoverLiveOutput.value)
             putString("streamingOutput", runtime.streamingOutput.value)
             putString("currentActionDetail", runtime.currentActionDetail.value)
+            val activeId = runtime.taskTiming.value?.turnId?.removePrefix("turn:")
+            putString("liveHoldReason", activeId?.let { tasks[it]?.liveInput?.holdReason?.name })
             putBoolean("isPaused", runtime.isPaused.value)
             putString("manualTakeoverState", runtime.manualTakeoverState.value.name)
             putBoolean("manualTakeoverAvailable", runtime.manualTakeoverAvailable.value)

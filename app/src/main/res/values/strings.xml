@@ -494,7 +494,8 @@
     <string name="onboarding_other_permissions">Other permissions</string>
     <string name="onboarding_other_permissions_desc">Contacts, calendar, media and more; grant as needed</string>
     <string name="onboarding_start">Get started</string>
-    <string name="onboarding_setup_title">Required setup</string>
+    <string name="onboarding_skip">Skip for now</string>
+    <string name="onboarding_setup_title">Recommended setup</string>
     <string name="onboarding_setup_model">Configure AI model</string>
     <string name="onboarding_setup_model_desc">Add a provider, API key, and default model</string>
     <string name="onboarding_setup_model_ready">AI model is ready</string>
@@ -512,6 +513,25 @@
     <string name="onboarding_grant_all">Grant permissions</string>
     <string name="onboarding_enable">Enable</string>
     <string name="onboarding_scanning">Scanning device information...</string>
+    <string name="onboarding_subtitle_short">Three quick steps to get ready.</string>
+    <string name="onboarding_step_env_title">Execution environment</string>
+    <string name="onboarding_step_env_guide">Connect with wireless, network, Shizuku, or Root</string>
+    <string name="onboarding_step_model_title">Model &amp; Live</string>
+    <string name="onboarding_step_model_guide">Configure either one, or both</string>
+    <string name="onboarding_step_permissions_title">Permissions &amp; background</string>
+    <string name="onboarding_step_permissions_guide">Optional settings for reliable background runs</string>
+    <string name="onboarding_tag_required">Required</string>
+    <string name="onboarding_tag_optional">Optional</string>
+    <string name="onboarding_tag_ready">Ready</string>
+    <string name="onboarding_tag_skipped">Skipped</string>
+    <string name="onboarding_tag_done">Done</string>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_skip_step">Skip</string>
+    <string name="onboarding_setup_model_short">AI model</string>
+    <string name="onboarding_setup_live">Live mode</string>
+    <string name="onboarding_setup_battery_short">Background &amp; battery</string>
+    <string name="onboarding_setup_other_short">Common permissions</string>
+    <string name="onboarding_action_enable_background">Allow background activity</string>
     <string name="chat_collapse_process">Hide execution history</string>
     <string name="chat_view_process">View execution history</string>
     <string name="chat_elapsed">Elapsed %1$s</string>
@@ -924,4 +944,6 @@
     <string name="runtime_stage_active">In progress. %1$s</string>
     <string name="runtime_stage_blocked">Blocked. %1$s</string>
     <string name="runtime_stage_pending">Pending. %1$s</string>
+    <string name="execution_continue_interrupted">Continue task</string>
+    <string name="execution_continue_unavailable">This interrupted task is no longer available to continue.</string>
 </resources>

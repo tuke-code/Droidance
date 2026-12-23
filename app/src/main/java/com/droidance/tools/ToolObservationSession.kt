@@ -193,6 +193,40 @@ internal class ToolObservationSession(
         currentModelObservationLease?.let(::startSurfaceSampling)
     }
 
+    /**
+     * Preserves an already-validated decision frame and surface history when a provisional
+     * turn-local binding is upgraded to the committed attempt on the exact same display and
+     * backend session (for example, Live preflight -> notes -> first screen_act).
+     */
+    @Synchronized
+    fun rebindExecutionContext(previousExecutionId: String, next: ExecutionContext) {
+        if (previousExecutionId == next.executionId) return
+        observationEnvelopeStore.rebindExecution(
+            previousExecutionId = previousExecutionId,
+            nextExecutionId = next.executionId,
+            backendSessionId = next.backendSessionId,
+            displayId = next.displayId
+        )
+        decisionObservation = decisionObservation?.let { obs ->
+            if (obs.executionId == previousExecutionId &&
+                obs.backendSessionId == next.backendSessionId &&
+                obs.displayId == next.displayId
+            ) obs.copy(executionId = next.executionId) else obs
+        }
+        currentModelObservationLease = currentModelObservationLease?.let { lease ->
+            if (lease.executionId == previousExecutionId &&
+                lease.backendSessionId == next.backendSessionId &&
+                lease.displayId == next.displayId
+            ) lease.copy(executionId = next.executionId) else lease
+        }
+        for (i in surfaceFrames.indices) {
+            val frame = surfaceFrames[i]
+            if (frame.executionId == previousExecutionId && frame.displayId == next.displayId) {
+                surfaceFrames[i] = frame.copy(executionId = next.executionId)
+            }
+        }
+    }
+
     fun hasCurrentModelObservationLease(execution: ExecutionContext): Boolean {
         val currentRotation = runCatching {
             displaySnapshotResolver.capture(execution.displayId).rotationDegrees
@@ -392,11 +426,6 @@ internal class ToolObservationSession(
                     details = buildJsonObject {
                         put("changed_fraction_ppm", JsonPrimitive(metrics.getValue("pre_action_observation_changed_fraction_ppm")))
                         put("target_check", JsonPrimitive(if (localComparison == null) "unavailable" else "changed"))
-                        target?.let {
-                            put("coordinate_space", JsonPrimitive("0..1000"))
-                            put("target_x", JsonPrimitive(it.first))
-                            put("target_y", JsonPrimitive(it.second))
-                        }
                         put("target_sampled_pixels", JsonPrimitive(localComparison?.sampledPixels ?: 0))
                         put("action_delivered", JsonPrimitive(false))
                     }
@@ -628,18 +657,11 @@ internal class ToolObservationSession(
             .fromPolicy(ruleConfigManager.harnessPolicy().visionFrame)
             .scalerConfig()
 
-    fun modelFrameSize(frame: DeviceScreenFrame): Pair<Int, Int>? {
-        val (pw, ph) = frame.physicalSize ?: return null
-        val config = frameConfig()
-        val scale = VisionFrameScaler.computeScale(pw, ph, config)
-        return VisionFrameScaler.targetSize(pw, ph, scale)
-    }
-
     fun prepareVisionFrame(
         frame: DeviceScreenFrame,
-        lastTapPixel: Pair<Int, Int>? = null
+        lastTapNormalized: Pair<Int, Int>? = null
     ): VisionFrameScaler.ScaledFrame? {
-        val config = frameConfig().copy(lastTapPixel = lastTapPixel)
+        val config = frameConfig().copy(lastTapNormalized = lastTapNormalized)
         return frame.modelFrame(config)
     }
 
@@ -655,7 +677,7 @@ internal class ToolObservationSession(
         lastTapMarker: Pair<Int, Int>? = null
     ): Boolean {
         val frame = if (includeImage) {
-            preparedFrame ?: prepareVisionFrame(nativeFrame, lastTapPixel = lastTapMarker)
+            preparedFrame ?: prepareVisionFrame(nativeFrame, lastTapNormalized = lastTapMarker)
         } else {
             null
         }
@@ -774,11 +796,11 @@ internal class ToolObservationSession(
     }
 
     suspend fun interClickDelayMs(): Long {
-        if (coroutineContext[com.droidance.core.agent.LiveInput] == null) return 80L
+        if (coroutineContext[com.droidance.core.agent.LiveInput] == null) return 30L
         return runCatching {
             Json.parseToJsonElement(ruleConfigManager.readMarkdownSection("live_capture.md", "live_action"))
                 .jsonObject["interClickDelayMs"]?.jsonPrimitive?.longOrNull?.coerceIn(0L, 200L)
-        }.getOrNull() ?: 80L
+        }.getOrNull() ?: 30L
     }
 
     internal fun capturePolicy(section: String, live: Boolean = false): com.droidance.core.device.tools.PostActionFrameCapture.Policy {
@@ -820,10 +842,9 @@ internal class ToolObservationSession(
         onNativeFrame: (DeviceScreenFrame) -> Unit = {}): LocalActionEvidence.ObservationLite {
         val liveInput = coroutineContext[com.droidance.core.agent.LiveInput] != null
         val base = capturePolicy(section, live = liveInput)
-        // A lone tap on either display can start inference during the quiet-screen probe.
-        // Explicit waits and recovery after a discarded prediction still verify locally.
-        val liveMain = liveInput && priorFrame?.displayId == 0
-        val policy = if ((liveMain || overlapTapCheck) && priorFrame?.imageBase64 != null &&
+        // Overlap the late/quiet-view probe with the next model inference on both main-screen and
+        // virtual-space displays. Explicit waits and recovery after a discarded prediction still verify locally.
+        val policy = if (priorFrame?.imageBase64 != null &&
             waitBeforeFrameMs == 0L && !verifyNextViewLocally) {
             val limits = Json.parseToJsonElement(ruleConfigManager.readMarkdownSection(
                 "live_capture.md", "feedback")).jsonObject

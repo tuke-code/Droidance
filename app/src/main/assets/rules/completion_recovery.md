@@ -22,7 +22,7 @@ Finish with `done(status, results, unresolved_requirements)` or `present_result_
 Deliver via `done` as soon as observed states or native results answer the request—skip confirmation tours or re-scrolling. Keep facts separate from inference and note unavailable fields once.
 
 ## batch_contract
-`screen_act(actions=[...])` ({batch_policy}). Batch visible independent actions; pair tap+`type_text(clear=true)`; `ENTER` searches; `scroll(down,large)`/`collect(pages=3)` scans lists; drag/swipe/path end batch; lone `wait(until="change",ms=1500)` only while loading; stop at result-dependent choices; keep `completed_prefix`.
+`screen_act(actions=[...])` ({batch_policy}). Batch visible independent actions; pair tap+`type_text(clear=true)`; `ENTER` searches; `collect(direction="down",amount="large",speed="fast",pages=4..6)` batch-captures multi-page lists before summarizing; `scroll(down,large,fast)` jumps lists; drag/swipe/path end batch; lone `wait(until="change",ms=1500)` only while loading; stop at result-dependent choices; keep `completed_prefix`.
 
 ## effect_checkpoint
 Inspect or reconcile one persistent effect declared with effect_key on android_act or screen_act. A keyed screen batch contains one committing action; observe preparatory edits in an earlier unkeyed call. The key belongs to the same intended object for this task, not a transport attempt: preserve it when changing methods. Use distinct keys for distinct requested objects. An explicit new user-requested repetition starts a separate task identity. Checkpoints are reconstructed from original tool events, including delivery whose result was interrupted. They do not classify a task or certify business meaning.

@@ -548,10 +548,13 @@ internal fun ChatInputBar(
                             }
                         }
                         val trailingActions: @Composable () -> Unit = {
-                            IconButton(onClick = { leaveEditor(); dictating = true },
-                                enabled = isEnabled && !liveRunning, modifier = Modifier.size(ComposerIconButtonSize)) {
+                            IconButton(
+                                onClick = { leaveEditor(); dictating = true },
+                                enabled = isEnabled && !liveRunning,
+                                modifier = Modifier.width(40.dp).height(ComposerIconButtonSize)
+                            ) {
                                 Icon(painterResource(R.drawable.ic_live_mic), stringResource(R.string.voice_input),
-                                    Modifier.size(17.dp))
+                                    Modifier.size(18.dp))
                             }
                             val canAct = if (liveRunning) !hasDraft else isEnabled && !startingLive && (hasDraft || !isProcessing)
                             IconButton(

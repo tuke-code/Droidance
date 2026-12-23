@@ -41,17 +41,21 @@ internal data class TaskPlanStepUiState(
     val status: TaskPlanStepStatus
 )
 
-/** The only public part of a notes receipt is its explicitly shared checklist. */
+/** Plan stages come from the settled execution memo or an existing conversation checklist. */
 internal fun ToolActivityReadModel.publicPlanSteps(
     details: Map<String, ToolDetailReadModel>
 ): List<TaskPlanStepUiState>? {
     if (!visible || state != ToolActivityState.VERIFIED) return null
     val detail = detailFrom(details)?.takeIf {
-        it.technicalName == NotesTool.NAME && it.executionStatus == ToolExecutionStatus.SUCCEEDED
+        it.executionStatus == ToolExecutionStatus.SUCCEEDED
     } ?: return null
-    val plan = runCatching {
-        NotesTool.parsePlan(Json.parseToJsonElement(detail.argumentsJson).jsonObject["plan"])
-    }.getOrNull() ?: return null
+    val plan = when (detail.technicalName) {
+        "task_memo" -> com.droidance.core.agent.workspace.TaskExecutionPlan.parse(detail.argumentsJson).plan?.publicStages()
+        NotesTool.NAME -> runCatching {
+            NotesTool.parsePlan(Json.parseToJsonElement(detail.argumentsJson).jsonObject["plan"])
+        }.getOrNull()
+        else -> null
+    } ?: return null
     return plan.mapNotNull { item ->
         val title = timelineActionTitle(item.step) ?: return@mapNotNull null
         val status = when (item.status) {
@@ -62,6 +66,19 @@ internal fun ToolActivityReadModel.publicPlanSteps(
         }
         TaskPlanStepUiState(MemorySecretRedactor.redact(title), status)
     }.takeIf { it.isNotEmpty() }
+}
+
+/** First settled execution memo state provides a concise fallback overview when no opening prose was emitted. */
+internal fun ToolActivityReadModel.publicTaskSummary(
+    details: Map<String, ToolDetailReadModel>
+): String? {
+    if (!visible || state != ToolActivityState.VERIFIED) return null
+    val detail = detailFrom(details)?.takeIf {
+        it.executionStatus == ToolExecutionStatus.SUCCEEDED && it.technicalName == "task_memo"
+    } ?: return null
+    val summary = com.droidance.core.agent.workspace.TaskExecutionPlan.parse(detail.argumentsJson)
+        .plan?.state ?: return null
+    return timelineActionTitle(summary)?.trim()?.let(MemorySecretRedactor::redact)?.takeIf(String::isNotBlank)
 }
 
 /**
@@ -98,6 +115,15 @@ data class TurnPresentationUiState(
         else null
     }
     internal val planSteps get() = latestPlan?.second.orEmpty()
+
+    private val initialTaskSummary = activity.entries.firstNotNullOfOrNull { entry ->
+        if (entry is ToolActivityReadModel && entry.turnId == turnId) entry.publicTaskSummary(toolDetails)
+        else null
+    }
+
+    /** Model opening prose takes priority; falls back to the first settled task_memo summary. */
+    val displayOpening: String
+        get() = opening.trim().ifBlank { initialTaskSummary.orEmpty() }
 
     val isTerminal: Boolean
         get() = isCurrentSegment && activity.state == TurnReadModelState.TERMINAL
@@ -170,14 +196,14 @@ data class TurnPresentationUiState(
 
     /** Accumulated transport text is only a fallback before a typed public reply exists. */
     fun liveDialogue(liveReply: String): String = liveReply.trim().takeIf {
-        !hasExecutionPresentation && opening.isBlank() && finalSummary.isBlank() && intervention.isBlank() && stageResults.isEmpty()
+        !hasExecutionPresentation && displayOpening.isBlank() && finalSummary.isBlank() && intervention.isBlank() && stageResults.isEmpty()
     }.orEmpty()
 
     val hasDurablePresentation: Boolean
         get() = if (!isCurrentSegment) hasPublicResponse() ||
             EventStoreExecutionTimelinePresenter.hasHistory(activity, publicUpdates(), handoffHistory)
         else !isTerminal || showExecutionLog() ||
-            opening.isNotBlank() ||
+            displayOpening.isNotBlank() ||
             finalSummary.isNotBlank() ||
             intervention.isNotBlank() ||
             reportedResults.isNotEmpty() ||
@@ -186,11 +212,11 @@ data class TurnPresentationUiState(
     val hasExecutionPresentation: Boolean
         get() = androidActivated || hasDeviceExecution
     fun hasPublicResponse(liveReply: String = ""): Boolean =
-        opening.isNotBlank() || finalSummary.isNotBlank() || intervention.isNotBlank() ||
+        displayOpening.isNotBlank() || finalSummary.isNotBlank() || intervention.isNotBlank() ||
             reportedResults.isNotEmpty() || resultCard != null || liveDialogue(liveReply).isNotBlank()
 
     fun publicCopyText(livePaused: Boolean = false, liveIntervention: String = ""): String = buildList {
-        add(opening)
+        add(displayOpening)
         addAll(reportedResults.map { it.text })
         if (isPaused(livePaused)) add(handoffReason(liveIntervention))
         add(finalSummary)

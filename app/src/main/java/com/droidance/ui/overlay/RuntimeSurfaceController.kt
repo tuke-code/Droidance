@@ -403,8 +403,10 @@ class RuntimeSurfaceController @Inject constructor(
         )
         if (!preserveCursor) {
             cursors.trySend(hiddenCursor(binding, binding.displayId))
-            if (activeCursorDisplayId != binding.displayId) {
-                cursors.trySend(hiddenCursor(binding, activeCursorDisplayId))
+            if (activeCursorDisplayId != binding.displayId && activeCursorDisplayId == Display.DEFAULT_DISPLAY) {
+                bridge.runtimeSurfaceBinding(Display.DEFAULT_DISPLAY, RuntimeMode.STANDARD)?.let { mainBinding ->
+                    cursors.trySend(hiddenCursor(mainBinding, Display.DEFAULT_DISPLAY))
+                }
             }
         }
     }
@@ -416,19 +418,22 @@ class RuntimeSurfaceController @Inject constructor(
         val binding = lastBinding ?: currentBinding() ?: return
         if (lastBinding == null) lastBinding = binding
         cursors.trySend(hiddenCursor(binding, binding.displayId))
-        if (activeCursorDisplayId != binding.displayId) {
-            cursors.trySend(hiddenCursor(binding, activeCursorDisplayId))
+        if (activeCursorDisplayId != binding.displayId && activeCursorDisplayId == Display.DEFAULT_DISPLAY) {
+            bridge.runtimeSurfaceBinding(Display.DEFAULT_DISPLAY, RuntimeMode.STANDARD)?.let { mainBinding ->
+                cursors.trySend(hiddenCursor(mainBinding, Display.DEFAULT_DISPLAY))
+            }
         }
     }
 
     fun hideCursorOnDisplay(targetDisplayId: Int) {
         if (targetDisplayId == Display.DEFAULT_DISPLAY) {
-            val binding = lastBinding ?: currentBinding() ?: return
-            if (lastBinding == null) lastBinding = binding
             if (latestHandCue?.displayId == Display.DEFAULT_DISPLAY) {
                 activeCursorActionId = null
                 latestHandCue = null
             }
+            val binding = lastBinding?.takeIf { it.displayId == Display.DEFAULT_DISPLAY }
+                ?: bridge.runtimeSurfaceBinding(Display.DEFAULT_DISPLAY, RuntimeMode.STANDARD)
+                ?: return
             cursors.trySend(hiddenCursor(binding, Display.DEFAULT_DISPLAY))
         } else {
             if (_virtualSpaceHandCue.value?.displayId == targetDisplayId) {
@@ -500,6 +505,7 @@ class RuntimeSurfaceController @Inject constructor(
             islandHidden = false
         }
         if (command is Command.Cursor) {
+            if (command.targetDisplayId != command.binding.displayId) return
             if (!command.visible && command.targetDisplayId in hiddenCursorDisplays) return
             hiddenCursorDisplays.remove(command.targetDisplayId)
         }

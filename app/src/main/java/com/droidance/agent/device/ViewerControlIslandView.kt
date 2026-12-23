@@ -64,30 +64,47 @@ internal class ViewerControlIslandView(
     private lateinit var controlView: ImageButton
     private lateinit var stopView: ImageButton
     private val divider = View(context)
-    private val progressView = TextView(context)
     private val stageView = TextView(context)
     private val planItems = LinearLayout(context)
     private val planScroll = ScrollView(context)
     private var shownPlan = emptyList<NotesTool.PlanStep>()
     private var planExpanded = false
+    private var currentTaskTitle = ""
 
-    private fun sizePlan() {
+    private fun updateStageAndSize() {
         val hasPlan = shownPlan.isNotEmpty()
-        val showItems = hasPlan && planExpanded
-        stageView.visibility = if (hasPlan) VISIBLE else GONE
-        val stage = shownPlan.firstOrNull { it.status == "in_progress" }
-            ?: shownPlan.firstOrNull { it.status == "failed" }
-            ?: shownPlan.firstOrNull { it.status == "pending" } ?: shownPlan.lastOrNull()
-        val arrow = if (showItems) "⌄" else "›"
-        stageView.text = stage?.let { "${it.step}  $arrow" }
-        stageView.contentDescription = stage?.let {
-            context.getString(if (showItems) R.string.runtime_hide_plan else R.string.runtime_show_plan, it.step)
+        val stageText = when {
+            hasPlan -> RuntimeIslandPresentation.activeStage(shownPlan)
+            waiting -> currentTaskTitle
+            executing && currentTaskTitle.isNotBlank() -> context.getString(R.string.runtime_island_executing)
+            else -> ""
         }
-        val itemsHeight = if (showItems) dp(36f) * shownPlan.size.coerceAtMost(4) else 0
+        val showStage = stageText.isNotBlank()
+        val showItems = hasPlan && planExpanded
+        divider.visibility = if (showStage) VISIBLE else GONE
+        stageView.visibility = if (showStage) VISIBLE else GONE
+        stageView.isClickable = hasPlan
+        stageView.isFocusable = hasPlan
+        if (hasPlan) {
+            val arrow = if (showItems) "⌄" else "›"
+            stageView.text = "$stageText  $arrow"
+            stageView.setTextColor(RuntimeIslandStyle.TEXT_PRIMARY)
+            stageView.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            stageView.contentDescription = context.getString(
+                if (showItems) R.string.runtime_hide_plan else R.string.runtime_show_plan,
+                stageText
+            )
+        } else {
+            stageView.text = stageText
+            stageView.setTextColor(RuntimeIslandStyle.TEXT_PROGRESS)
+            stageView.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+            stageView.contentDescription = stageText.ifBlank { null }
+        }
+        val itemsHeight = if (showItems) dp(PLAN_ITEM_HEIGHT_DP) * shownPlan.size.coerceAtMost(4) + dp(4f) else 0
         planScroll.visibility = if (showItems) VISIBLE else GONE
         planScroll.layoutParams = planScroll.layoutParams.apply { height = itemsHeight }
-        val planHeight = if (hasPlan) dp(40f) + itemsHeight else 0
-        val height = baseHeight + planHeight
+        val stageHeight = if (showStage) maxOf(1, dp(0.5f)) + dp(STAGE_ROW_HEIGHT_DP) else 0
+        val height = dp(RuntimeIslandStyle.HEADER_HEIGHT_DP) + stageHeight + itemsHeight
         layoutParams?.let { params ->
             if (params.height != height) {
                 params.height = height
@@ -95,8 +112,6 @@ internal class ViewerControlIslandView(
             }
         }
     }
-
-    private var baseHeight = 0
 
     private fun updatePlan(plan: List<NotesTool.PlanStep>) {
         if (plan == shownPlan) return
@@ -120,9 +135,8 @@ internal class ViewerControlIslandView(
                 setPaddingRelative(padding, 0, padding, 0)
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
-            }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36f)))
+            }, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(PLAN_ITEM_HEIGHT_DP)))
         }
-        sizePlan()
     }
 
     private var dragStartRawX = 0f
@@ -218,15 +232,7 @@ internal class ViewerControlIslandView(
         )
 
         divider.setBackgroundColor(RuntimeIslandStyle.DIVIDER)
-
-        progressView.textSize = RuntimeIslandStyle.PROGRESS_TEXT_SP
-        progressView.setTextColor(RuntimeIslandStyle.TEXT_PROGRESS)
-        progressView.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
-        progressView.setSingleLine()
-        progressView.ellipsize = TextUtils.TruncateAt.END
-        progressView.gravity = Gravity.CENTER_VERTICAL or Gravity.START
         val hPad = dp(RuntimeIslandStyle.PROGRESS_HORIZONTAL_PADDING_DP)
-        progressView.setPadding(hPad, 0, hPad, dp(2f))
 
         addView(headerRow, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(RuntimeIslandStyle.HEADER_HEIGHT_DP)))
         addView(
@@ -245,14 +251,16 @@ internal class ViewerControlIslandView(
             gravity = Gravity.CENTER_VERTICAL
             setPaddingRelative(hPad, 0, hPad, 0)
             visibility = GONE
-            isFocusable = true
             setOnClickListener {
-                planExpanded = !planExpanded
-                sizePlan()
+                if (shownPlan.isNotEmpty()) {
+                    planExpanded = !planExpanded
+                    updateStageAndSize()
+                }
             }
         }
-        addView(stageView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40f)))
+        addView(stageView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(STAGE_ROW_HEIGHT_DP)))
         planItems.orientation = VERTICAL
+        planItems.setPadding(0, 0, 0, dp(4f))
         planScroll.apply {
             visibility = GONE
             addView(planItems)
@@ -261,8 +269,7 @@ internal class ViewerControlIslandView(
                 false
             }
         }
-        addView(planScroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        addView(progressView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(planScroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0))
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -353,16 +360,17 @@ internal class ViewerControlIslandView(
         manual: Boolean,
         teaching: Boolean,
         state: RuntimeIslandPresentation.State,
-        progressText: String = "",
+        taskTitle: String = "",
         plan: List<NotesTool.PlanStep> = emptyList()
     ) {
-        if (baseHeight == 0) baseHeight = layoutParams.height
-        updatePlan(plan)
         executing = state == RuntimeIslandPresentation.State.EXECUTING && !manual && !teaching
         waiting = manual || teaching ||
             state == RuntimeIslandPresentation.State.WAITING_FOR_USER ||
             state == RuntimeIslandPresentation.State.USER_CONTROL ||
             state == RuntimeIslandPresentation.State.WAITING_PERMISSION
+        currentTaskTitle = taskTitle.trim()
+        updatePlan(plan)
+        updateStageAndSize()
 
         statusDot.visibility = if (waiting) VISIBLE else GONE
         val labelMarginStart = dp(if (waiting) RuntimeIslandStyle.STATUS_DOT_GAP_DP else RuntimeIslandStyle.MASCOT_LABEL_GAP_DP)
@@ -376,10 +384,6 @@ internal class ViewerControlIslandView(
             label, executing,
             textColor = if (waiting) RuntimeIslandStyle.AMBER else RuntimeIslandStyle.TEXT_PRIMARY
         )
-
-        val fallback = if (executing) context.getString(R.string.runtime_island_executing)
-        else RuntimeIslandPresentation.label(context, state)
-        progressView.text = progressText.trim().ifBlank { fallback }
 
         mascotStage.setState(executing, amberRing = waiting)
 
@@ -467,5 +471,10 @@ internal class ViewerControlIslandView(
                 postInvalidateOnAnimation()
             }
         }
+    }
+
+    private companion object {
+        const val STAGE_ROW_HEIGHT_DP = 40f
+        const val PLAN_ITEM_HEIGHT_DP = 36f
     }
 }

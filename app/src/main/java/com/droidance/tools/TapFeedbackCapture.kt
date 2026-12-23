@@ -31,8 +31,10 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
     companion object Key : CoroutineContext.Key<TapFeedbackCapture>
     private val taps = mutableListOf<TapCoordinates>()
 
+    val singleTap: Boolean get() = taps.size == 1
+
     // Compare clean captures at the injected physical point, including crop-local clicks.
-    fun localEffect(size: Pair<Int, Int>?, after: com.droidance.core.agent.ScreenChangeSignature?): String? {
+    fun localEffect(size: Pair<Int, Int>?, after: com.droidance.core.agent.ScreenChangeSignature?): Boolean? {
         val tap = taps.singleOrNull() ?: return null
         val before = source?.nativeChangeSignature ?: return null
         if (size == null || size != source.physicalFrameSize || after == null ||
@@ -42,8 +44,15 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
             tap.injectedPhysicalY !in 0 until height) return null
         val x = (tap.injectedPhysicalX * 1000.0 / (width - 1)).roundToInt()
         val y = (tap.injectedPhysicalY * 1000.0 / (height - 1)).roundToInt()
-        val changed = !before.unchangedAround(after, x, y, radius = 12, delta = 24)
-        return "[tap_neighborhood luminance_changed=$changed]"
+        return !before.unchangedAround(after, x, y, radius = 12, delta = 24)
+    }
+
+    internal fun requestDetail(assist: TapAssist): Long? {
+        val frame = source ?: return null
+        val tap = taps.singleOrNull() ?: return null
+        return frame.sequence.takeIf {
+            assist.request(frame, tap.injectedPhysicalX, tap.injectedPhysicalY)
+        }
     }
 
     fun record(result: DeviceInputResult, request: TapRequest?) {
@@ -73,19 +82,12 @@ class TapFeedbackCapture(private val callId: String, private val source: Observa
         }
     }
 
-    fun lastTapInFrame(
-        physicalWidth: Int,
-        physicalHeight: Int,
-        modelWidth: Int,
-        modelHeight: Int
-    ): Pair<Int, Int>? {
+    fun lastTapNormalized(frameWidth: Int, frameHeight: Int): Pair<Int, Int>? {
         val tap = taps.lastOrNull() ?: return null
-        if (physicalWidth <= 1 || physicalHeight <= 1 || modelWidth <= 1 || modelHeight <= 1) return null
-        val x = ((tap.injectedPhysicalX.toDouble() * (modelWidth - 1)) / (physicalWidth - 1))
-            .roundToInt().coerceIn(0, modelWidth - 1)
-        val y = ((tap.injectedPhysicalY.toDouble() * (modelHeight - 1)) / (physicalHeight - 1))
-            .roundToInt().coerceIn(0, modelHeight - 1)
-        return x to y
+        if (frameWidth <= 1 || frameHeight <= 1) return null
+        val nx = ((tap.injectedPhysicalX.toDouble() * 1000.0) / (frameWidth - 1)).roundToInt().coerceIn(0, 1000)
+        val ny = ((tap.injectedPhysicalY.toDouble() * 1000.0) / (frameHeight - 1)).roundToInt().coerceIn(0, 1000)
+        return nx to ny
     }
 
     fun attach(result: ToolExecutionResult, blobs: BlobStore): ToolExecutionResult {

@@ -14,6 +14,7 @@ import com.droidance.core.agent.tools.ObservationEnvelope
 import com.droidance.core.agent.tools.OperatorToolProfile
 import com.droidance.core.agent.tools.ResultCard
 import com.droidance.core.agent.tools.Tool
+import com.droidance.core.agent.tools.TapDetail
 
 /** Execution, observation and completion receipts used by the production task coordinator. */
 interface ToolExecutorPort {
@@ -40,6 +41,7 @@ interface ToolExecutorPort {
     fun schedulesPostActionCapture(toolName: String): Boolean
     suspend fun stagePreparedObservation(frameBytes: ByteArray): ToolExecutionResult
     suspend fun awaitPendingScreenshot(timeoutMs: Long = 2000): Boolean
+    fun consumeTapDetail(frame: ObservationEnvelope, sequence: Long): TapDetail? = null
     fun currentPendingObservation(): ObservationEnvelope?
     fun consumePendingObservation(): ObservationEnvelope?
     /** Optional one-shot validation of late content on the exact bound frame. */

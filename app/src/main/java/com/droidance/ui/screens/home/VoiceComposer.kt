@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.droidance.R
+import com.droidance.voice.LocalModel
 import com.droidance.voice.VoiceInput
 import com.droidance.voice.VoiceSettings
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +32,12 @@ internal fun VoiceDictation(onDismiss: () -> Unit, onOpenSettings: (() -> Unit)?
         if (added) window?.addFlags(secure)
         onDispose { if (added) window?.clearFlags(secure) }
     }
-    var granted by remember { mutableStateOf(false) }
+    var granted by remember {
+        mutableStateOf(
+            context.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+        )
+    }
     val input = remember { VoiceInput(context) }
     var processing by remember { mutableStateOf(false) }
     fun dismiss() {
@@ -51,7 +57,12 @@ internal fun VoiceDictation(onDismiss: () -> Unit, onOpenSettings: (() -> Unit)?
         else fail(R.string.voice_permission_missing)
     }
     LaunchedEffect(Unit) {
-        if (withContext(Dispatchers.IO) { VoiceSettings.load(context).inputReady(context) }) {
+        val ready = withContext(Dispatchers.IO) {
+            val saved = VoiceSettings.load(context)
+            saved.inputReady(context) ||
+                LocalModel.SENSE_VOICE.installed(context)
+        }
+        if (ready) {
             permission.launch(android.Manifest.permission.RECORD_AUDIO)
         } else if (onOpenSettings != null) {
             onDismiss()
@@ -93,9 +104,6 @@ internal fun VoiceDictation(onDismiss: () -> Unit, onOpenSettings: (() -> Unit)?
             }
         }
         if (partial.isNotBlank()) Text(partial, maxLines = 3,
-            modifier = Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium)
-        Text(stringResource(R.string.voice_recognition_notice),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium)
     }
 }

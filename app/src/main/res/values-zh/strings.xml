@@ -494,7 +494,8 @@
     <string name="onboarding_other_permissions">其他权限</string>
     <string name="onboarding_other_permissions_desc">联系人、日历、媒体等，可按需授权</string>
     <string name="onboarding_start">开始使用</string>
-    <string name="onboarding_setup_title">必要准备</string>
+    <string name="onboarding_skip">先跳过，稍后配置</string>
+    <string name="onboarding_setup_title">推荐准备</string>
     <string name="onboarding_setup_model">配置 AI 模型</string>
     <string name="onboarding_setup_model_desc">填写服务商、API 密钥和默认模型</string>
     <string name="onboarding_setup_model_ready">AI 模型已可用</string>
@@ -512,6 +513,25 @@
     <string name="onboarding_grant_all">批量授权</string>
     <string name="onboarding_enable">去开启</string>
     <string name="onboarding_scanning">正在扫描设备信息...</string>
+    <string name="onboarding_subtitle_short">三步完成准备，即可开始。</string>
+    <string name="onboarding_step_env_title">执行环境</string>
+    <string name="onboarding_step_env_guide">选择一种连接方式并完成配对</string>
+    <string name="onboarding_step_model_title">模型与 Live</string>
+    <string name="onboarding_step_model_guide">可二选一，也可同时配置</string>
+    <string name="onboarding_step_permissions_title">权限与后台</string>
+    <string name="onboarding_step_permissions_guide">按需开启，保障后台稳定运行</string>
+    <string name="onboarding_tag_required">必需</string>
+    <string name="onboarding_tag_optional">可选</string>
+    <string name="onboarding_tag_ready">已就绪</string>
+    <string name="onboarding_tag_skipped">已跳过</string>
+    <string name="onboarding_tag_done">已完成</string>
+    <string name="onboarding_continue">继续</string>
+    <string name="onboarding_skip_step">跳过</string>
+    <string name="onboarding_setup_model_short">AI 模型</string>
+    <string name="onboarding_setup_live">Live 模式</string>
+    <string name="onboarding_setup_battery_short">后台与电池优化</string>
+    <string name="onboarding_setup_other_short">常用权限</string>
+    <string name="onboarding_action_enable_background">开启后台运行</string>
     <string name="chat_collapse_process">收起执行过程</string>
     <string name="chat_view_process">查看执行过程</string>
     <string name="chat_elapsed">用时 %1$s</string>
@@ -921,4 +941,6 @@
     <string name="runtime_stage_active">进行中。%1$s</string>
     <string name="runtime_stage_blocked">遇到阻碍。%1$s</string>
     <string name="runtime_stage_pending">待开始。%1$s</string>
+    <string name="execution_continue_interrupted">继续任务</string>
+    <string name="execution_continue_unavailable">该中断任务已无法继续。</string>
 </resources>

@@ -353,6 +353,15 @@ internal fun HomeScreen(
                             },
                             onToolConfirmation = viewModel::respondToToolConfirmation
                         )
+                        val interruptedTurn = message.turnId?.takeIf {
+                            !isProcessing && !message.isUser && message.isCurrentSegment &&
+                                latestUserMessage?.turnId == it && turnPresentation?.isProcessRecoveryInterrupted == true
+                        }
+                        if (interruptedTurn != null) {
+                            TextButton(onClick = { viewModel.continueInterruptedTask(interruptedTurn) }) {
+                                Text(stringResource(R.string.execution_continue_interrupted))
+                            }
+                        }
                         message.modelFailureNotice?.let { notice ->
                             val retryTurnId = message.turnId?.takeIf {
                                 it == retryableModelTurnId && latestUserMessage?.turnId == it &&
@@ -361,14 +370,42 @@ internal fun HomeScreen(
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = MaterialTheme.shapes.medium,
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    0.5.dp,
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                )
                             ) {
-                                Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 10.dp)) {
-                                    Text(notice, style = MaterialTheme.typography.bodyMedium)
-                                    if (retryTurnId != null) {
-                                        TextButton(onClick = { viewModel.retryModelRequest(retryTurnId) }) {
-                                            Text(stringResource(R.string.chat_retry_model_request))
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        imageVector = DroidanceIcons.Info,
+                                        contentDescription = null,
+                                        modifier = Modifier.padding(top = 1.dp).size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            notice,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (retryTurnId != null) {
+                                            TextButton(
+                                                onClick = { viewModel.retryModelRequest(retryTurnId) },
+                                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                                                modifier = Modifier.padding(top = 2.dp).heightIn(min = 32.dp)
+                                            ) {
+                                                Text(
+                                                    stringResource(R.string.chat_retry_model_request),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -483,17 +520,22 @@ private fun ThreadProjectionFailureNotice(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = AppShapes.Card,
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
-        contentColor = MaterialTheme.colorScheme.onErrorContainer
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = androidx.compose.foundation.BorderStroke(
+            0.5.dp,
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+        )
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.Top
         ) {
             Icon(
-                imageVector = DroidanceIcons.Warning,
+                imageVector = DroidanceIcons.Info,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.padding(top = 1.dp).size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(modifier = Modifier.width(10.dp))
             Column {

@@ -46,7 +46,7 @@ object VisualToolSchema {
             }
         }
         return parameter.copy(
-            description = "0..1000 ops: click(x,y[,coordinate_ref]); type_text(text,clear[,x,y,method]); press_key(key); scroll(direction[,amount,speed,region]); swipe/drag(startX,startY,endX,endY[,duration,repeat,region]); path(points[,duration]); wait(ms[,until]); until=change must be a standalone wait. screenshot(); visit(x,y); collect(direction[,amount,region,pages]).",
+            description = "0..1000 ops: click(x,y[,coordinate_ref]); type_text(text,clear[,x,y,method]); press_key(key); scroll(direction[,amount,speed,region]); swipe/drag(startX,startY,endX,endY[,duration,repeat,region]); path(points[,duration]); wait(ms[,until]); until=change must be a standalone wait. screenshot(); visit(x,y); collect(direction[,amount,speed,region,pages]) captures current+next pages in one batch and returns all screenshots together.",
             items = item.copy(description = "", requiredWhen = emptyMap(), allowedWhen = emptyMap(), properties = itemProps)
         )
     }
@@ -107,10 +107,6 @@ object VisualToolSchema {
             "done" -> filtered.mapValues { (k, p) -> compactDoneParam(k, p) }
             NotesTool.NAME -> filtered.mapValues { (k, p) ->
                 when (k) {
-                    "plan" -> stripDocs(p).copy(
-                        description = "1-12 stages (max one in_progress). Send on stage changes.",
-                        items = p.items?.copy(description = "", properties = p.items?.properties?.mapValues { stripDocs(it.value) })
-                    )
                     "text" -> stripDocs(p).copy(description = "Findings.")
                     "mode" -> stripDocs(p).copy(description = "append|replace")
                     else -> p
@@ -131,11 +127,12 @@ object VisualToolSchema {
         }
         val extraHint = if (slimOptionalOps) " (more params: load_tools)" else ""
         val compactDescription = when (tool.name) {
-            DeviceToolNames.SCREEN_ACT -> "Run grounded 0..1000 screen actions; batch independent steps."
+            DeviceToolNames.SCREEN_ACT -> "Run grounded 0..1000 screen actions; batch independent steps or use collect for multi-page lists."
             DeviceToolNames.ANDROID_ACT -> "Open app/route/URI or hide keyboard.$extraHint"
             DeviceToolNames.ANDROID_READ -> "Read device, apps, capabilities, network, system, clipboard, screen or crop.$extraHint"
             "done" -> "Finish with status, results, unresolved_requirements."
-            "notes" -> "Update public plan and/or private notes.md alongside actions."
+            "notes" -> "Save findings to notes.md alongside actions."
+            "task_memo" -> "Save the task scope and its short evidence-backed plan."
             "report_result" -> "Deliver partial findings before continuing."
             "ask_human" -> "Pause for user login/CAPTCHA/payment/consent/judgment."
             else -> tool.description

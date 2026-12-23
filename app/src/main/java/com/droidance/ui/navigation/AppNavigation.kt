@@ -287,6 +287,7 @@ fun AppNavigation(
                         navController.navigateToNewConversation()
                     },
                     onNavigateToProviders = { navController.navigate(SubRoutes.PROVIDER_LIST) },
+                    onNavigateToLiveSettings = { navController.navigate(SubRoutes.SETTINGS_LIVE) },
                     onNavigateToAirPairing = { navController.navigate(SubRoutes.DEVICE_CONNECTION) },
                 )
             }
@@ -362,7 +363,10 @@ fun AppNavigation(
 
             // ====== Live 模式设置 ======
             composable(SubRoutes.SETTINGS_LIVE) {
-                SettingsLiveScreen(onBack = { navController.popBackStack() })
+                SettingsLiveScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenProviders = { navController.navigate(SubRoutes.PROVIDER_LIST) }
+                )
             }
 
             // ====== 设置子页面 ======
@@ -372,16 +376,28 @@ fun AppNavigation(
                     onOpenAirPairing = { navController.navigate(SubRoutes.DEVICE_CONNECTION) }
                 )
             }
-            composable(SubRoutes.DEVICE_CONNECTION) {
+            composable(SubRoutes.DEVICE_CONNECTION) { entry ->
+                val fromOnboarding = remember(entry) {
+                    runCatching { navController.getBackStackEntry(SubRoutes.ONBOARDING) }.isSuccess
+                }
                 DeviceConnectionSettingsScreen(
                     onBack = { navController.popBackStack() },
-                    onOpenWireless = { navController.navigate(SubRoutes.AIR_PAIRING) }
+                    onOpenWireless = { navController.navigate(SubRoutes.AIR_PAIRING) },
+                    onContinue = if (fromOnboarding) {
+                        { navController.popBackStack(SubRoutes.ONBOARDING, inclusive = false) }
+                    } else null
                 )
             }
-            composable(SubRoutes.AIR_PAIRING) {
+            composable(SubRoutes.AIR_PAIRING) { entry ->
+                val fromOnboarding = remember(entry) {
+                    runCatching { navController.getBackStackEntry(SubRoutes.ONBOARDING) }.isSuccess
+                }
                 AirPairingScreen(
                     onBack = { navController.popBackStack() },
-                    onOpenPairingOptions = { navController.navigate(SubRoutes.AIR_PAIRING_OPTIONS) }
+                    onOpenPairingOptions = { navController.navigate(SubRoutes.AIR_PAIRING_OPTIONS) },
+                    onContinue = if (fromOnboarding) {
+                        { navController.popBackStack(SubRoutes.ONBOARDING, inclusive = false) }
+                    } else null
                 )
             }
             composable(SubRoutes.AIR_PAIRING_OPTIONS) {

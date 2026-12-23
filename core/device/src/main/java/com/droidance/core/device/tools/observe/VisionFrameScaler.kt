@@ -19,7 +19,7 @@ object VisionFrameScaler {
         val maxLongEdge: Int,
         val maxPixels: Int,
         val jpegQuality: Int,
-        val lastTapPixel: Pair<Int, Int>? = null
+        val lastTapNormalized: Pair<Int, Int>? = null
     )
 
     data class ScaledFrame(
@@ -79,17 +79,17 @@ object VisionFrameScaler {
                     decoded.recycle()
                 }
             }
-            val rendered = config.lastTapPixel?.let { tap ->
+            val rendered = config.lastTapNormalized?.let { tap ->
                 drawTapCrosshair(scaled, tap).also { if (it !== scaled) scaled.recycle() }
             } ?: scaled
             val output = ByteArrayOutputStream(65536)
-            // Limit unusually dense frames without changing the coordinate transform.
-            // Leave sparse text at its original quality and retain the native source for crops.
+            // Keep upload payload compact without changing the coordinate transform;
+            // native originals are always retained losslessly for crop and tap_detail.
             try {
                 val quality = config.jpegQuality.coerceIn(1, 100)
                 check(rendered.compress(Bitmap.CompressFormat.JPEG, quality, output))
-                if (output.size() > 225_000 && quality > 54) {
-                    val reduced = (quality * 225_000L / output.size()).toInt().coerceIn(54, quality - 1)
+                if (output.size() > 200_000 && quality > 54) {
+                    val reduced = (quality * 200_000L / output.size()).toInt().coerceIn(54, quality - 1)
                     output.reset()
                     check(rendered.compress(Bitmap.CompressFormat.JPEG, reduced, output))
                 }
@@ -138,31 +138,32 @@ object VisionFrameScaler {
     }
 
     /**
-     * Draws a crisp hollow white-halo red crosshair directly on the full-bleed scaled screenshot
-     * at the exact landing pixel (0..width-1, 0..height-1) without adding any outer border or
+     * Draws a crisp hollow white-halo red crosshair directly on the full-bleed screenshot
+     * at the normalized landing coordinate (0..1000) without adding any outer border or
      * altering the image dimensions.
      */
-    fun drawTapCrosshair(source: Bitmap, tapPixel: Pair<Int, Int>): Bitmap {
+    fun drawTapCrosshair(source: Bitmap, tapNormalized: Pair<Int, Int>): Bitmap {
         val w = source.width
         val h = source.height
         if (w < 16 || h < 16) return source
         val out = source.copy(Bitmap.Config.ARGB_8888, true) ?: return source
         val canvas = Canvas(out)
-        val cx = tapPixel.first.coerceIn(0, w - 1).toFloat()
-        val cy = tapPixel.second.coerceIn(0, h - 1).toFloat()
-        val ringRadius = (minOf(w, h) * 0.019f).coerceIn(8f, 13f)
-        val armInner = ringRadius + 2f
-        val armOuter = ringRadius + 9f
+        val cx = (tapNormalized.first.coerceIn(0, 1000) * (w - 1) / 1000f).coerceIn(0f, (w - 1).toFloat())
+        val cy = (tapNormalized.second.coerceIn(0, 1000) * (h - 1) / 1000f).coerceIn(0f, (h - 1).toFloat())
+        val shortEdge = minOf(w, h).toFloat()
+        val ringRadius = (shortEdge * 0.018f).coerceIn(10f, 22f)
+        val armInner = ringRadius + (shortEdge * 0.004f).coerceIn(2f, 5f)
+        val armOuter = ringRadius + (shortEdge * 0.016f).coerceIn(9f, 18f)
         val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             color = Color.WHITE
-            strokeWidth = 4.5f
+            strokeWidth = (shortEdge * 0.007f).coerceIn(4.5f, 8f)
             strokeCap = Paint.Cap.ROUND
         }
         val corePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             color = Color.rgb(235, 32, 48)
-            strokeWidth = 2.2f
+            strokeWidth = (shortEdge * 0.0035f).coerceIn(2.2f, 4f)
             strokeCap = Paint.Cap.ROUND
         }
         listOf(haloPaint, corePaint).forEach { paint ->

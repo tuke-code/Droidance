@@ -28,6 +28,41 @@ class ScreenChangeSignature(val width: Int, val height: Int, private val luminan
         return true
     }
 
+    /**
+     * Require a consistent boundary between the two taps in both frames. A single high-contrast
+     * sample (a glyph, noise or caret) is insufficient. Coordinates are normalized to 0..1000.
+     */
+    internal fun crossesStableEdge(other: ScreenChangeSignature, x: Int, y: Int, nextX: Int, nextY: Int,
+                                   delta: Int): Boolean {
+        if (width != other.width || height != other.height ||
+            x !in 0..1000 || y !in 0..1000 || nextX !in 0..1000 || nextY !in 0..1000) return false
+        fun cell(value: Int, size: Int) = (value * (size - 1) + 500) / 1000
+        val x0 = cell(x, width)
+        val x1 = cell(nextX, width)
+        val y0 = cell(y, height)
+        val y1 = cell(nextY, height)
+        val dx = kotlin.math.abs(x1 - x0)
+        val dy = kotlin.math.abs(y1 - y0)
+        if (maxOf(dx, dy) < 2) return false
+        val vertical = dy >= dx
+        val contrast = maxOf(48, 2 * delta)
+        var support = 0
+        for (offset in -3..3) {
+            val ox = if (vertical) offset else 0
+            val oy = if (vertical) 0 else offset
+            if (x0 + ox !in 0 until width || x1 + ox !in 0 until width ||
+                y0 + oy !in 0 until height || y1 + oy !in 0 until height) continue
+            val first = (y0 + oy) * width + x0 + ox
+            val last = (y1 + oy) * width + x1 + ox
+            fun difference(samples: ByteArray) = (samples[last].toInt() and 255) - (samples[first].toInt() and 255)
+            val before = difference(luminance)
+            val after = difference(other.luminance)
+            if (before >= contrast && after >= contrast) support++
+            if (before <= -contrast && after <= -contrast) support--
+        }
+        return kotlin.math.abs(support) >= 5
+    }
+
     /** Fraction of samples whose luminance moved by more than [channelDelta]; null for another geometry. */
     fun changedFraction(other: ScreenChangeSignature, channelDelta: Int): Double? {
         if (other.width != width || other.height != height) return null

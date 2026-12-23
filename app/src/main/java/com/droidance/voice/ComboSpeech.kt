@@ -23,12 +23,13 @@ internal suspend fun listenSpeech(
     visible: () -> Boolean = { true },
     live: Boolean = false,
     onQuiet: () -> Unit = {},
-    onEmpty: () -> Unit = {}
+    onEmpty: () -> Unit = {},
+    onDropped: () -> Unit = {}
 ): Unit = withContext(Dispatchers.IO) {
     val audio = LiveAudio()
     if (settings.localModel != null) {
         val draft = if (live) { text: String -> if (visible()) partial(text) } else null
-        recognizeLocally(context, settings, audio::recordLocal, ready, onSpeech, onQuiet, draft, onEmpty) {
+        recognizeLocally(context, settings, audio::recordLocal, ready, onSpeech, onQuiet, draft, onEmpty, onDropped) {
             check(visible())
             finalText(it)
         }
@@ -49,7 +50,7 @@ internal suspend fun listenSpeech(
         }
     } else {
         val clips = Channel<ShortArray>(2)
-        val buffer = ComboUtterance(tailFrames = if (live) 6 else 24)
+        val buffer = ComboUtterance(tailFrames = if (live) 10 else 24, dropped = onDropped)
         ready()
         launch {
             for (clip in clips) {
@@ -77,6 +78,7 @@ internal suspend fun listenSpeech(
 internal class ComboUtterance(
     private val tailFrames: Int = 24,
     private val draft: ((ShortArray) -> Unit)? = null,
+    private val dropped: () -> Unit = {},
     private val preview: ((ShortArray?) -> Unit)? = null
 ) {
     private val samples = ShortArray(CloudSpeech.RATE * 30)
@@ -121,9 +123,12 @@ internal class ComboUtterance(
         // Overlap decoding with up to 160 ms of quiet. Never submit a preview.
         if (tail == minOf(8, tailFrames - 1) && !overflow) preview?.invoke(samples.copyOf(size))
         if (tail > 0) return null
-        if (overflow) preview?.invoke(null)
+        val clip = if (overflow) {
+            preview?.invoke(null)
+            dropped()
+            null
+        } else samples.copyOf(size)
         recording = false
-        val clip = if (overflow) null else samples.copyOf(size)
         size = 0
         overflow = false
         return clip

@@ -217,10 +217,10 @@ tool_safety:
     - '(^|[\s;&|(`])sendevent\s+'
 
 vision_frame:
-  # Model representation only; immutable native originals remain available for crop/source reads.
+  # Model representation only; immutable native originals remain available for crop and tap_detail.
   max_long_edge: 1280
-  max_pixels: 5000000
-  jpeg_quality: 72
+  max_pixels: 921600
+  jpeg_quality: 74
 virtual_space:
   render_wait_timeout_ms: 3000
   render_wait_poll_ms: 120

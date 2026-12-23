@@ -77,4 +77,6 @@ interface IVirtualSpaceSidecar {
     String getViewerEditor(int displayId, String owner, long requestedSinceMs);
     boolean editViewer(int displayId, String owner, String target, String text, int keyCode);
     boolean awaitPreviewAfter(int displayId, long producedAtMs, long timeoutMs);
+    boolean startSurfaceStream(int displayId, in android.view.Surface surface, int width, int height, int fps);
+    void stopSurfaceStream(int displayId);
 }

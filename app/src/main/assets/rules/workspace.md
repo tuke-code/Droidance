@@ -17,7 +17,7 @@ help(ref="tool_name") returns that tool's full definition without device access 
 {"maxFiles":64,"maxFileChars":65536,"maxRetainedBytes":4194304,"pageChars":12000}
 
 ## collection_contract
-Save distinct findings, units, sources and uncertainties in `notes(text=...)` alongside actions. Update `plan` only on stage change. Use `workspace(op="objects")` for retained records.
+For multi-page list/preview browsing, batch-capture pages first with `collect` and summarize directly from all returned screenshots together; avoid per-page `notes` or opening item details when preview cards already contain the requested fields. Save distinct findings, units, sources and uncertainties in `notes(text=...)` when carrying facts across separate batches or non-list views. Update `task_memo` only when the task scope or stage changes. Use `workspace(op="objects")` for retained records.
 
 ## context_policy
 {"maxActiveChars":16000,"deviceChangesBeforeReview":6,"browsingOperations":{"screen_act":["scroll","swipe"]}}

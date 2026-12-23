@@ -3,186 +3,213 @@
 
 package com.droidance.core.device.agent.device;
 
-import android.graphics.Rect;
-import android.os.Handler;
-import android.os.HandlerThread;
 import android.os.Process;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.system.StructPollfd;
 import android.util.Log;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.IOException;
+import java.io.FileDescriptor;
+import java.io.InterruptedIOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.BooleanSupplier;
-import java.util.function.Supplier;
+import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
- * Monitors physical touch events directly from kernel evdev nodes inside the authorized
- * shell/root process so Live mode can immediately hold queued AI inputs when a user touches
- * the screen. Injected InputManager events never traverse /dev/input, and denied nodes fail
- * closed silently.
+ * Monitors physical touch events from evdev in the authorized runtime. Injected
+ * InputManager events do not travel through these device nodes.
  */
 public final class PhysicalTouchMonitor implements AutoCloseable {
     private static final String TAG = "DroidanceTouchOverride";
     private static final long RELEASE_SETTLE_MS = 300L;
-    private static final int EV_KEY = 0x01;
-    private static final int EV_ABS = 0x03;
-    private static final int BTN_TOUCH = 0x14A;
-    private static final int ABS_MT_TRACKING_ID = 0x39;
+    private static final long RESYNC_IDLE_TIMEOUT_MS = 1_500L;
+    private static final int POLL_TIMEOUT_MS = 250;
 
-    private final BooleanSupplier isSyntheticInput;
-    @SuppressWarnings("unused")
-    private final Supplier<Rect> excludedBounds;
     private final Runnable onTouchDown;
     private final Runnable onTouchSettled;
-
-    private final AtomicBoolean closed = new AtomicBoolean(false);
-    private final AtomicInteger activeContacts = new AtomicInteger(0);
-    private final List<FileInputStream> streams = new ArrayList<>();
+    private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "droidance-live-touch-timer");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final List<Thread> readers = new ArrayList<>();
-    private HandlerThread timerThread;
-    private Handler timerHandler;
-    private volatile boolean userTouching;
-    private final Runnable releaseTask = new Runnable() {
-        @Override
-        public void run() {
-            if (closed.get() || userTouching) return;
-            onTouchSettled.run();
-        }
-    };
+    private final Set<PhysicalTouchContacts> touchingNodes = new HashSet<>();
+    private volatile boolean closed;
+    private boolean holdActive;
+    private long releaseVersion;
+    private ScheduledFuture<?> releaseTask;
 
-    public PhysicalTouchMonitor(
-            BooleanSupplier isSyntheticInput,
-            Supplier<Rect> excludedBounds,
-            Runnable onTouchDown,
-            Runnable onTouchSettled
-    ) {
-        this.isSyntheticInput = isSyntheticInput;
-        this.excludedBounds = excludedBounds;
+    public PhysicalTouchMonitor(Runnable onTouchDown, Runnable onTouchSettled) {
         this.onTouchDown = onTouchDown;
         this.onTouchSettled = onTouchSettled;
     }
 
-    public boolean start() {
-        if (closed.get()) return false;
-        File dir = new File("/dev/input");
-        File[] nodes = dir.listFiles((parent, name) -> name.startsWith("event"));
-        if (nodes == null || nodes.length == 0) return false;
-        int eventSize = Process.is64Bit() ? 24 : 16;
+    public synchronized boolean start() {
+        if (closed) return false;
+        if (!readers.isEmpty()) return true;
+        File[] nodes = new File("/dev/input").listFiles((parent, name) -> name.matches("event[0-9]+"));
+        if (nodes == null) return false;
         int typeOffset = Process.is64Bit() ? 16 : 8;
-        List<FileInputStream> opened = new ArrayList<>();
         for (File node : nodes) {
-            if (!node.canRead()) continue;
             try {
-                opened.add(new FileInputStream(node));
-            } catch (IOException | SecurityException ignored) {
-                // Skip unreadable nodes without failing the live session.
+                FileDescriptor input = Os.open(node.getPath(),
+                        OsConstants.O_RDONLY | OsConstants.O_NONBLOCK | OsConstants.O_CLOEXEC, 0);
+                Thread reader = new Thread(() -> readLoop(input, typeOffset), "droidance-evdev-" + node.getName());
+                reader.setDaemon(true);
+                readers.add(reader);
+                reader.start();
+            } catch (ErrnoException | SecurityException unavailable) {
+                // Device access depends on the runtime's existing authorization.
             }
         }
-        if (opened.isEmpty()) return false;
-        HandlerThread ht = new HandlerThread("droidance-live-touch-timer");
-        ht.start();
-        timerThread = ht;
-        timerHandler = new Handler(ht.getLooper());
-        synchronized (streams) {
-            streams.addAll(opened);
-        }
-        for (int i = 0; i < opened.size(); i++) {
-            final FileInputStream input = opened.get(i);
-            Thread reader = new Thread(() -> readLoop(input, eventSize, typeOffset), "droidance-evdev-" + i);
-            reader.setDaemon(true);
-            readers.add(reader);
-            reader.start();
-        }
-        Log.i(TAG, "Monitoring " + opened.size() + " input nodes for physical touch override");
-        return true;
+        if (!readers.isEmpty()) Log.i(TAG, "Monitoring " + readers.size() + " input nodes for physical touch override");
+        return !readers.isEmpty();
     }
 
-    private void readLoop(FileInputStream input, int eventSize, int typeOffset) {
+    private void readLoop(FileDescriptor input, int typeOffset) {
+        PhysicalTouchContacts contacts = new PhysicalTouchContacts();
+        int eventSize = typeOffset + 8;
         byte[] buffer = new byte[eventSize * 8];
-        ByteBuffer view = ByteBuffer.wrap(buffer).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer view = ByteBuffer.wrap(buffer).order(ByteOrder.nativeOrder());
+        StructPollfd poll = new StructPollfd();
+        poll.fd = input;
+        poll.events = (short) OsConstants.POLLIN;
+        StructPollfd[] descriptors = {poll};
+        long resyncLastActivityMs = 0L;
         try {
-            int carry = 0;
-            while (!closed.get()) {
-                int read = input.read(buffer, carry, buffer.length - carry);
-                if (read <= 0) break;
-                int total = carry + read;
-                int offset = 0;
-                while (offset + eventSize <= total) {
-                    int type = view.getShort(offset + typeOffset) & 0xFFFF;
-                    int code = view.getShort(offset + typeOffset + 2) & 0xFFFF;
-                    int value = view.getInt(offset + typeOffset + 4);
-                    if (type == EV_KEY && code == BTN_TOUCH) {
-                        if (value == 1) handleDown();
-                        else if (value == 0) handleUp();
-                    } else if (type == EV_ABS && code == ABS_MT_TRACKING_ID) {
-                        if (value >= 0) handleDown();
-                        else handleUp();
-                    }
-                    offset += eventSize;
+            while (!closed) {
+                int ready;
+                try {
+                    ready = Os.poll(descriptors, POLL_TIMEOUT_MS);
+                } catch (ErrnoException failure) {
+                    if (failure.errno == OsConstants.EINTR) continue;
+                    throw failure;
                 }
-                carry = total - offset;
-                if (carry > 0) System.arraycopy(buffer, offset, buffer, 0, carry);
+                if (closed) break;
+                if (ready == 0) {
+                    if (maybeRecoverStaleResync(contacts, resyncLastActivityMs, monotonicMillis(), RESYNC_IDLE_TIMEOUT_MS)) {
+                        Log.w(TAG, "Auto-releasing touch hold after SYN_DROPPED idle timeout");
+                        resyncLastActivityMs = 0L;
+                        updateContact(contacts, false);
+                    }
+                    continue;
+                }
+                if ((poll.revents & (OsConstants.POLLERR | OsConstants.POLLHUP | OsConstants.POLLNVAL)) != 0) break;
+                if ((poll.revents & OsConstants.POLLIN) == 0) continue;
+                int read;
+                try {
+                    read = Os.read(input, buffer, 0, buffer.length);
+                } catch (ErrnoException failure) {
+                    if (failure.errno == OsConstants.EAGAIN || failure.errno == OsConstants.EINTR) continue;
+                    throw failure;
+                }
+                // evdev reads consist of whole input_event records.
+                if (read <= 0 || read % eventSize != 0) break;
+                boolean wasResyncPending = contacts.needsResync();
+                for (int offset = typeOffset; offset + 8 <= read; offset += eventSize) {
+                    int type = view.getShort(offset) & 0xffff;
+                    int code = view.getShort(offset + 2) & 0xffff;
+                    int value = view.getInt(offset + 4);
+                    if (contacts.accept(type, code, value)) updateContact(contacts, contacts.isTouching());
+                }
+                if (contacts.needsResync()) {
+                    resyncLastActivityMs = monotonicMillis();
+                    if (!wasResyncPending) {
+                        Log.w(TAG, "SYN_DROPPED while holding touch; waiting for explicit release or idle resync");
+                    }
+                } else {
+                    resyncLastActivityMs = 0L;
+                }
             }
-        } catch (IOException ignored) {
-            // Normal on close() or device removal.
+        } catch (ErrnoException | InterruptedIOException unavailable) {
+            // The device was removed or the reader was interrupted.
         } finally {
-            try { input.close(); } catch (IOException ignored) {}
+            try {
+                Os.close(input);
+            } catch (ErrnoException ignored) {
+                // The reader owns the descriptor until it exits.
+            } finally {
+                readerFinished(contacts);
+            }
         }
     }
 
-    private void handleDown() {
-        if (closed.get() || isSyntheticInput.getAsBoolean()) return;
-        activeContacts.incrementAndGet();
-        Handler h = timerHandler;
-        if (h != null) h.removeCallbacks(releaseTask);
-        if (!userTouching) {
-            userTouching = true;
-            onTouchDown.run();
+    private static long monotonicMillis() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
+    /**
+     * Recovers an MT-only node stuck in SYN_DROPPED resync-pending when no further touch
+     * events arrive within the idle window (no BTN_TOUCH or EVIOCGMTSLOTS ioctl available).
+     */
+    static boolean maybeRecoverStaleResync(
+            PhysicalTouchContacts contacts,
+            long resyncLastActivityMs,
+            long nowMs,
+            long timeoutMs
+    ) {
+        if (!contacts.needsResync()) return false;
+        if (resyncLastActivityMs <= 0L || nowMs - resyncLastActivityMs < timeoutMs) return false;
+        return contacts.applyResync(false);
+    }
+
+    private synchronized void readerFinished(PhysicalTouchContacts contacts) {
+        readers.remove(Thread.currentThread());
+        updateContact(contacts, false);
+    }
+
+    synchronized void updateContact(PhysicalTouchContacts contacts, boolean touching) {
+        if (closed) return;
+        if (touching) {
+            if (!touchingNodes.add(contacts)) return;
+            cancelRelease();
+            if (!holdActive) {
+                holdActive = true;
+                onTouchDown.run();
+            }
+        } else if (touchingNodes.remove(contacts) && touchingNodes.isEmpty()) {
+            long version = ++releaseVersion;
+            releaseTask = timer.schedule(() -> settle(version), RELEASE_SETTLE_MS, TimeUnit.MILLISECONDS);
         }
     }
 
-    private void handleUp() {
-        if (closed.get()) return;
-        int remaining = activeContacts.decrementAndGet();
-        if (remaining < 0) {
-            activeContacts.set(0);
-            remaining = 0;
-        }
-        if (remaining == 0 && userTouching) {
-            userTouching = false;
-            Handler h = timerHandler;
-            if (h != null) h.postDelayed(releaseTask, RELEASE_SETTLE_MS);
-        }
+    private synchronized void settle(long version) {
+        if (closed || version != releaseVersion || !touchingNodes.isEmpty()) return;
+        releaseTask = null;
+        releaseHold();
+    }
+
+    private void cancelRelease() {
+        releaseVersion++;
+        if (releaseTask == null) return;
+        releaseTask.cancel(false);
+        releaseTask = null;
+    }
+
+    private void releaseHold() {
+        if (!holdActive) return;
+        holdActive = false;
+        onTouchSettled.run();
     }
 
     @Override
-    public void close() {
-        if (!closed.compareAndSet(false, true)) return;
-        boolean wasTouching = userTouching;
-        userTouching = false;
-        activeContacts.set(0);
-        Handler h = timerHandler;
-        if (h != null) h.removeCallbacks(releaseTask);
-        synchronized (streams) {
-            for (FileInputStream stream : streams) {
-                try { stream.close(); } catch (IOException ignored) {}
-            }
-            streams.clear();
-        }
-        for (Thread reader : readers) {
-            reader.interrupt();
-        }
-        readers.clear();
-        HandlerThread ht = timerThread;
-        timerThread = null;
-        timerHandler = null;
-        if (ht != null) ht.quitSafely();
-        if (wasTouching) onTouchSettled.run();
+    public synchronized void close() {
+        if (closed) return;
+        closed = true;
+        cancelRelease();
+        timer.shutdownNow();
+        touchingNodes.clear();
+        // A bounded poll allows each reader to close its own descriptor, avoiding
+        // a close/read race if Android reuses a descriptor for a new live session.
+        releaseHold();
     }
 }

@@ -59,6 +59,7 @@ import com.droidance.ui.viewmodel.SettingsViewModel
 fun AirPairingScreen(
     onBack: () -> Unit,
     onOpenPairingOptions: () -> Unit,
+    onContinue: (() -> Unit)? = null,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -120,7 +121,21 @@ fun AirPairingScreen(
         onBack = onBack,
         bottomBar = {
             if (connected) {
-                AirPairingConnectedStatus()
+                if (onContinue != null) {
+                    AirPairingPrimaryAction(
+                        label = stringResource(R.string.onboarding_continue),
+                        filled = true,
+                        onClick = {
+                            if (state.connectionMethod == com.droidance.core.device.agent.device.DeviceConnectionMethod.WIRELESS) {
+                                onContinue()
+                            } else {
+                                onBack()
+                            }
+                        }
+                    )
+                } else {
+                    AirPairingConnectedStatus()
+                }
             } else {
                 AirPairingPrimaryAction(
                     label = when {

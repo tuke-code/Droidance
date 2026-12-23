@@ -821,12 +821,13 @@ class AgentRuntime @Inject constructor(
         }
     }
 
-    private fun takeManualResumeInstruction(): String? {
+    private suspend fun takeManualResumeInstruction(): String? {
+        val liveRefresh = coroutineContext[LiveInput]?.observationRefreshPending?.getAndSet(false) == true
         if (pendingUserSteer.compareAndSet(true, false)) {
             manualResumeRequiresObservation = false
             return ruleConfigManager.readMarkdownSection("utility_prompts.md", "user_steer")
         }
-        if (!manualResumeRequiresObservation) return null
+        if (!manualResumeRequiresObservation && !liveRefresh) return null
         manualResumeRequiresObservation = false
         return operatorRuntimeGuard(key = "manual_takeover_resumed").ifBlank { null }
     }
@@ -903,6 +904,14 @@ class AgentRuntime @Inject constructor(
     }
 
     /** The task host restores facts under the same lock that protects execution. */
+    private val interruptedContinuation by lazy { com.droidance.core.agent.InterruptedTurnContinuation(eventStore) }
+
+    internal suspend fun prepareInterruptedContinuation(conversationId: String, turnId: String): TurnRequest? {
+        processRecoveryCoordinator.awaitReady(conversationId)
+        val prepared = interruptedContinuation.prepare(conversationId, turnId) ?: return null
+        return prepared.request.copy(executionSpace = prepared.originalSpace ?: ExecutionSpace.VIRTUAL_SPACE)
+    }
+
     override suspend fun processConversationInput(
         conversationId: String,
         request: TurnRequest,
@@ -1103,6 +1112,14 @@ class AgentRuntime @Inject constructor(
         onTurnStarted: ((com.droidance.core.agent.event.TurnEventScope) -> Unit)? = null
     ): RuntimeTurnOutcome {
         processRecoveryCoordinator.awaitReady(_currentConversationId.value)
+        val continuation = request.continuedFromTurnId?.let { previous ->
+            _currentConversationId.value?.let { interruptedContinuation.prepare(it, previous) }?.takeIf {
+                request.source == MessageSource.DIRECT && request.requestId == it.request.requestId &&
+                    request.rawText == it.request.rawText && request.images == it.request.images &&
+                    request.requestedSkills.isEmpty() &&
+                    request.executionSpace == (it.originalSpace ?: ExecutionSpace.VIRTUAL_SPACE)
+            } ?: return RuntimeTurnOutcome(runtimeStatusText(R.string.execution_continue_unavailable), "error", null)
+        }
         val currentJob = coroutineContext[Job]
         val runtimeTaskId = runtimeTaskIdForSource(request.source)
         if (currentJob != null) turnJobs.begin(runtimeTaskId, currentJob)
@@ -1370,8 +1387,9 @@ class AgentRuntime @Inject constructor(
                     onStreamContent = onStreamContent,
                     durableTurn = requireNotNull(durableTurn),
                     executionStrategyOverride = frozenExecutionStrategy,
-                    initialScreenRequired = request.source == MessageSource.APP_TAKEOVER,
-                    initialScreenFrame = initialScreenFrame,
+                    initialScreenRequired = request.source == MessageSource.APP_TAKEOVER || continuation != null,
+                    initialScreenFrame = initialScreenFrame.takeUnless { continuation != null },
+                    continuation = continuation,
                     roundContext = roundContext,
                     toolProfile = operatorToolProfile,
                     operatorSystemContext = frozenOperatorSystemContext,
@@ -1634,6 +1652,7 @@ class AgentRuntime @Inject constructor(
         executionStrategyOverride: DeviceExecutionStrategy? = null,
         initialScreenRequired: Boolean = false,
         initialScreenFrame: ByteArray? = null,
+        continuation: com.droidance.core.agent.InterruptedTurnContinuation.Prepared? = null,
         roundContext: () -> String = { "" },
         toolProfile: OperatorToolProfile = OperatorToolProfile.DEFAULT,
         operatorSystemContext: String,
@@ -1641,7 +1660,7 @@ class AgentRuntime @Inject constructor(
         expectedBackend: com.droidance.core.agent.attempt.ExecutionBackendObservation?,
         prepareExecution: suspend () -> DeviceExecutionStrategy,
     ): TurnResult {
-        _taskPlan.value = emptyList()
+        _taskPlan.value = continuation?.publicStages.orEmpty()
         // The action label stays empty until an actual action or handoff is available.
         _currentAction.value = ""
         debugLogManager.appendEvent("▶️ run_ui_task: ${instruction.take(80)}")
@@ -1653,7 +1672,10 @@ class AgentRuntime @Inject constructor(
         val executionStrategy = if (toolProfile == OperatorToolProfile.LOCAL_KNOWLEDGE) null else {
             executionStrategyOverride ?: capabilityRegistry.currentStrategy()
         }
-        val stepInstruction = recentConversationContext(durableTurn)
+        val stepInstruction = continuation?.let { saved ->
+            val policy = ruleConfigManager.readMarkdownSection("utility_prompts.md", "interrupted_continuation")
+            "$policy\n<interrupted_task_checkpoint>${saved.checkpoint}</interrupted_task_checkpoint>"
+        } ?: recentConversationContext(durableTurn)
 
         return try {
             val result = taskCoordinator.coordinateTask(
@@ -1715,7 +1737,7 @@ host = object : com.droidance.core.agent.TurnHost {
     override val isPaused: () -> Boolean = { _isPaused.value }
     override val userSteerPending: StateFlow<Boolean> = pendingUserSteer
     override val runInterruptibleTool: suspend (suspend () -> ToolExecutionResult) -> ToolExecutionResult = { operation -> PauseAwareToolExecution.run(_isPaused, { _state.value != AgentState.WAITING_PERMISSION }, operation) }
-    override val takeManualResumeInstruction: () -> String? = ::takeManualResumeInstruction
+    override val takeManualResumeInstruction: suspend () -> String? = ::takeManualResumeInstruction
     override val refreshMemoryContext: suspend (String, String?) -> com.droidance.core.agent.event.MemoryContextLoadedEventPayload? = { query, foregroundPackage -> knowledge.progressiveMemoryContextProjector.project(
                     query, ruleConfigManager.harnessPolicy().memoryContext, foregroundPackage) }
     override val trySealInput: suspend () -> Boolean = {

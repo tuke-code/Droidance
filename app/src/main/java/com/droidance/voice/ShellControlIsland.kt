@@ -63,21 +63,47 @@ internal class ShellControlIsland(
         resize()
     }
 
-    // The caller must re-observe after a move. Never inject into a previously obscured target.
+    // Move the floating island out of the way before injecting a tap, waiting briefly on
+    // background Binder threads so top/bottom controls (e.g. Share) aren't falsely blocked.
     fun avoid(x: Int, y: Int): Boolean {
         val snapshot = placement ?: return false
-        val area = snapshot.current
         if (touching) return false
-        if (!area.contains(x, y)) return snapshot.pending?.contains(x, y) != true
-        if (snapshot.pending != null) return false
-        panel.post {
-            if (!closed && !touching && snapshot === placement) {
-                position = position.awayFrom(x - travel.left, y - travel.top, travel.width(),
-                    travel.height(), area.width(), area.height())
-                resize()
+        if (!snapshot.current.contains(x, y) && snapshot.pending?.contains(x, y) != true) {
+            return true
+        }
+        if (snapshot.pending == null) {
+            panel.post {
+                if (!closed && !touching && snapshot === placement) {
+                    position = position.awayFrom(x - travel.left, y - travel.top, travel.width(),
+                        travel.height(), snapshot.current.width(), snapshot.current.height())
+                    resize()
+                }
             }
         }
-        return false
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return false
+        }
+        val deadline = System.currentTimeMillis() + 500L
+        while (!closed && !touching && System.currentTimeMillis() < deadline) {
+            val latest = placement ?: return false
+            if (!latest.current.contains(x, y) && latest.pending?.contains(x, y) != true) {
+                return true
+            }
+            try {
+                Thread.sleep(16L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
+        }
+        val finalPlacement = placement
+        val cleared = finalPlacement != null &&
+            !finalPlacement.current.contains(x, y) &&
+            finalPlacement.pending?.contains(x, y) != true
+        if (!cleared) {
+            android.util.Log.w("DroidanceIsland", "avoid($x,$y) did not clear (touching=$touching closed=$closed placement=$finalPlacement)")
+        }
+        return cleared
     }
 
     fun resize() { changes.trySend(Unit) }
@@ -112,19 +138,21 @@ internal class ShellControlIsland(
                     private var startY = 0f
                     private var origin = position
                     private var dragging = false
+                    private var scrollingPlan = false
 
                     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                         val action = event.actionMasked
                         if (action == MotionEvent.ACTION_DOWN) {
                             touching = true
                             dragging = false
+                            scrollingPlan = (panel as? SubtitleIsland)?.acceptsPlanScroll(event.x, event.y) == true
                             origin = position
                             startX = event.rawX
                             startY = event.rawY
                         }
                         val dx = event.rawX - startX
                         val dy = event.rawY - startY
-                        if (action == MotionEvent.ACTION_MOVE && !dragging &&
+                        if (action == MotionEvent.ACTION_MOVE && !dragging && !scrollingPlan &&
                             dx * dx + dy * dy > slop * slop) {
                             dragging = true
                             val cancel = MotionEvent.obtain(event)

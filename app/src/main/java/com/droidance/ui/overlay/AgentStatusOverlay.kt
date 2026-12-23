@@ -110,7 +110,7 @@ class AgentStatusOverlay @Inject constructor(
                 }
             }
             appScope.launch {
-                agentRuntime.currentAction.collect {
+                agentRuntime.taskPlan.collect {
                     mainHandler.post {
                         if (shouldShowExternalTaskOverlay()) showRuntimeSurfaceIndicator()
                     }
@@ -186,12 +186,17 @@ class AgentStatusOverlay @Inject constructor(
     }
 
     private fun showRuntimeSurfaceIndicator() {
+        val state = runtimeIslandState()
+        val stage = RuntimeIslandPresentation.activeStage(agentRuntime.taskPlan.value)
+        val progress = stage.ifBlank {
+            if (state != RuntimeIslandPresentation.State.EXECUTING) agentRuntime.currentTaskTitle.value.trim() else ""
+        }
         runtimeSurfaceController.showIndicator(
             currentActionText = runtimeTaskTitleText(),
             action = runtimeIslandActionKind(),
             paused = agentRuntime.isPaused.value,
-            state = runtimeIslandState(),
-            progressText = agentRuntime.currentAction.value
+            state = state,
+            progressText = progress
         )
     }
 

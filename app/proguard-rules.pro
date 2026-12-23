@@ -52,3 +52,12 @@
 
 # sherpa-onnx JNI reads nested recognizer configuration fields by name.
 -keep class com.k2fsa.sherpa.onnx.** { *; }
+
+# WebRTC native callbacks and live device IPC.
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**
+-keep class com.droidance.core.device.agent.device.ILiveDeviceSession { *; }
+-keep class com.droidance.core.device.agent.device.ILiveDeviceSession$Stub { *; }
+-keep class com.droidance.core.device.agent.device.ILiveDeviceSession$Stub$Proxy { *; }
+-keep class com.droidance.core.device.agent.device.IMainScreenControl$Stub { *; }
+-keep class com.droidance.core.device.agent.device.IMainScreenControl$Stub$Proxy { *; }

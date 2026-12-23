@@ -598,7 +598,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val unknownToolHit = latestResults.any { it.diagnosticCode == "UNKNOWN_TOOL" }
     val basePrimary = Json.decodeFromString<Set<String>>(
         ruleConfigManager.readMarkdownSection("tool_context.md", "visual_tools"))
-    val visualWindow = (canAttachScreenshot || live) && !focusedReview && !observationReplanContext.active &&
+    val visualWindow = (canAttachScreenshot || live) && !focusedReview &&
         !requestedHelp && !unknownToolHit &&
         ((live && lastCall == null) ||
             (lastCall != null && (lastCall.name in basePrimary ||
@@ -625,7 +625,9 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             val compactedCore = com.droidance.core.agent.tools.VisualToolSchema.compact(
                 tools = core,
                 takeoverManaged = takeoverManaged,
-                hasTaskMemo = executionProgressForRound.plan != null,
+                // Keep done's schema invariant across visual rounds so creating a plan mid-turn
+                // never invalidates the provider KV-cache prefix.
+                hasTaskMemo = false,
                 hasEffectKey = hasEffectKey,
                 slimOptionalOps = com.droidance.core.agent.tools.LoadToolsTool.NAME in primary
             ).associateBy { it.name }
@@ -674,7 +676,8 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 "\n<available_capability_index>\n$it\n</available_capability_index>"
         },
         executionProgressForRound.render().takeIf {
-            !slimVisualTail || executionProgressForRound.plan != null || executionProgressForRound.failedMethods.isNotEmpty()
+            !slimVisualTail || executionProgressForRound.plan != null ||
+                executionProgressForRound.planBeforeCorrection.isNotEmpty() || executionProgressForRound.failedMethods.isNotEmpty()
         },
         observationRecovery.failedMethodHistory().takeIf { it.isNotEmpty() }?.let {
             "<failed_delivery_methods>\n$it\n</failed_delivery_methods>"
@@ -1012,6 +1015,12 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
     val voicePrefix = liveRoundContext.takeIf { live && it.isNotBlank() }?.let {
         ChatMessage(Role.SYSTEM, it, cacheablePrefix = !isolatedHistory)
     }
+    val tapDetail = if (canAttachScreenshot && pendingObservation != null && !focusedReview &&
+        !finalizationRepair && currentCaptures.isEmpty() && explicitHistoricalRefs.isEmpty()) {
+        latestResults.lastOrNull()?.metrics?.get("tap_detail_sequence")?.let { sequence ->
+            toolExecutor.consumeTapDetail(pendingObservation, sequence)
+        }
+    } else null
     var messagesForLLM = modelContextAssembler.buildMessagesForModel(
         messages = listOfNotNull(voicePrefix) + cacheableHistory.map { it.copy(cacheablePrefix = !isolatedHistory) } +
             modelHistoryForRound.filter { it.historicalImage } + visualReadMessages +
@@ -1019,6 +1028,10 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 ChatMessage(Role.USER, buildJsonObject { put("model_derived_task_requirements", JsonPrimitive(it)) }.toString())
             }) + listOfNotNull(
             fieldRepairFeedback,
+            tapDetail?.let {
+                ChatMessage(Role.USER, ruleConfigManager.readMarkdownSection("live_recovery.md", "tap_detail") +
+                    "\n[tap_detail ${it.facts}]", imageBase64 = it.imageBase64)
+            },
             emptyDisplayObservation?.let { result -> ChatMessage(Role.SYSTEM,
                 ruleConfigManager.readMarkdownSection("observation_recovery.md", "empty_display") +
                     "\n" + result.outputText)
@@ -1247,6 +1260,7 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             )
         }
         val routineVisual = visualWindow && !progressReview && !restrictMutations &&
+            currentCaptures.isEmpty() &&
             modelOutputTruncations == 0 && !memory.lastDeviceActionStalled &&
             previousReasoningMetadata["reasoning_suggestion_status"] !in setOf("accepted", "unchanged")
         val roundEffort = reasoningControl.effortFor(focusedRound = elevateReasoning, routineVisual = routineVisual)
@@ -1259,11 +1273,12 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
             modelOutputBudget
         }
         val lateCheck = pendingObservation?.takeIf { canAttachScreenshot }?.let(toolExecutor::inferenceCheck)
+        val pendingRoundId = checkNotNull(roundSession.pending).scope.roundId
         val voice = (onStreamContent as? LiveVoiceStream)?.takeIf {
             !executionStarted && totalToolCalls == 0 && !focusedReview && !focusedRecovery &&
                 !finalizationRepair && !restrictMutations && lateCheck == null &&
                 (pendingObservation == null || optionalLiveFrame)
-        }?.let { LivePhrases(checkNotNull(roundSession.pending).scope.roundId, it) }
+        }?.let { LivePhrases(pendingRoundId, it) }
         suspend fun collectResponse() =
             operatorStreamCollector.collect(
                 diagnosticScope = checkNotNull(roundSession.pending).scope.let {
@@ -1291,10 +1306,10 @@ internal suspend fun TaskTurnSession.runModelRound(repairPurpose: RepairPurpose)
                 },
                 progress = streamProgress
             )
-        val usageTail = if (live) DeferredToolUsage(kotlinx.coroutines.CoroutineScope(coroutineContext)) else null
+        val usageTail = DeferredToolUsage(kotlinx.coroutines.CoroutineScope(coroutineContext))
         val streamCapture = UserSteerSignal.run(host.userSteerPending) {
             checkedDecision(lateCheck) {
-                if (usageTail == null) collectResponse() else withContext(usageTail) { collectResponse() }
+                withContext(usageTail) { collectResponse() }
             }
         }
         if (lateCheck != null) requestMetrics = requestMetrics + ("late_frame_check" to

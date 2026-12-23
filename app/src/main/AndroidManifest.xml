@@ -77,6 +77,12 @@
     <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <intent><action android:name="android.support.customtabs.action.CustomTabsService" /></intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
@@ -129,7 +135,22 @@
             android:process=":program_worker" android:isolatedProcess="true" android:exported="false" />
 
 
-        <service android:name=".voice.LiveService" android:foregroundServiceType="microphone" android:exported="false" />
+        <service android:name=".voice.LiveService"
+            android:foregroundServiceType="microphone"
+            android:exported="false" />
+        <activity android:name=".voice.skydive.SkydiveAuthReturnActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="droidance-skydive" android:host="complete" />
+            </intent-filter>
+        </activity>
         <activity android:name=".voice.LiveVoiceActivity"
             android:exported="false"
             android:excludeFromRecents="true"

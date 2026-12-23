@@ -11,10 +11,10 @@ Shared fields are documented on their first tool; types and constraints remain b
     "screen_act": "Execute grounded screen primitives using normalized 0..1000 coordinates (x,y / bounds) on the full-bleed screenshot. Batch independent actions on the current page; final frame returns automatically.",
     "shell": "Run Android sh on the frozen backend (no adb prefix). Set expect_screen_change=false for data-only commands.",
     "workspace": "Read/write task files, records, objects, journal/artifacts or full tool help.",
-    "notes": "Update public stages (plan=[{step,status}]) or private task findings (text). Pair with independent actions.",
+    "notes": "Save task findings (text). Pair with independent actions.",
     "load_tools": "Unlock deferred tools by name for the next round.",
     "effect_checkpoint": "Inspect or reconcile a persistent effect by effect_key.",
-    "task_memo": "Optional task scope, constraints and steps note.",
+    "task_memo": "Task scope, constraints and evidence-backed stages. This is the plan displayed during execution.",
     "done": "Finish with status, results and unresolved_requirements ([] when none). Persistent goals also use checkpoint, next_check_seconds, goal_complete and notify_user.",
     "present_result_card": "Submit a public result card with title, items and unresolved_requirements ([] when none).",
     "automation": "Create, inspect, update or remove authorized recurring tasks. Scheduling and task parameters are defined below; use workspace help for detailed recurrence guidance.",
@@ -67,7 +67,7 @@ Shared fields are documented on their first tool; types and constraints remain b
       "effect_key": "Only for a persistent effect being committed; omit for opening apps or other navigation. Preserve the same key across recovery of that effect."
     },
     "screen_act": {
-      "actions[].coordinate_ref": "Optional crop_ref to use x,y in that crop's local pixel dimensions.",
+      "actions[].coordinate_ref": "Optional crop_ref to use x,y in 0..1000 within that crop.",
       "effect_key": "Only for a persistent commit; omit for navigation/reversible edits.",
       "actions[].op": "Screen op: click, type_text, scroll, collect, visit, swipe, drag, press_key, wait, screenshot.",
       "actions[].until": "change for a bounded visual wait. Send this wait alone, without wait_for_frame_ms or effect_key.",
@@ -150,4 +150,4 @@ Shared fields are documented on their first tool; types and constraints remain b
 }
 
 ## visual_tools
-["screen_act","android_act","android_read","notes","load_tools","report_result","ask_human","done"]
+["screen_act","android_act","android_read","task_memo","notes","load_tools","report_result","ask_human","done"]

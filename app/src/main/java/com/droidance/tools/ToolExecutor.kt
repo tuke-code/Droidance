@@ -125,7 +125,11 @@ class ToolExecutor @Inject constructor(
     private val textInputIdempotencyGuard: TextInputIdempotencyGuard
         get() = taskState.textInputIdempotencyGuard
 
+    override fun consumeTapDetail(frame: ObservationEnvelope, sequence: Long): TapDetail? =
+        taskState.tapAssist.consume(frame, sequence)
+
     private class TaskState(val observations: ToolObservationSession) {
+        val tapAssist = TapAssist()
         val currentFrameCropBudget = CurrentFrameCropBudget()
         val completionState: CompletionState = CompletionState()
         val harnessUtilityState: HarnessUtilityState = HarnessUtilityState()
@@ -239,6 +243,14 @@ class ToolExecutor @Inject constructor(
             readinessMessage = null
         )
         executionContextStore.start(context)
+        if (current != null &&
+            current.backendSessionId == context.backendSessionId &&
+            current.displayId == context.displayId &&
+            current.space == context.space &&
+            current.mode == context.mode
+        ) {
+            observationSession.rebindExecutionContext(current.executionId, context)
+        }
         applyExecutionContext(context)
         registerRetainedVirtualExecution(context)
     }
@@ -534,6 +546,7 @@ class ToolExecutor @Inject constructor(
                 invalidateModelFrameBinding()
             check(toolTurnServices.currentOrNull() === turnBinding) { "Tool result arrived after its turn was released" }
             val toolNotExecuted = ToolResultStatus.isNotExecuted(result)
+            val singleTap = tapFeedback.singleTap && result.metrics["batch_primitive_attempts"] == 1L
             // Sample and publish the completed action group within this invocation.
             val screenMember = coroutineContext[ScreenActionSequenceMember]
             val sequenceContinues = screenMember != null && !screenMember.last &&
@@ -563,12 +576,14 @@ class ToolExecutor @Inject constructor(
                                 suspend fun capture(candidate: (DeviceScreenFrame) -> Unit) =
                                     observationSession.captureBoundedObservation(groupCapturePolicy, frameWaitMs,
                                         onCapture = { captureSamples++ }, actionEndedAtElapsedMs = batchProgress.lastActionEndedAtElapsedMs,
-                                        priorFrame = prior, onNativeFrame = candidate)
-                                if (coroutineContext[com.droidance.core.agent.LiveInput] != null &&
-                                    prior?.imageBase64 != null && autoCaptureAfterTool && capabilityRegistry.current().visionProviderAvailable
+                                        priorFrame = prior, overlapTapCheck = singleTap && autoCaptureAfterTool &&
+                                            capabilityRegistry.current().visionProviderAvailable,
+                                        onNativeFrame = candidate)
+                                if (prior?.imageBase64 != null && autoCaptureAfterTool &&
+                                    capabilityRegistry.current().visionProviderAvailable
                                 ) {
-                                    // Start one JPEG during verification. Publication below uses the
-                                    // selected frame's own cache, including any required tap overlay.
+                                    // Start one JPEG during verification on both main-screen and virtual displays.
+                                    // Publication below uses the selected frame's own cache, including any tap overlay.
                                     prepareCollectionFrame(
                                         capture = ::capture,
                                         selected = { reusablePostActionFrame },
@@ -650,26 +665,28 @@ class ToolExecutor @Inject constructor(
                                         val sameActivity = (beforePage != null && afterPage != null && beforePage == afterPage) ||
                                             (preTapComponent != null && autoFrame.foregroundComponent != null &&
                                                 preTapComponent == autoFrame.foregroundComponent)
-                                        if (sameActivity) {
-                                            tapFeedback.localEffect(autoFrame.physicalSize, autoFrame.changeSignature)?.let {
-                                                result = appendToolResultFeedback(result, it)
-                                            }
+                                        val localChange = if (sameActivity)
+                                            tapFeedback.localEffect(autoFrame.physicalSize, autoFrame.changeSignature) else null
+                                        if (localChange != null) {
+                                            result = appendToolResultFeedback(result, "[tap_neighborhood luminance_changed=$localChange]")
                                         }
                                         val pixelDiff = preTapChangeSignature?.let { prev ->
                                             autoFrame.changeSignature?.let { cur -> prev.changedFraction(cur, 24) }
                                         }
+                                        if (singleTap && localChange == false && pixelDiff != null &&
+                                            pixelDiff < observationSession.capturePolicy("action_capture_policy").quietViewChangedFraction) {
+                                            tapFeedback.requestDetail(invocationState.tapAssist)?.let { sequence ->
+                                                result = result.copy(metrics = result.metrics + ("tap_detail_sequence" to sequence))
+                                            }
+                                        }
                                         val stillSameView = sameActivity &&
                                             (pixelDiff?.let { it < 0.35 } ?: (result.validation?.progressState == "UNCHANGED"))
                                         if (stillSameView) {
-                                            val physical = autoFrame.physicalSize
-                                            val model = invocationState.observations.modelFrameSize(autoFrame)
-                                            if (physical != null && model != null) {
-                                                tapFeedback.lastTapInFrame(physical.first, physical.second, model.first, model.second)
-                                            } else null
+                                            autoFrame.physicalSize?.let { (fw, fh) -> tapFeedback.lastTapNormalized(fw, fh) }
                                         } else null
                                     } else null
                                     val postActionModelFrame = if (visionProviderAvailable) {
-                                        invocationState.observations.prepareVisionFrame(autoFrame, lastTapPixel = crosshair)
+                                        invocationState.observations.prepareVisionFrame(autoFrame, lastTapNormalized = crosshair)
                                     } else {
                                         null
                                     }
@@ -833,8 +850,7 @@ class ToolExecutor @Inject constructor(
             ?: return null
         val beforeSignature = checkNotNull(before).let { it.changeSignature ?: screenChangeSignature(it.pngBytes) } ?: return null
         val afterSignature = (after.changeSignature ?: screenChangeSignature(after.pngBytes)) ?: return null
-        val frameSize = observationSession.decisionObservation?.frameSize
-        val still = com.droidance.core.agent.tools.GestureEffect.still(arguments, beforeSignature, afterSignature, frameSize) ?: return null
+        val still = com.droidance.core.agent.tools.GestureEffect.still(arguments, beforeSignature, afterSignature) ?: return null
         executionContextStore.current()?.executionId?.let { stalledGesture = it to still }
         return com.droidance.core.agent.tools.GestureEffect.describe(still)
     }
@@ -848,8 +864,7 @@ class ToolExecutor @Inject constructor(
         val (executionId, still) = stalledGesture ?: return null
         if (executionId != executionContextStore.current()?.executionId) return null
         val signature = (current.changeSignature ?: screenChangeSignature(current.pngBytes)) ?: return null
-        val frameSize = observationSession.decisionObservation?.frameSize
-        if (!com.droidance.core.agent.tools.GestureEffect.repeats(still, arguments, signature, frameSize)) return null
+        if (!com.droidance.core.agent.tools.GestureEffect.repeats(still, arguments, signature)) return null
         return ToolProtocolResult.notExecuted("GESTURE_AT_END", retryable = true, details = buildJsonObject {
             put("finger_direction", JsonPrimitive(still.fingerDirection))
             put("content_moved", JsonPrimitive(false))
@@ -980,20 +995,20 @@ class ToolExecutor @Inject constructor(
             planScroll = gesturePlanner::safeSwipe,
             preflightScrollTarget = preflight@{ physicalStart ->
                 // A scroll reads content and taps nothing, so changed pixels under its start are not
-                // a hazard. Without an in-batch checkpoint, only require the page (foreground
-                // activity or window) the batch started on; a different or unknown page falls back
-                // to the pixel check.
-                if (coroutineContext[ScreenBatchScrollCheckpoint] == null) {
-                    val decided = taskState.screenSequenceBefore?.semanticState?.foregroundActivityOrWindow?.trim()
-                    val current = localActionVerifier.currentForegroundComponentForContext()?.trim()
-                    if (!decided.isNullOrBlank() && decided == current)
-                        return@preflight ToolProtocolResult.success("Scroll stays on the page the batch started on.")
-                            .copy(metrics = mapOf("pre_action_scroll_same_page" to 1L))
+                // a hazard. Require the foreground activity/window the batch or collection checkpoint
+                // is grounded on; a different or unknown page falls back to the pixel check.
+                val scrollCheckpoint = coroutineContext[ScreenBatchScrollCheckpoint]
+                val expectedPage = (scrollCheckpoint?.foregroundComponent
+                    ?: taskState.screenSequenceBefore?.semanticState?.foregroundActivityOrWindow)?.trim()
+                val current = localActionVerifier.currentForegroundComponentForContext()?.trim()
+                if (!expectedPage.isNullOrBlank() && expectedPage == current) {
+                    return@preflight ToolProtocolResult.success("Scroll stays on the same page.")
+                        .copy(metrics = mapOf("pre_action_scroll_same_page" to 1L))
                 }
                 val execution = executionContextStore.requireCurrent()
                 val target = currentModelCoordinateMapper.toModel(physicalStart.x, physicalStart.y)
                 val check = observationSession.checkPreActionObservation(execution, targetX = target.x, targetY = target.y, usePendingTarget = false,
-                    scrollCheckpoint = coroutineContext[ScreenBatchScrollCheckpoint])
+                    scrollCheckpoint = scrollCheckpoint)
                 if (check.rejection != null) invalidateModelFrameBinding()
                 (check.rejection ?: ToolProtocolResult.success("Gesture start remains grounded.")).copy(metrics = check.metrics)
             },
@@ -1303,8 +1318,7 @@ class ToolExecutor @Inject constructor(
         }
         val cropped = try {
             val bytes = programBlobs.read(source.contentRef, com.droidance.core.agent.HistoricalObservationImages.MAX_IMAGE_BYTES)
-            val coordinateSpaceSize = if (source.sourceRegion == null) frame?.frameSize else null
-            observeScreenTool.executeCropZoom(arguments, bytes, coordinateSpaceSize)
+            observeScreenTool.executeCropZoom(arguments, bytes)
         } catch (error: Exception) {
             if (currentSource) budget.releaseFailed(checkNotNull(frame).observationId)
             if (error is com.droidance.tools.observe.RetainedImageCrop.InvalidArgument) return error.result
@@ -1332,7 +1346,7 @@ class ToolExecutor @Inject constructor(
             put("effect", "retained_image_transform")
             put("current_target_binding", false)
             put("click_coordinate_ref", id)
-            put("click_coordinate_space", "local image pixels from top left; valid only while original remains current")
+            put("click_coordinate_space", "normalized 0..1000 in the crop; valid only while original remains current")
             put("pixel_width", cropped.width)
             put("pixel_height", cropped.height)
         }.toString()).copy(historicalAttachment = attachment, observationId = id, sourceRef = id)
@@ -1644,6 +1658,8 @@ class ToolExecutor @Inject constructor(
                         coroutineContext[com.droidance.core.agent.UserSteerSignal]?.ensureCurrent()
                         scrollRefreshFailure ?: coordinateFailure ?: observationCheck?.rejection ?: when (operation) {
                             ScreenBatchOperation.CLICK -> withContext(checkNotNull(click).request) {
+                                coroutineContext.ensureActive()
+                                coroutineContext[com.droidance.core.agent.UserSteerSignal]?.ensureCurrent()
                                 touchInput.click(click.arguments, click.physical, observeAfter = false)
                             }
                             ScreenBatchOperation.SWIPE -> touchInput.swipe(payload, observeAfter = false)

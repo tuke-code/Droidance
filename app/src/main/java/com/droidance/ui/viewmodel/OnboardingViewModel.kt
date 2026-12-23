@@ -18,6 +18,7 @@ import com.droidance.core.device.agent.device.VirtualSpaceSidecarBridge
 import com.droidance.settings.ProviderConfigManager
 import com.droidance.core.knowledge.agent.device.DeviceProfileStore
 import com.droidance.core.device.tools.AdbShellExecutor
+import com.droidance.voice.VoiceSettings
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +103,7 @@ class OnboardingViewModel @Inject constructor(
             config.defaultModel.isNotBlank() || config.models.isNotEmpty()
         }
         val visionReady = providerReady
+        val liveReady = runCatching { VoiceSettings.load(context).ready(context) }.getOrDefault(false)
         val deviceReady = deviceConnected()
 
         return ScanResult(
@@ -109,6 +111,7 @@ class OnboardingViewModel @Inject constructor(
             notifStatus = notifStatus,
             userApps    = userApps,
             providerReady = providerReady,
+            liveReady = liveReady,
             deviceReady = deviceReady,
             connectionMethod = rootConnection.currentMethod,
             visionReady = visionReady
@@ -119,27 +122,33 @@ class OnboardingViewModel @Inject constructor(
 
     fun refreshPermissionStatus() {
         val current = _scanResult.value ?: return
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                val notifGranted = try {
+                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
+                    nm.isNotificationListenerAccessGranted(
+                        android.content.ComponentName(context, com.droidance.automation.NotificationWatcher::class.java)
+                    )
+                } catch (_: Exception) { false }
 
-        val notifGranted = try {
-            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
-            nm.isNotificationListenerAccessGranted(
-                android.content.ComponentName(context, com.droidance.automation.NotificationWatcher::class.java)
-            )
-        } catch (_: Exception) { false }
+                val enabledProviders = providerConfigManager.getEnabledConfigs()
+                val providerReady = enabledProviders.any { config ->
+                    config.defaultModel.isNotBlank() || config.models.isNotEmpty()
+                }
+                val liveReady = runCatching { VoiceSettings.load(context).ready(context) }.getOrDefault(false)
+                val visionReady = providerReady
 
-        val enabledProviders = providerConfigManager.getEnabledConfigs()
-        val providerReady = enabledProviders.any { config ->
-            config.defaultModel.isNotBlank() || config.models.isNotEmpty()
+                current.copy(
+                    notifStatus = if (notifGranted) "granted" else "not granted",
+                    providerReady = providerReady,
+                    liveReady = liveReady,
+                    deviceReady = deviceConnected(),
+                    connectionMethod = rootConnection.currentMethod,
+                    visionReady = visionReady
+                )
+            }
+            _scanResult.value = updated
         }
-        val visionReady = providerReady
-
-        _scanResult.value = current.copy(
-            notifStatus = if (notifGranted) "granted" else "not granted",
-            providerReady = providerReady,
-            deviceReady = deviceConnected(),
-            connectionMethod = rootConnection.currentMethod,
-            visionReady = visionReady
-        )
     }
 
     private fun deviceConnected(): Boolean =
@@ -182,6 +191,7 @@ data class ScanResult(
     val notifStatus: String,
     val userApps: List<String>,
     val providerReady: Boolean,
+    val liveReady: Boolean,
     val deviceReady: Boolean,
     val connectionMethod: DeviceConnectionMethod,
     val visionReady: Boolean

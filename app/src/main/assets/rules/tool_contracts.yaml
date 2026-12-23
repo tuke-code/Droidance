@@ -123,7 +123,7 @@ tool_contracts:
     effect: STATE_CHANGING
     grounds_completion: false
     label: tool.task_memo
-    category: DIAGNOSTIC
+    category: SUPPORTING
     result_image_role: NONE
   notes:
     binding: TURN_LOCAL
